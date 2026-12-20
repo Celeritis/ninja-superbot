@@ -13,7 +13,7 @@ __pycache__/
 /data/bin/
 node_modules/
 .svelte-kit/
-build/
+/build/
 *.log
-bus/
-exports/
+/bus/
+/exports/
