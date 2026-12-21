@@ -65,7 +65,7 @@ Implementado en `db/migrations/0001_init.up.sql` (fuente de verdad del DDL). Enu
   - `admin`: dueño de todos los objetos.
   - `ingest`: SELECT/INSERT/UPDATE (sin DELETE) + `EXECUTE refresh_daily_metrics()` (SECURITY DEFINER, porque el REFRESH exige ser dueño).
   - `app_ro`: SELECT.
-- La migración 0001 se ejecuta con un rol con CREATEROLE. Su `down` elimina también los roles, que son globales del clúster.
+- La migración 0001 se ejecuta como superusuario (crea roles y hace `SET ROLE admin`). Su `down` elimina también los roles, que son globales del clúster.
 - Backup nocturno `pg_dump -Fc` en ventana 17–18 ET, cifrado y copiado fuera; restauración de prueba mensual.
 - Migraciones `golang-migrate` en `/db/migrations`.
 

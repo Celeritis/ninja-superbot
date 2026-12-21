@@ -1,4 +1,6 @@
-# 05 · Roadmap y gates — v0.2
+# 05 · Roadmap y gates — v0.2.1
+
+> **Cambios v0.2.1 (21/12/2026):** el registro de intentos (§5) va a la tabla `backtest_runs` (`docs/adr/0004`); sin cambios en gates ni umbrales.
 
 > **Cambios v0.2 (14/12/2026):** este documento es la **fuente única de los gates**; la skill `backtest-validation` lo referencia y no define umbrales propios. Se separan gates de **edge** (en R, independientes del capital) y gates de **capital** (en USD). Se agrega corrección por multiple testing, registro obligatorio de intentos, requisito de Tick Replay, bootstrap con reposición y paridad replay en F3. Se elimina el gate "neto ≥ $5/trade" (ver `01_CONTEXTO_GENERAL.md`: es techo teórico, no gate) y "PF ≥ 1,3" (queda PF ≥ 1,2).
 
@@ -65,7 +67,7 @@ El PnL de 4 semanas (~24 trades) **no** es gate: no tiene potencia estadística.
 
 ## 5. Multiple testing y registro de intentos
 
-Cada corrida de backtest (variante, combinación de parámetros, filtro nuevo) cuenta como un intento y se registra en `strategy_versions` con `params` y resultado, **incluidas las descartadas**. N = cantidad de configuraciones distintas evaluadas sobre los mismos datos (cada celda de una grilla de optimización cuenta como una).
+Cada corrida de backtest (variante, combinación de parámetros, filtro nuevo) cuenta como un intento y se registra en `backtest_runs` (una fila por intento, con `params`, rango de datos y resultado; ver `docs/04` §1), **incluidas las descartadas**. N = cantidad de configuraciones distintas evaluadas sobre los mismos datos (cada celda de una grilla de optimización cuenta como una).
 
 t\_min(N) por Bonferroni, unilateral, α = 0,025 (N = 1 se redondea a 2,00):
 
