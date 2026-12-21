@@ -113,7 +113,7 @@ jobs:
         working-directory: core/web
         run: npm ci && npm run build
       - if: steps.has.outputs.ok == 'true'
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with: { go-version-file: core/go.mod, cache-dependency-path: core/go.sum }
       - if: steps.has.outputs.ok == 'true'
         working-directory: core
