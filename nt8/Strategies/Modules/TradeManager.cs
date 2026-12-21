@@ -88,16 +88,23 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// <summary>PnL no realizado en USD (1 contrato, sin comisiones) al último precio.</summary>
         public double UnrealizedUsd { get { return PnlPts(LastPrice) * _p.PointValue; } }
 
+        /// <summary>Actualiza MAE/MFE y último precio sin evaluar reglas (p. ej. con el precio de salida).</summary>
+        public void Observe(double price)
+        {
+            LastPrice = price;
+            double pnl = PnlPts(price);
+            if (pnl > Mfe) Mfe = pnl;
+            if (-pnl > Mae) Mae = -pnl;
+        }
+
         /// <summary>
         /// Procesa un precio (tick) con su hora ET. Actualiza MAE/MFE y devuelve como mucho una acción.
         /// El time stop tiene prioridad sobre el break-even en el mismo tick.
         /// </summary>
         public ManageAction OnPrice(double price, DateTime etTime)
         {
-            LastPrice = price;
+            Observe(price);
             double pnl = PnlPts(price);
-            if (pnl > Mfe) Mfe = pnl;
-            if (-pnl > Mae) Mae = -pnl;
 
             if (!_timeStopDone && (etTime - EntryEt).TotalMinutes >= _p.TimeStopMin && pnl < TimeStopMinR * StopPts)
             {
