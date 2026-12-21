@@ -48,7 +48,7 @@ Roll trimestral (H, M, U, Z), ~8 días antes del vencimiento (3.er viernes). Des
 | D10 | (20/12/2026) Módulos NinjaScript puros (sin dependencias de NT8) testeados con xUnit vinculando las fuentes (`net48`, C# 7.3) | Testear la lógica en CI sin NinjaTrader; ver `docs/adr/0001` |
 | D11 | (20/12/2026) Monorepo público `Celeritis/ninja-superbot`; desarrollo por hilos de Claude Code (1 tarea = 1 hilo = 1 rama = 1 PR) | Paralelismo controlado y trazabilidad; ver `docs/adr/0002` |
 | D12 | (20/12/2026) `main` solo por PR con CI `ci-ok` obligatorio y `enforce_admins` activo; sin review obligatoria (único dueño) | La protección real es CI + merge manual de René; ver `docs/adr/0002` |
-| D13 | (14/12/2026) Gates v0.2: `docs/05` fuente única; edge E1–E8 en R, capital K1–K2 en USD, operativos O1–O4, t\_min(N) Bonferroni, Tick Replay obligatorio | Separar falta de edge de falta de capital y controlar multiple testing; ver `docs/adr/0003` |
+| D13 | (14/12/2026) Gates v0.2: `docs/05` fuente única; edge E1–E8 en R, capital K1–K2 en USD, operativos O1–O4, t\_min(N) Bonferroni, Tick Replay obligatorio | Separar falta de edge de falta de capital y controlar multiple testing; ver `docs/05` v0.2 |
 
 ## Glosario
 OR/ORH/ORL/ORw: opening range y su máximo/mínimo/ancho · PDH/PDL/PDC: máximo/mínimo/cierre del día previo (RTH) · ONH/ONL: máximo/mínimo overnight · R: riesgo inicial del trade · MAE/MFE: excursión adversa/favorable máxima · ATI: Automated Trading Interface de NT8 · OIF: Order Instruction File.
