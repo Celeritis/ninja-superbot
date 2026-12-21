@@ -16,6 +16,11 @@
   <ItemGroup>
     <Compile Include="..\Strategies\Modules\NewsBlock.cs" Link="Modules\NewsBlock.cs" />
     <Compile Include="..\Strategies\Modules\SessionFilter.cs" Link="Modules\SessionFilter.cs" />
+    <Compile Include="..\Strategies\Modules\BusRows.cs" Link="Modules\BusRows.cs" />
+    <Compile Include="..\Strategies\Modules\BusJson.cs" Link="Modules\BusJson.cs" />
+    <Compile Include="..\Strategies\Modules\BusIO.cs" Link="Modules\BusIO.cs" />
+    <Compile Include="..\Strategies\Modules\DayConfigReader.cs" Link="Modules\DayConfigReader.cs" />
+    <Compile Include="..\Strategies\Modules\ControlReader.cs" Link="Modules\ControlReader.cs" />
   </ItemGroup>
 
   <ItemGroup>
