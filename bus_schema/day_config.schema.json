@@ -18,7 +18,7 @@
   ],
   "properties": {
     "date_et": {
-      "description": "Día de sesión en ET (America/New_York), YYYY-MM-DD.",
+      "description": "Día de sesión en ET (America/New_York), YYYY-MM-DD. El consumidor rechaza un date_et distinto del día de sesión ET actual (fail-closed, docs/02 §1).",
       "type": "string",
       "format": "date",
       "pattern": "^\\d{4}-\\d{2}-\\d{2}$"

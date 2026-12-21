@@ -7,7 +7,7 @@
 
 ## Decisión
 René aprobó (21/12/2026): ante cualquiera de estos casos, la estrategia pasa a `DONE` desde `PRE_MARKET` y no abre entradas en todo el día.
-- `day_config.json` presente pero ilegible, JSON inválido, fuera del schema o con major de `version` distinto.
+- `day_config.json` presente pero ilegible, JSON inválido, fuera del schema, con major de `version` distinto o con `date_et` distinto del día de sesión ET actual (archivo viejo; agregado por René 21/12/2026).
 - Ventana de noticias con formato inválido, inicio ≥ fin o solapada, venga de `day_config` o del parámetro `NewsBlockWindows`.
 
 El motivo se publica en el bus (ver abajo) y en el log de NT8. No hay reintento ni se usa el valor por defecto como reemplazo. El caso "archivo inexistente" sigue como en `docs/02` §9.
