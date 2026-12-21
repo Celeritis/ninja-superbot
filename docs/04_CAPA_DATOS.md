@@ -1,4 +1,4 @@
-# 04 · Capa de datos y análisis — v0.3
+# 04 · Capa de datos y análisis — v0.4
 
 | Componente | Lenguaje | Responsabilidad |
 |---|---|---|
@@ -16,25 +16,29 @@ Python RPA ──/api/events──►  │  ▲ news fetcher
 ```
 
 ## 1. Esquema lógico
+Implementado en `db/migrations/0001_init.up.sql` (fuente de verdad del DDL). Enumerados como `text` + `CHECK` con los valores del contrato del bus (`docs/03` §3, A7); precios `numeric(10,2)`, USD `numeric(12,2)`.
+
 | Tabla | Columnas clave |
 |---|---|
-| `strategy_versions` | `version PK, git_sha, params jsonb, created_at` |
-| `instruments` | `symbol PK, root, expiry, tick_size, tick_value` |
+| `strategy_versions` | `version PK (semver), git_sha, params jsonb, created_at` — Go da de alta la fila al ver una versión nueva en el bus; `git_sha` y `params` pueden ser null |
+| `backtest_runs` | `id PK, strategy_version FK, params jsonb, data_from, data_to, n_trades, expectancy_r, t_stat, dsr, passed, created_at` — un intento por fila, incluidos los descartados (`docs/05` §5); N = intentos sobre el mismo rango de datos |
+| `instruments` | `symbol PK (nombre NT8 "MES MM-YY"), root, expiry, tick_size, tick_value` — Go hace upsert al verlo por primera vez |
 | `sessions` | `session_date, instrument (PK compuesta), pdh, pdl, pdc, onh, onl, gap, atr14, orh, orl, orw, mode, skip_reason` |
-| `signals` | `signal_id PK, ts, session_date, direction, taken, reject_reason, filters jsonb, strategy_version, run_mode` |
-| `trades` | `trade_uuid PK, signal_id FK, side, entry_ts, entry_px, exit_ts, exit_px, stop_px, target_px, r_pts, pnl_gross, fees, pnl_net, mae, mfe, slippage_ticks, exit_reason, run_mode, strategy_version` |
-| `fills` | `fill_id PK, trade_uuid FK, ts, px, qty, order_type` |
-| `bars_1m` | `instrument, ts (PK compuesta), o, h, l, c, v` + índice BRIN en `ts` |
-| `econ_events` | `id PK, ts_utc, country, name, impact, actual, forecast, previous, source` |
-| `news_headlines` | `id PK, ts_utc, source, title, url UNIQUE, tags text[]` |
-| `session_events` | `session_date, event_id` (relación día ↔ evento) |
+| `signals` | `signal_id uuid PK, ts, session_date (ET), instrument FK, direction, taken, reject_reason, filters jsonb, run_mode, strategy_version FK` — `taken` ⇔ `reject_reason` null; `instrument` lo completa Go desde el `day_config` del día |
+| `trades` | `trade_uuid uuid PK, signal_id FK UNIQUE, instrument FK, side, entry_ts, entry_px, exit_ts, exit_px, stop_px, target_px, r_pts, pnl_gross, fees, pnl_net, mae, mfe, slippage_ticks, exit_reason, run_mode, strategy_version` — FK `(signal_id, run_mode, strategy_version)` diferible; `pnl_gross` lo calcula Go: (exit−entry)·signo·(tick_value/tick_size)·1 contrato; `pnl_net = pnl_gross − fees` |
+| `fills` | `fill_id PK (id de ejecución del productor), trade_uuid FK, ts, px, qty, order_type` |
+| `bars_1m` | `instrument, ts (PK compuesta), o, h, l, c, v` + índice BRIN en `ts` (`ts` = inicio de la vela) |
+| `econ_events` | `id PK, ts_utc, country, name, impact, actual, forecast, previous, source` — UNIQUE `(source, ts_utc, country, name)` |
+| `news_headlines` | `id PK, ts_utc, source, title, url UNIQUE, tags text[]` (GIN) |
+| `session_events` | `session_date, event_id FK` (relación día ↔ evento) |
 | `system_events` | `id PK, ts, component, level, code, message, payload jsonb` |
-| `mv_daily_metrics` | vista materializada; refresh en EOD |
+| `mv_daily_metrics` | vista materializada por `(session_date, run_mode, strategy_version)`: señales, tomadas, trades, wins, losses, pnl_net, sum_r, avg_r. R = `pnl_net / (r_pts · tick_value / tick_size)`. Refresh en EOD con `refresh_daily_metrics()` |
 
 `run_mode ∈ {backtest, sim, live}` · todo `timestamptz` en UTC.
 
 ## 2. Reglas de ingesta
-- Idempotencia: `INSERT … ON CONFLICT (pk) DO UPDATE` sobre `trade_uuid`, `signal_id`, `(instrument, ts)`.
+- Idempotencia: `INSERT … ON CONFLICT (pk) DO UPDATE` sobre `trade_uuid`, `signal_id`, `(instrument, ts)`, `fill_id`; `econ_events` sobre `(source, ts_utc, country, name)`, `news_headlines` sobre `url`.
+- Orden: `signals` antes que `trades` (o `SET CONSTRAINTS ALL DEFERRED` en la misma transacción).
 - Archivo procesado ⇒ `bus/archive/AAAA-MM-DD/`. Archivo inválido ⇒ `bus/rejected/` + `system_events`.
 - Backtests del Strategy Analyzer: exportar CSV ⇒ importar con `run_mode='backtest'`.
 - Señales rechazadas se guardan siempre (permiten simular filtros alternativos sin NT8).
@@ -57,7 +61,11 @@ Python RPA ──/api/events──►  │  ▲ news fetcher
 1. En vivo · 2. Curva de capital + DD por `run_mode` · 3. Distribución de R + expectativa móvil 20 · 4. Calendario térmico · 5. Cortes · 6. Backtest vs vivo.
 
 ## 6. Seguridad y operación
-- Postgres en `localhost`, `scram-sha-256`; roles `ingest` (RW), `app_ro` (RO), `admin`.
+- Postgres en `localhost`, `scram-sha-256`; roles creados por la migración 0001, sin contraseña en el SQL (se asigna desde Credential Manager):
+  - `admin`: dueño de todos los objetos.
+  - `ingest`: SELECT/INSERT/UPDATE (sin DELETE) + `EXECUTE refresh_daily_metrics()` (SECURITY DEFINER, porque el REFRESH exige ser dueño).
+  - `app_ro`: SELECT.
+- La migración 0001 se ejecuta con un rol con CREATEROLE. Su `down` elimina también los roles, que son globales del clúster.
 - Backup nocturno `pg_dump -Fc` en ventana 17–18 ET, cifrado y copiado fuera; restauración de prueba mensual.
 - Migraciones `golang-migrate` en `/db/migrations`.
 
