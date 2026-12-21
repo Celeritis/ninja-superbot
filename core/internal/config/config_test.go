@@ -1,0 +1,85 @@
+package config
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func envMap(m map[string]string) func(string) string {
+	return func(k string) string { return m[k] }
+}
+
+func TestLoadEnvAndFlags(t *testing.T) {
+	bus, schema := t.TempDir(), t.TempDir()
+	c, err := Load([]string{"-sweep-interval", "10s"}, envMap(map[string]string{
+		"SUPERBOT_BUS_DIR":    bus,
+		"SUPERBOT_SCHEMA_DIR": schema,
+		"SUPERBOT_PG_URL":     "postgres://ingest@127.0.0.1:5432/superbot",
+		"SUPERBOT_DEBOUNCE":   "250ms",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.BusDir != bus || c.SchemaDir != schema {
+		t.Errorf("dirs = %q %q", c.BusDir, c.SchemaDir)
+	}
+	if c.SweepInterval != 10*time.Second {
+		t.Errorf("la flag debe ganar al default: %v", c.SweepInterval)
+	}
+	if c.Debounce != 250*time.Millisecond {
+		t.Errorf("debounce = %v", c.Debounce)
+	}
+}
+
+func TestLoadRejectsPasswordInDSN(t *testing.T) {
+	for _, dsn := range []string{
+		"postgres://ingest:secreto@127.0.0.1/superbot",
+		"postgres://ingest@127.0.0.1/superbot?sslmode=disable&password=secreto",
+		"postgresql://ingest@127.0.0.1/superbot?PASSWORD=secreto",
+		"host=127.0.0.1 user=ingest password=secreto dbname=superbot",
+		"host=127.0.0.1 user=ingest dbname=superbot PassWord = secreto",
+	} {
+		_, err := Load(nil, envMap(map[string]string{
+			"SUPERBOT_BUS_DIR":    t.TempDir(),
+			"SUPERBOT_SCHEMA_DIR": t.TempDir(),
+			"SUPERBOT_PG_URL":     dsn,
+		}))
+		if err == nil || !strings.Contains(err.Error(), "contraseña") {
+			t.Errorf("%q: se esperaba error por contraseña, llegó %v", dsn, err)
+		}
+	}
+}
+
+func TestLoadRejectsMalformedURL(t *testing.T) {
+	_, err := Load(nil, envMap(map[string]string{
+		"SUPERBOT_BUS_DIR":    t.TempDir(),
+		"SUPERBOT_SCHEMA_DIR": t.TempDir(),
+		"SUPERBOT_PG_URL":     "postgres://ingest@127.0.0.1:puerto/superbot",
+	}))
+	if err == nil || !strings.Contains(err.Error(), "mal formada") {
+		t.Fatalf("se esperaba error por URL mal formada, llegó %v", err)
+	}
+}
+
+func TestLoadAcceptsKeywordDSNWithoutPassword(t *testing.T) {
+	if _, err := Load(nil, envMap(map[string]string{
+		"SUPERBOT_BUS_DIR":    t.TempDir(),
+		"SUPERBOT_SCHEMA_DIR": t.TempDir(),
+		"SUPERBOT_PG_URL":     "host=127.0.0.1 user=ingest dbname=superbot sslmode=disable",
+	})); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadMissing(t *testing.T) {
+	_, err := Load(nil, envMap(nil))
+	if err == nil {
+		t.Fatal("se esperaba error")
+	}
+	for _, s := range []string{"bus-dir", "schema-dir", "pg-url"} {
+		if !strings.Contains(err.Error(), s) {
+			t.Errorf("falta mencionar %s en %v", s, err)
+		}
+	}
+}

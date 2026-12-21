@@ -1,5 +1,7 @@
-# 03 · Arquitectura del doble bot — v0.3
+# 03 · Arquitectura del doble bot — v0.4
 
+> **Cambios v0.4:** los CSV NT → core se escriben como lotes con nombre `trades_<YYYYMMDDTHHMMSSfffZ>.csv` (tmp → rename) y nunca se anexan en el lugar; el core los consume y los archiva. Sin cambios en `bus_schema/` (contrato sigue en v1.0.0). Ver `docs/adr/0005`.
+>
 > **Cambios v0.3:** contrato del bus v1.0.0 (§3): `signals.csv` suma `run_mode` y `strategy_version` (alinea con la tabla `signals` de `04`); convenciones de tipos y formatos en `bus_schema/`. Ver `docs/adr/0003`.
 
 **Principio:** solo el bot de trading envía órdenes. El RPA enciende, vigila, apaga y —solo en emergencia— cierra todo vía ATI.
@@ -42,9 +44,9 @@ Escritura atómica: `archivo.tmp` → rename. Todo `ts` en UTC ISO-8601.
 | `day_config.json` | RPA → NT | `date_et, mode, instrument, news_block_windows[], daily_loss_usd, weekly_loss_usd, equity_floor_usd, version` |
 | `control.json` | RPA → NT | `cmd: LOCK\|RESUME, issued_ts, nonce` |
 | `heartbeat.json` | NT → RPA (10 s) | `ts, state, position, avg_px, daily_pnl, connected, strategy_version` |
-| `trades.csv` | NT → core | `trade_uuid, signal_id, side, entry_ts, entry_px, exit_ts, exit_px, stop_px, target_px, r_pts, mae, mfe, slippage_ticks, fees, exit_reason, run_mode, strategy_version` |
-| `signals.csv` | NT → core | `signal_id, ts, direction, taken, reject_reason, filters_json, run_mode, strategy_version` |
-| `bars_1m.csv` | NT → core | `instrument, ts, o, h, l, c, v` |
+| `trades_<ts>.csv` | NT → core | `trade_uuid, signal_id, side, entry_ts, entry_px, exit_ts, exit_px, stop_px, target_px, r_pts, mae, mfe, slippage_ticks, fees, exit_reason, run_mode, strategy_version` |
+| `signals_<ts>.csv` | NT → core | `signal_id, ts, direction, taken, reject_reason, filters_json, run_mode, strategy_version` |
+| `bars_1m_<ts>.csv` | NT → core | `instrument, ts, o, h, l, c, v` |
 
 Los JSON Schemas viven en `/bus_schema` y son la fuente de verdad (contrato **v1.0.0**). Convenciones clave:
 - `ts` solo con sufijo `Z` y como máximo milisegundos (`2027-01-12T14:30:00.250Z`). `bars_1m.ts` = **inicio** de la vela (NT8 sella al cierre ⇒ el productor resta 1 min). `signals.ts` = cierre de la vela 5m de la señal.
@@ -52,6 +54,7 @@ Los JSON Schemas viven en `/bus_schema` y son la fuente de verdad (contrato **v1
 - `day_config.version` = versión semver del contrato; NT rechaza un major distinto.
 - `daily_pnl` en USD neto, realizado + no realizado; `mae`/`mfe` en puntos.
 - CSV: UTF-8 sin BOM, `,`, punto decimal, encabezado en el orden de la tabla, vacío = `null`; `filters_json` como JSON entre comillas.
+- CSV NT → core en **lotes**: cada archivo es un lote cerrado `<mensaje>_<YYYYMMDDTHHMMSSfffZ>.csv` (UTC, p. ej. `trades_20270112T151437480Z.csv`) escrito con tmp → rename; el productor nunca anexa a un archivo ya renombrado. El nombre sin sufijo (`trades.csv`) se acepta como lote único. El core consume `^(trades|signals|bars_1m)(_[0-9TZ]+)?\.csv$`, ignora `*.tmp` y mueve cada lote a `bus/archive/AAAA-MM-DD/` tras el commit (docs/04 §2).
 
 ## 4. Kill switch (4 capas)
 1. RiskGuard dentro de la estrategia.

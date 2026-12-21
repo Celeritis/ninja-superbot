@@ -1,0 +1,10 @@
+{
+  "date_et": "2027-01-12",
+  "mode": "TRADE",
+  "instrument": "MES 03-27",
+  "news_block_windows": ["09:58-10:05"],
+  "daily_loss_usd": 50,
+  "weekly_loss_usd": 100,
+  "equity_floor_usd": 350,
+  "version": "1.0.0"
+}
