@@ -9,11 +9,13 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$Source = (Join-Path $PSScriptRoot '..\nt8\Strategies'),
+  [string]$Source,
   [string]$Target = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'NinjaTrader 8\bin\Custom\Strategies\SuperBot')
 )
 $ErrorActionPreference = 'Stop'
 
+# En PowerShell 5.1 con -File, $PSScriptRoot está vacío en los defaults de param().
+if (-not $Source) { $Source = Join-Path $PSScriptRoot '..\nt8\Strategies' }
 $Source = (Resolve-Path $Source).Path
 $custom = Split-Path (Split-Path $Target -Parent) -Parent
 if (-not (Test-Path $custom)) { throw "No se encontró NinjaTrader 8 en: $custom" }
