@@ -1,0 +1,9 @@
+{
+  "ts": "2027-01-13T15:20:20Z",
+  "state": "IN_POSITION",
+  "position": -1,
+  "avg_px": 6012.75,
+  "daily_pnl": -6.24,
+  "connected": true,
+  "strategy_version": "0.1.0"
+}

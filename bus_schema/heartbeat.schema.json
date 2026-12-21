@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Celeritis/ninja-superbot/bus_schema/heartbeat.schema.json",
+  "version": "1.0.0",
+  "title": "heartbeat.json",
+  "description": "NT → RPA cada 10 s (docs/03 §3). Escritura atómica .tmp → rename.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ts", "state", "position", "avg_px", "daily_pnl", "connected", "strategy_version"],
+  "properties": {
+    "ts": {
+      "description": "Momento de escritura en UTC ISO-8601 con sufijo Z.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+    },
+    "state": {
+      "description": "Estado de la máquina de estados de docs/02 §8.",
+      "enum": ["PRE_MARKET", "BUILDING_OR", "FILTER_CHECK", "ARMED", "IN_POSITION", "DONE", "LOCKED"]
+    },
+    "position": {
+      "description": "Contratos con signo: >0 long, <0 short, 0 flat.",
+      "type": "integer"
+    },
+    "avg_px": {
+      "description": "Precio medio de la posición abierta; null si position = 0.",
+      "type": ["number", "null"],
+      "exclusiveMinimum": 0
+    },
+    "daily_pnl": {
+      "description": "PnL del día en USD, neto de comisiones, realizado + no realizado.",
+      "type": "number"
+    },
+    "connected": {
+      "description": "Conexión de datos/broker activa en NT8.",
+      "type": "boolean"
+    },
+    "strategy_version": {
+      "description": "Versión semver de la estrategia (strategy_versions.version).",
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+    }
+  },
+  "if": {
+    "properties": { "position": { "const": 0 } }
+  },
+  "then": {
+    "properties": { "avg_px": { "type": "null" } }
+  },
+  "else": {
+    "properties": { "avg_px": { "type": "number" } }
+  }
+}

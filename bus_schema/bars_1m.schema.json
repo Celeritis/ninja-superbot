@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Celeritis/ninja-superbot/bus_schema/bars_1m.schema.json",
+  "version": "1.0.0",
+  "title": "bars_1m.csv (fila)",
+  "description": "NT → core. Una fila por vela de 1 minuto cerrada (docs/03 §3). CSV UTF-8 sin BOM, separador ',', punto decimal, encabezado con los nombres de 'required' en ese orden. El esquema valida la fila ya tipada. ts = INICIO de la vela: NT8 sella las barras al cierre, el productor resta 1 minuto. Solo se escriben velas cerradas (sin look-ahead).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["instrument", "ts", "o", "h", "l", "c", "v"],
+  "$defs": {
+    "price": {
+      "description": "Precio MES (tick 0.25).",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "multipleOf": 0.25
+    }
+  },
+  "properties": {
+    "instrument": {
+      "description": "Nombre NT8 del contrato, p. ej. 'MES 03-27'. Solo vencimientos trimestrales (H, M, U, Z).",
+      "type": "string",
+      "pattern": "^MES (03|06|09|12)-\\d{2}$"
+    },
+    "ts": {
+      "description": "Inicio de la vela, UTC ISO-8601 con sufijo Z, en minuto exacto.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:00Z$"
+    },
+    "o": { "$ref": "#/$defs/price" },
+    "h": { "description": "h >= max(o, c) lo valida el consumidor.", "$ref": "#/$defs/price" },
+    "l": { "description": "l <= min(o, c) lo valida el consumidor.", "$ref": "#/$defs/price" },
+    "c": { "$ref": "#/$defs/price" },
+    "v": { "type": "integer", "minimum": 0 }
+  }
+}

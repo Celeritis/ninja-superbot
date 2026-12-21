@@ -1,0 +1,19 @@
+{
+  "signal_id": "1f8b3d6a-7c2e-4a91-8f05-b4e9d2c7a6e3",
+  "ts": "2027-01-14T15:00:00Z",
+  "direction": "SHORT",
+  "taken": false,
+  "reject_reason": "NEWS_BLOCK",
+  "filters_json": {
+    "close": 6008.25,
+    "orh": 6019.5,
+    "orl": 6009.5,
+    "vwap": 6013.9,
+    "vwap_slope": -0.37,
+    "room_r": 1.2,
+    "stop_pts": 5,
+    "in_news_block": true
+  },
+  "run_mode": "sim",
+  "strategy_version": "0.1.0"
+}

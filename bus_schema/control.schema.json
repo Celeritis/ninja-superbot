@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Celeritis/ninja-superbot/bus_schema/control.schema.json",
+  "version": "1.0.0",
+  "title": "control.json",
+  "description": "RPA → NT. Comando de control de la estrategia (docs/03 §3). Escritura atómica .tmp → rename. El consumidor descarta nonces ya vistos (anti-replay).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["cmd", "issued_ts", "nonce"],
+  "properties": {
+    "cmd": {
+      "description": "LOCK bloquea nuevas entradas; RESUME las rehabilita.",
+      "enum": ["LOCK", "RESUME"]
+    },
+    "issued_ts": {
+      "description": "Momento de emisión en UTC ISO-8601 con sufijo Z.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+    },
+    "nonce": {
+      "description": "UUID v4 único por comando.",
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    }
+  }
+}

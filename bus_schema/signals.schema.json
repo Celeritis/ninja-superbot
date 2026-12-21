@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Celeritis/ninja-superbot/bus_schema/signals.schema.json",
+  "version": "1.0.0",
+  "title": "signals.csv (fila)",
+  "description": "NT → core. Una fila por señal evaluada, tomada o rechazada (docs/03 §3, docs/04 §2). CSV UTF-8 sin BOM, separador ',', punto decimal, encabezado con los nombres de 'required' en ese orden, campo vacío = null; filters_json va como JSON entre comillas. El esquema valida la fila ya tipada. Los filtros de día (ancho del OR, mode = NO_TRADE) no generan señales.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "signal_id",
+    "ts",
+    "direction",
+    "taken",
+    "reject_reason",
+    "filters_json",
+    "run_mode",
+    "strategy_version"
+  ],
+  "properties": {
+    "signal_id": {
+      "description": "UUID v4 de la señal.",
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "ts": {
+      "description": "Cierre de la vela 5m que generó la señal, UTC con sufijo Z, en minuto múltiplo de 5.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:[0-5][05]:00Z$"
+    },
+    "direction": {
+      "enum": [
+        "LONG",
+        "SHORT"
+      ]
+    },
+    "taken": {
+      "type": "boolean"
+    },
+    "reject_reason": {
+      "description": "null si taken = true; obligatorio si taken = false.",
+      "enum": [
+        null,
+        "NEWS_BLOCK",
+        "VWAP_SIDE",
+        "VWAP_SLOPE",
+        "ROOM",
+        "DIRECTION_DONE",
+        "MAX_TRADES",
+        "OUTSIDE_WINDOW",
+        "LOCKED"
+      ]
+    },
+    "filters_json": {
+      "description": "Valores con los que se evaluaron los filtros, para simular filtros alternativos sin NT8.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "close",
+        "orh",
+        "orl",
+        "vwap",
+        "vwap_slope",
+        "room_r",
+        "stop_pts",
+        "in_news_block"
+      ],
+      "properties": {
+        "close": {
+          "description": "Cierre de la vela 5m (precio MES).",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "multipleOf": 0.25
+        },
+        "orh": {
+          "description": "Máximo del opening range (precio MES).",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "multipleOf": 0.25
+        },
+        "orl": {
+          "description": "Mínimo del opening range (precio MES).",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "multipleOf": 0.25
+        },
+        "vwap": {
+          "type": "number"
+        },
+        "vwap_slope": {
+          "description": "VWAP[0] − VWAP[3 barras 5m].",
+          "type": "number"
+        },
+        "room_r": {
+          "description": "Distancia al próximo nivel en múltiplos de R.",
+          "type": "number"
+        },
+        "stop_pts": {
+          "description": "Stop que tendría la entrada, en puntos.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "in_news_block": {
+          "description": "La hora ET de ejecución cae en una ventana de news_block_windows.",
+          "type": "boolean"
+        }
+      }
+    },
+    "run_mode": {
+      "enum": [
+        "backtest",
+        "sim",
+        "live"
+      ]
+    },
+    "strategy_version": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+    }
+  },
+  "if": {
+    "properties": {
+      "taken": {
+        "const": true
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "reject_reason": {
+        "const": null
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "reject_reason": {
+        "type": "string"
+      }
+    }
+  }
+}

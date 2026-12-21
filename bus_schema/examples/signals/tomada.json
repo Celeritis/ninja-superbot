@@ -1,0 +1,19 @@
+{
+  "signal_id": "7e1a9c3b-5d2f-4a60-b8e4-1c9d0f7a2b35",
+  "ts": "2027-01-12T14:50:00Z",
+  "direction": "LONG",
+  "taken": true,
+  "reject_reason": null,
+  "filters_json": {
+    "close": 6021.0,
+    "orh": 6019.5,
+    "orl": 6009.5,
+    "vwap": 6015.42,
+    "vwap_slope": 0.84,
+    "room_r": 1.6,
+    "stop_pts": 5,
+    "in_news_block": false
+  },
+  "run_mode": "sim",
+  "strategy_version": "0.1.0"
+}

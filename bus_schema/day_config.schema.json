@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Celeritis/ninja-superbot/bus_schema/day_config.schema.json",
+  "version": "1.0.0",
+  "title": "day_config.json",
+  "description": "RPA → NT. Configuración del día de sesión, escrita antes de las 09:20 ET (docs/03 §3, docs/02 §1). Escritura atómica .tmp → rename.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "date_et",
+    "mode",
+    "instrument",
+    "news_block_windows",
+    "daily_loss_usd",
+    "weekly_loss_usd",
+    "equity_floor_usd",
+    "version"
+  ],
+  "properties": {
+    "date_et": {
+      "description": "Día de sesión en ET (America/New_York), YYYY-MM-DD.",
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "mode": {
+      "description": "TRADE habilita la estrategia; NO_TRADE la deja sin operar (p. ej. FOMC).",
+      "enum": ["TRADE", "NO_TRADE"]
+    },
+    "instrument": {
+      "description": "Nombre NT8 del contrato con vencimiento, p. ej. 'MES 03-27'. Solo vencimientos trimestrales (H, M, U, Z).",
+      "type": "string",
+      "pattern": "^MES (03|06|09|12)-\\d{2}$"
+    },
+    "news_block_windows": {
+      "description": "Ventanas ET 'HH:mm-HH:mm' en las que no se abren nuevas entradas. Lista vacía = sin bloqueos. Inicio < fin y no solapamiento los valida el consumidor.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^([01]\\d|2[0-3]):[0-5]\\d-([01]\\d|2[0-3]):[0-5]\\d$"
+      }
+    },
+    "daily_loss_usd": {
+      "description": "Pérdida diaria máxima en USD (magnitud positiva).",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "weekly_loss_usd": {
+      "description": "Pérdida semanal máxima en USD (magnitud positiva).",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "equity_floor_usd": {
+      "description": "Equity mínima en USD; por debajo, apagado total.",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "version": {
+      "description": "Versión semver del contrato con la que se escribió el archivo. El consumidor rechaza un major distinto.",
+      "type": "string",
+      "pattern": "^1\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+    }
+  }
+}
