@@ -1,0 +1,98 @@
+// Package config carga la configuración de superbot-core desde flags y
+// variables de entorno (las flags ganan). No maneja secretos: la contraseña
+// de PostgreSQL la resuelve pgx desde PGPASSWORD/pgpass hasta que exista
+// la integración con Windows Credential Manager (internal/svc).
+package config
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Config es la configuración efectiva del proceso.
+type Config struct {
+	BusDir        string        // directorio del bus (C:\SuperBot\bus)
+	SchemaDir     string        // directorio de bus_schema/*.schema.json
+	PGURL         string        // DSN de PostgreSQL, sin contraseña
+	SweepInterval time.Duration // barrido de respaldo de bus/
+	Debounce      time.Duration // espera tras un evento fsnotify
+}
+
+const envPrefix = "SUPERBOT_"
+
+// Load parsea args (sin el nombre del programa) con fallback a getenv.
+func Load(args []string, getenv func(string) string) (Config, error) {
+	fs := flag.NewFlagSet("superbot-core", flag.ContinueOnError)
+	env := func(k, def string) string {
+		if v := strings.TrimSpace(getenv(envPrefix + k)); v != "" {
+			return v
+		}
+		return def
+	}
+	sweepDef, err := time.ParseDuration(env("SWEEP_INTERVAL", "30s"))
+	if err != nil {
+		return Config{}, fmt.Errorf("%sSWEEP_INTERVAL: %w", envPrefix, err)
+	}
+	debDef, err := time.ParseDuration(env("DEBOUNCE", "500ms"))
+	if err != nil {
+		return Config{}, fmt.Errorf("%sDEBOUNCE: %w", envPrefix, err)
+	}
+
+	var c Config
+	fs.StringVar(&c.BusDir, "bus-dir", env("BUS_DIR", ""), "directorio del bus ("+envPrefix+"BUS_DIR)")
+	fs.StringVar(&c.SchemaDir, "schema-dir", env("SCHEMA_DIR", ""), "directorio de bus_schema ("+envPrefix+"SCHEMA_DIR)")
+	fs.StringVar(&c.PGURL, "pg-url", env("PG_URL", ""), "DSN de PostgreSQL sin contraseña ("+envPrefix+"PG_URL)")
+	fs.DurationVar(&c.SweepInterval, "sweep-interval", sweepDef, "barrido de respaldo ("+envPrefix+"SWEEP_INTERVAL)")
+	fs.DurationVar(&c.Debounce, "debounce", debDef, "espera tras un evento del watcher ("+envPrefix+"DEBOUNCE)")
+	if err := fs.Parse(args); err != nil {
+		return Config{}, err
+	}
+	return c, c.validate()
+}
+
+func (c *Config) validate() error {
+	var errs []error
+	if c.BusDir == "" {
+		errs = append(errs, errors.New("falta bus-dir"))
+	}
+	if c.SchemaDir == "" {
+		errs = append(errs, errors.New("falta schema-dir"))
+	}
+	if c.PGURL == "" {
+		errs = append(errs, errors.New("falta pg-url"))
+	} else if u, err := url.Parse(c.PGURL); err == nil && u.User != nil {
+		if _, has := u.User.Password(); has {
+			errs = append(errs, errors.New("pg-url no debe incluir contraseña (usar PGPASSWORD/pgpass o Credential Manager)"))
+		}
+	}
+	if c.SweepInterval < time.Second {
+		errs = append(errs, errors.New("sweep-interval debe ser >= 1s"))
+	}
+	if c.Debounce < 0 {
+		errs = append(errs, errors.New("debounce no puede ser negativo"))
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	for _, d := range []*string{&c.BusDir, &c.SchemaDir} {
+		abs, err := filepath.Abs(*d)
+		if err != nil {
+			return err
+		}
+		st, err := os.Stat(abs)
+		if err != nil {
+			return err
+		}
+		if !st.IsDir() {
+			return fmt.Errorf("%s no es un directorio", abs)
+		}
+		*d = abs
+	}
+	return nil
+}
