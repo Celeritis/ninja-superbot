@@ -243,6 +243,48 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
     }
 
+    public class ConnectionGateTests
+    {
+        [Fact]
+        public void Connecting_inicial_no_bloquea()
+        {
+            var g = new ConnectionGate();
+            Assert.False(g.ShouldLock(LinkState.Connecting, LinkState.Connecting));
+            Assert.False(g.ShouldLock(LinkState.Connected, LinkState.Connecting));
+            Assert.False(g.ShouldLock(LinkState.Connected, LinkState.Connected));
+        }
+
+        [Theory]
+        [InlineData(LinkState.Connecting, LinkState.Connected)]
+        [InlineData(LinkState.Connected, LinkState.Connecting)]
+        [InlineData(LinkState.Down, LinkState.Connected)]
+        [InlineData(LinkState.Connected, LinkState.Down)]
+        public void Tras_conectar_cualquier_corte_bloquea(LinkState orders, LinkState prices)
+        {
+            var g = new ConnectionGate();
+            Assert.False(g.ShouldLock(LinkState.Connected, LinkState.Connected));
+            Assert.True(g.ShouldLock(orders, prices));
+        }
+
+        [Fact]
+        public void Con_datos_en_tiempo_real_un_Connecting_bloquea()
+        {
+            var g = new ConnectionGate();
+            Assert.False(g.ShouldLock(LinkState.Connecting, LinkState.Connecting));
+            g.MarkConnected();
+            Assert.True(g.ShouldLock(LinkState.Connecting, LinkState.Connecting));
+        }
+
+        [Theory]
+        [InlineData(LinkState.Down, LinkState.Connecting)]
+        [InlineData(LinkState.Connecting, LinkState.Down)]
+        [InlineData(LinkState.Down, LinkState.Down)]
+        public void Enlace_caido_antes_de_conectar_bloquea(LinkState orders, LinkState prices)
+        {
+            Assert.True(new ConnectionGate().ShouldLock(orders, prices));
+        }
+    }
+
     public class RiskGuardTests
     {
         private static RiskLimits Spec() { return new RiskLimits(50, 100, 350); }

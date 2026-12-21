@@ -48,6 +48,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private RunMode _runMode;
         private Timer _heartbeatTimer;
         private volatile bool _connected = true;
+        private readonly ConnectionGate _connectionGate = new ConnectionGate();
 
         protected override void OnStateChange()
         {
@@ -143,6 +144,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             }
             else if (BarsInProgress == 1)
             {
+                if (State == State.Realtime) _connectionGate.MarkConnected();
                 Apply(_engine.OnBar1m(et, utc, Open[0], High[0], Low[0], Close[0], (long)Volume[0], Equity()));
             }
             else if (BarsInProgress == 2)
@@ -222,11 +224,17 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             ConnectionStatus price = connectionStatusUpdate.PriceStatus;
             bool ok = st == ConnectionStatus.Connected && price == ConnectionStatus.Connected;
             _connected = ok;
-            if (!ok)
+            if (_connectionGate.ShouldLock(ToLink(st), ToLink(price)))
             {
                 // El motor no es thread-safe: se ejecuta en el hilo de la estrategia.
                 TriggerCustomEvent(o => Apply(_engine.OnConnectionLost("Conexión " + st + " / datos " + price)), null);
             }
+        }
+
+        private static LinkState ToLink(ConnectionStatus s)
+        {
+            if (s == ConnectionStatus.Connected) return LinkState.Connected;
+            return s == ConnectionStatus.Connecting ? LinkState.Connecting : LinkState.Down;
         }
 
         // ------------------------------------------------------------------ heartbeat y control
@@ -335,10 +343,20 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 ManualNewsWindows = NewsBlockWindows,
                 VariantB = EntryMode != OrbEntryMode.CloseConfirm || ExitMode != OrbExitMode.FixedTarget,
                 ParamError = paramError,
-                Instrument = Instrument.FullName,
+                Instrument = BusInstrumentName(),
                 RunMode = _runMode,
                 StrategyVersion = StrategyVersionValue
             };
+        }
+
+        /// <summary>
+        /// Nombre "MES MM-YY" del contrato del bus (bars_1m). FullName no sirve: NT8 8.1.9.3 devuelve "MES MAR27".
+        /// </summary>
+        private string BusInstrumentName()
+        {
+            // Contrato continuo ("MES ##-##"): no es un contrato real; se deja FullName para que BarRow lo rechace.
+            if (Instrument.FullName.IndexOf('#') >= 0) return Instrument.FullName;
+            return Instrument.MasterInstrument.Name + " " + Instrument.Expiry.ToString("MM-yy", CultureInfo.InvariantCulture);
         }
 
         private DayConfigResult LoadDayConfig(DateTime sessionDateEt)
