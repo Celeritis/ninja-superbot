@@ -24,13 +24,20 @@
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
     },
     "ts": {
-      "description": "Cierre de la vela 5m que generó la señal, UTC ISO-8601 con sufijo Z.",
+      "description": "Cierre de la vela 5m que generó la señal, UTC con sufijo Z, en minuto múltiplo de 5.",
       "type": "string",
       "format": "date-time",
-      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:[0-5][05]:00Z$"
     },
-    "direction": { "enum": ["LONG", "SHORT"] },
-    "taken": { "type": "boolean" },
+    "direction": {
+      "enum": [
+        "LONG",
+        "SHORT"
+      ]
+    },
+    "taken": {
+      "type": "boolean"
+    },
     "reject_reason": {
       "description": "null si taken = true; obligatorio si taken = false.",
       "enum": [
@@ -49,31 +56,88 @@
       "description": "Valores con los que se evaluaron los filtros, para simular filtros alternativos sin NT8.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["close", "orh", "orl", "vwap", "vwap_slope", "room_r", "stop_pts", "in_news_block"],
+      "required": [
+        "close",
+        "orh",
+        "orl",
+        "vwap",
+        "vwap_slope",
+        "room_r",
+        "stop_pts",
+        "in_news_block"
+      ],
       "properties": {
-        "close": { "description": "Cierre de la vela 5m.", "type": "number" },
-        "orh": { "type": "number" },
-        "orl": { "type": "number" },
-        "vwap": { "type": "number" },
-        "vwap_slope": { "description": "VWAP[0] − VWAP[3 barras 5m].", "type": "number" },
-        "room_r": { "description": "Distancia al próximo nivel en múltiplos de R.", "type": "number" },
-        "stop_pts": { "description": "Stop que tendría la entrada, en puntos.", "type": "number", "exclusiveMinimum": 0 },
-        "in_news_block": { "description": "La hora ET de ejecución cae en una ventana de news_block_windows.", "type": "boolean" }
+        "close": {
+          "description": "Cierre de la vela 5m (precio MES).",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "multipleOf": 0.25
+        },
+        "orh": {
+          "description": "Máximo del opening range (precio MES).",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "multipleOf": 0.25
+        },
+        "orl": {
+          "description": "Mínimo del opening range (precio MES).",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "multipleOf": 0.25
+        },
+        "vwap": {
+          "type": "number"
+        },
+        "vwap_slope": {
+          "description": "VWAP[0] − VWAP[3 barras 5m].",
+          "type": "number"
+        },
+        "room_r": {
+          "description": "Distancia al próximo nivel en múltiplos de R.",
+          "type": "number"
+        },
+        "stop_pts": {
+          "description": "Stop que tendría la entrada, en puntos.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "in_news_block": {
+          "description": "La hora ET de ejecución cae en una ventana de news_block_windows.",
+          "type": "boolean"
+        }
       }
     },
-    "run_mode": { "enum": ["backtest", "sim", "live"] },
+    "run_mode": {
+      "enum": [
+        "backtest",
+        "sim",
+        "live"
+      ]
+    },
     "strategy_version": {
       "type": "string",
       "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
     }
   },
   "if": {
-    "properties": { "taken": { "const": true } }
+    "properties": {
+      "taken": {
+        "const": true
+      }
+    }
   },
   "then": {
-    "properties": { "reject_reason": { "const": null } }
+    "properties": {
+      "reject_reason": {
+        "const": null
+      }
+    }
   },
   "else": {
-    "properties": { "reject_reason": { "type": "string" } }
+    "properties": {
+      "reject_reason": {
+        "type": "string"
+      }
+    }
   }
 }

@@ -28,9 +28,9 @@
       "enum": ["TRADE", "NO_TRADE"]
     },
     "instrument": {
-      "description": "Nombre NT8 del contrato con vencimiento, p. ej. 'MES 03-27'.",
+      "description": "Nombre NT8 del contrato con vencimiento, p. ej. 'MES 03-27'. Solo vencimientos trimestrales (H, M, U, Z).",
       "type": "string",
-      "pattern": "^MES (0[1-9]|1[0-2])-\\d{2}$"
+      "pattern": "^MES (03|06|09|12)-\\d{2}$"
     },
     "news_block_windows": {
       "description": "Ventanas ET 'HH:mm-HH:mm' en las que no se abren nuevas entradas. Lista vacía = sin bloqueos. Inicio < fin y no solapamiento los valida el consumidor.",

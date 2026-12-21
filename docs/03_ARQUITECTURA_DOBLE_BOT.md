@@ -47,7 +47,7 @@ Escritura atómica: `archivo.tmp` → rename. Todo `ts` en UTC ISO-8601.
 | `bars_1m.csv` | NT → core | `instrument, ts, o, h, l, c, v` |
 
 Los JSON Schemas viven en `/bus_schema` y son la fuente de verdad (contrato **v1.0.0**). Convenciones clave:
-- `ts` solo con sufijo `Z`. `bars_1m.ts` = **inicio** de la vela (NT8 sella al cierre ⇒ el productor resta 1 min). `signals.ts` = cierre de la vela 5m de la señal.
+- `ts` solo con sufijo `Z` y como máximo milisegundos (`2027-01-12T14:30:00.250Z`). `bars_1m.ts` = **inicio** de la vela (NT8 sella al cierre ⇒ el productor resta 1 min). `signals.ts` = cierre de la vela 5m de la señal.
 - `instrument` = nombre NT8 (`MES 03-27`). `signal_id` y `trade_uuid` = UUID v4. `strategy_version` = semver.
 - `day_config.version` = versión semver del contrato; NT rechaza un major distinto.
 - `daily_pnl` en USD neto, realizado + no realizado; `mae`/`mfe` en puntos.

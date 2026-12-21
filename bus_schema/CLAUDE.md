@@ -9,7 +9,7 @@ Spec: `docs/03_ARQUITECTURA_DOBLE_BOT.md` §3. **Es contrato: todo cambio requie
 - Productores y consumidores (C#, Python, Go) se adaptan **después** de mergeado el esquema, en PRs separados.
 
 ## Convenciones v1.0.0 (ver `docs/adr/0003`)
-- `ts`: `format: date-time` + patrón solo con sufijo `Z`. `bars_1m.ts` = inicio de vela, minuto exacto.
+- `ts`: `format: date-time` + patrón solo con sufijo `Z` y **como máximo milisegundos**. Formatos de referencia: C# `ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")`, Python `dt.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")`, Go `t.UTC().Format("2006-01-02T15:04:05.000Z07:00")`. `ToString("o")`, `isoformat()` y `RFC3339Nano` por defecto **no** cumplen. `bars_1m.ts` = inicio de vela, minuto exacto; `signals.ts` = cierre de vela 5m.
 - Precios MES: `number`, `exclusiveMinimum: 0`, `multipleOf: 0.25`. USD: `number` sin `multipleOf`.
 - UUID v4 en minúsculas (`format: uuid` + patrón). Semver con patrón explícito.
 - CSV: UTF-8 sin BOM, `,`, punto decimal, encabezado = orden de `required`, vacío = `null`. El esquema valida la fila **ya tipada**; `filters_json` se parsea a objeto antes de validar.

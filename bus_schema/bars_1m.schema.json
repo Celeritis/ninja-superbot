@@ -17,9 +17,9 @@
   },
   "properties": {
     "instrument": {
-      "description": "Nombre NT8 del contrato, p. ej. 'MES 03-27'.",
+      "description": "Nombre NT8 del contrato, p. ej. 'MES 03-27'. Solo vencimientos trimestrales (H, M, U, Z).",
       "type": "string",
-      "pattern": "^MES (0[1-9]|1[0-2])-\\d{2}$"
+      "pattern": "^MES (03|06|09|12)-\\d{2}$"
     },
     "ts": {
       "description": "Inicio de la vela, UTC ISO-8601 con sufijo Z, en minuto exacto.",
