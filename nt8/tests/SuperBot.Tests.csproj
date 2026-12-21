@@ -9,6 +9,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>NinjaTrader.NinjaScript.Strategies.SuperBot.Tests</RootNamespace>
     <AssemblyName>SuperBot.Tests</AssemblyName>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
 
   <!-- Solo módulos puros (sin using NinjaTrader.*). Vincular aquí cada módulo puro nuevo. -->
