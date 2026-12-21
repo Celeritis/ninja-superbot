@@ -145,15 +145,19 @@ func (in *Ingester) Sweep(ctx context.Context) (Stats, error) {
 		return Stats{}, err
 	}
 	var st Stats
+	var errs []error
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return st, err
 		}
+		// Un error de infraestructura en un archivo (p. ej. rename bloqueado
+		// en Windows) no frena a los siguientes; se reintenta en el próximo
+		// barrido.
 		if err := in.processFile(ctx, f, &st); err != nil {
-			return st, fmt.Errorf("%s: %w", f.name, err)
+			errs = append(errs, fmt.Errorf("%s: %w", f.name, err))
 		}
 	}
-	return st, nil
+	return st, errors.Join(errs...)
 }
 
 func (in *Ingester) processFile(ctx context.Context, f pendingFile, st *Stats) error {

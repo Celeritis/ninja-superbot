@@ -41,8 +41,9 @@ Implementado en `db/migrations/0001_init.up.sql` (fuente de verdad del DDL). Enu
 - Upsert con `… DO UPDATE … WHERE (cols) IS DISTINCT FROM EXCLUDED`: reprocesar un lote no reescribe filas. `sessions` sobre `(session_date, instrument)`.
 - Un worker, `fsnotify` + barrido de respaldo. Orden por barrido: `day_config` → `bars_1m` → `signals` → `trades`. Una transacción por archivo (todo o nada).
 - Archivo procesado ⇒ `bus/archive/AAAA-MM-DD/` (fecha UTC de proceso) **solo tras el commit**; si el rename falla se reprocesa sin duplicar. Archivo inválido (esquema, o `CHECK`/tipo en la base) ⇒ `bus/rejected/` + `system_events` (`core.ingest`, `BUS_INVALID`).
-- Dependencia faltante (trade sin su señal, señal sin `sessions` para su fecha ET) ⇒ el archivo queda en `bus/` y se reintenta en cada barrido; un único `system_events` `BUS_PENDING` por archivo.
+- Dependencia faltante (trade sin su señal, señal sin `sessions` para su fecha ET) ⇒ el archivo queda en `bus/` y se reintenta en cada barrido; un único `system_events` `BUS_PENDING` por archivo y por ejecución del proceso (un reinicio vuelve a avisar).
 - `day_config.json` (del RPA, lo lee NT) no se mueve: se valida y hace upsert de `sessions(session_date, instrument, mode)`. `signals.instrument` sale de `sessions` por `session_date` (fecha ET de `ts`); `trades.instrument`, de su señal. Inválido ⇒ `BUS_INVALID`, sin moverlo.
+- Un upsert de señal que cambie `run_mode`/`strategy_version` de una señal ya referenciada por un trade viola la FK ⇒ lote a `bus/rejected/`. Valores con más de 2 decimales en columnas `numeric(…,2)` sin `multipleOf` en el esquema (`fees`, `r_pts`, `mae`, `mfe`) ⇒ inválido, sin redondeo silencioso.
 - `instruments`: alta automática solo para MES (`tick_size` 0.25, `tick_value` 1.25 USD, `expiry` = 3.er viernes del mes del símbolo). Ver `docs/adr/0005`.
 - Backtests del Strategy Analyzer: exportar CSV ⇒ importar con `run_mode='backtest'`.
 - Señales rechazadas se guardan siempre (permiten simular filtros alternativos sin NT8).

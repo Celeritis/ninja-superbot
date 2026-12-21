@@ -44,9 +44,9 @@ Escritura atómica: `archivo.tmp` → rename. Todo `ts` en UTC ISO-8601.
 | `day_config.json` | RPA → NT | `date_et, mode, instrument, news_block_windows[], daily_loss_usd, weekly_loss_usd, equity_floor_usd, version` |
 | `control.json` | RPA → NT | `cmd: LOCK\|RESUME, issued_ts, nonce` |
 | `heartbeat.json` | NT → RPA (10 s) | `ts, state, position, avg_px, daily_pnl, connected, strategy_version` |
-| `trades.csv` | NT → core | `trade_uuid, signal_id, side, entry_ts, entry_px, exit_ts, exit_px, stop_px, target_px, r_pts, mae, mfe, slippage_ticks, fees, exit_reason, run_mode, strategy_version` |
-| `signals.csv` | NT → core | `signal_id, ts, direction, taken, reject_reason, filters_json, run_mode, strategy_version` |
-| `bars_1m.csv` | NT → core | `instrument, ts, o, h, l, c, v` |
+| `trades_<ts>.csv` | NT → core | `trade_uuid, signal_id, side, entry_ts, entry_px, exit_ts, exit_px, stop_px, target_px, r_pts, mae, mfe, slippage_ticks, fees, exit_reason, run_mode, strategy_version` |
+| `signals_<ts>.csv` | NT → core | `signal_id, ts, direction, taken, reject_reason, filters_json, run_mode, strategy_version` |
+| `bars_1m_<ts>.csv` | NT → core | `instrument, ts, o, h, l, c, v` |
 
 Los JSON Schemas viven en `/bus_schema` y son la fuente de verdad (contrato **v1.0.0**). Convenciones clave:
 - `ts` solo con sufijo `Z` y como máximo milisegundos (`2027-01-12T14:30:00.250Z`). `bars_1m.ts` = **inicio** de la vela (NT8 sella al cierre ⇒ el productor resta 1 min). `signals.ts` = cierre de la vela 5m de la señal.

@@ -327,8 +327,15 @@ func (a *applier) trade(ctx context.Context, r *ingest.Row) error {
 	if err != nil {
 		return err
 	}
+	// Columnas numeric(…,2) sin multipleOf en el esquema: más de 2 decimales
+	// se rechaza en vez de dejar que la base redondee en silencio.
+	for _, col := range []string{"fees", "r_pts", "mae", "mfe"} {
+		if d := dec(v[col]); !d.Equal(d.Round(2)) {
+			return errContent{fmt.Sprintf("%s=%s tiene más de 2 decimales (numeric(…,2))", col, v[col])}
+		}
+	}
 	entry, exit := dec(v["entry_px"]), dec(v["exit_px"])
-	fees := dec(v["fees"]).Round(2) // numeric(12,2): mismo redondeo que la base
+	fees := dec(v["fees"])
 	sign := decimal.NewFromInt(1)
 	if str(v["side"]) == "SHORT" {
 		sign = sign.Neg()

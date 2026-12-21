@@ -417,6 +417,22 @@ func TestInvalidFilesRejectedAtomically(t *testing.T) {
 	}
 }
 
+// Más de 2 decimales en una columna numeric(…,2) ⇒ inválido, sin redondeo.
+func TestTradeScaleRejected(t *testing.T) {
+	e := newEnv(t)
+	e.copyLote("day_config.json", "signals_20270112T150000000Z.csv")
+	e.write("trades_20270112T151500000Z.csv",
+		"trade_uuid,signal_id,side,entry_ts,entry_px,exit_ts,exit_px,stop_px,target_px,r_pts,mae,mfe,slippage_ticks,fees,exit_reason,run_mode,strategy_version\n"+
+			"c2b7f5d4-1e3a-4b9c-8d27-6a0f9e3b5c71,7e1a9c3b-5d2f-4a60-b8e4-1c9d0f7a2b35,LONG,2027-01-12T14:50:00.120Z,6021.25,2027-01-12T15:14:37.480Z,6030.25,6016.25,6030.25,5,1.75,9,1,1.245,TARGET,sim,0.1.0\n")
+	st := e.sweep(e.ingester())
+	if st.Rejected != 1 || st.Archived != 1 {
+		t.Fatalf("%+v", st)
+	}
+	if c := e.counts(); c["trades"] != 0 {
+		t.Errorf("trades = %d", c["trades"])
+	}
+}
+
 // day_config inválido: se avisa pero no se mueve (lo leen RPA y NT).
 func TestInvalidDayConfigNotMoved(t *testing.T) {
 	e := newEnv(t)
