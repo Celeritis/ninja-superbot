@@ -104,6 +104,19 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
+        public void ToApply_lock_fail_safe_con_invalido()
+        {
+            var reader = new ControlReader();
+            Assert.Equal(ControlCommand.Lock, reader.Accept("{}").ToApply);
+            Assert.Equal(ControlCommand.Lock, reader.Accept(Lock).ToApply);
+            Assert.Null(reader.Accept(Lock).ToApply); // AlreadySeen
+            using (var dir = new TempDir())
+            {
+                Assert.Null(reader.Poll(dir.File("control.json")).ToApply); // NoFile
+            }
+        }
+
+        [Fact]
         public void Invalido_no_consume_el_nonce()
         {
             var reader = new ControlReader();

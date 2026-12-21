@@ -54,6 +54,22 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Assert.Equal("1.2.0", c.Version);
         }
 
+        [Theory]
+        [InlineData(50, 100, 350, 50, 100, 350)]    // iguales
+        [InlineData(5000, 1000, 0.01, 50, 100, 350)] // config floja ⇒ manda el parámetro
+        [InlineData(30, 80, 400, 30, 80, 400)]       // config más estricta ⇒ manda la config
+        public void Day_config_solo_endurece_el_riesgo(double daily, double weekly, double floor, double effDaily, double effWeekly, double effFloor)
+        {
+            string json = With("equity_floor_usd", floor.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            json = json.Replace("\"daily_loss_usd\":50", "\"daily_loss_usd\":" + daily.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                       .Replace("\"weekly_loss_usd\":100", "\"weekly_loss_usd\":" + weekly.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            DayConfigResult r = Parse(json);
+            Assert.Equal(DayConfigStatus.Valid, r.Status);
+            Assert.Equal(effDaily, r.Config.EffectiveDailyLossUsd(50));
+            Assert.Equal(effWeekly, r.Config.EffectiveWeeklyLossUsd(100));
+            Assert.Equal(effFloor, r.Config.EffectiveEquityFloorUsd(350));
+        }
+
         [Fact]
         public void Session_con_hora_compara_solo_fecha()
         {

@@ -18,7 +18,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         New,
         /// <summary>Mismo nonce y mismo cmd ya entregados (anti-replay): ignorar. Mismo nonce con otro cmd ⇒ Invalid.</summary>
         AlreadySeen,
-        /// <summary>Archivo presente pero inválido: ignorar y loguear (cada Poll lo vuelve a informar).</summary>
+        /// <summary>Archivo presente pero inválido ⇒ LOCK fail-safe (<see cref="ControlResult.ToApply"/>). Cada Poll lo vuelve a informar.</summary>
         Invalid
     }
 
@@ -41,6 +41,20 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public Guid? Nonce { get; private set; }
         /// <summary>Motivo con Invalid (sin rutas); null en los demás casos.</summary>
         public string Error { get; private set; }
+
+        /// <summary>
+        /// Comando a aplicar: el del archivo con New; LOCK con Invalid (fail-safe, docs/03 §4, ADR 0008; motivo
+        /// MANUAL_LOCK, que un RESUME válido posterior levanta); null con NoFile y AlreadySeen.
+        /// </summary>
+        public ControlCommand? ToApply
+        {
+            get
+            {
+                if (Status == ControlStatus.New) return Command;
+                if (Status == ControlStatus.Invalid) return ControlCommand.Lock;
+                return null;
+            }
+        }
     }
 
     /// <summary>

@@ -9,7 +9,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 {
     public enum DayConfigStatus
     {
-        /// <summary>El archivo no existe y el directorio sí ⇒ la estrategia usa el parámetro NewsBlockWindows (docs/02 §9).</summary>
+        /// <summary>
+        /// El archivo no existe y el directorio sí. Con NewsBlockSource = Manual (backtest/Playback) la estrategia usa el
+        /// parámetro NewsBlockWindows; con DayConfig (sim/live) ⇒ DONE + CONFIG_INVALID (docs/02 §1, ADR 0008).
+        /// </summary>
         Missing,
         Valid,
         /// <summary>Presente pero inválido ⇒ DONE + CONFIG_INVALID todo el día, sin reemplazo (ADR 0006).</summary>
@@ -34,6 +37,26 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public double EquityFloorUsd { get; internal set; }
         /// <summary>Versión semver del contrato con la que se escribió.</summary>
         public string Version { get; internal set; }
+
+        // day_config solo puede endurecer el riesgo respecto de los parámetros aprobados (docs/02 §7, ADR 0008).
+
+        /// <summary>Pérdida diaria efectiva: min(parámetro DailyLossUSD, daily_loss_usd).</summary>
+        public double EffectiveDailyLossUsd(double paramDailyLossUsd)
+        {
+            return Math.Min(paramDailyLossUsd, DailyLossUsd);
+        }
+
+        /// <summary>Pérdida semanal efectiva: min(parámetro WeeklyLossUSD, weekly_loss_usd).</summary>
+        public double EffectiveWeeklyLossUsd(double paramWeeklyLossUsd)
+        {
+            return Math.Min(paramWeeklyLossUsd, WeeklyLossUsd);
+        }
+
+        /// <summary>Piso de equity efectivo: max(parámetro EquityFloorUSD, equity_floor_usd).</summary>
+        public double EffectiveEquityFloorUsd(double paramEquityFloorUsd)
+        {
+            return Math.Max(paramEquityFloorUsd, EquityFloorUsd);
+        }
     }
 
     public sealed class DayConfigResult

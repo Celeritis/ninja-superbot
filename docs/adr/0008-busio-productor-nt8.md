@@ -30,6 +30,13 @@ Ajustes tras `risk-reviewer` (mismo PR):
 - `control.json`: si llega el mismo nonce con otro `cmd` ⇒ `Invalid`. `ControlReader.CanResume(StateReason)` es true solo para `MANUAL_LOCK`.
 - Reserva de 10 000 filas para signals/trades: `bars_1m` se rechaza al llegar a 40 000 pendientes, así que las barras no desplazan a los trades.
 
+Cambios de spec aprobados por René (21/12/2026) a partir de la misma revisión:
+| # | Tema | Decisión |
+|---|---|---|
+| 5 | Montos de `day_config` | Solo endurecen: `min(param, cfg)` para las pérdidas y `max(param, cfg)` para el piso (`DayConfig.Effective*`). Un typo laxo no afloja RiskGuard (docs/02 §7) |
+| 6 | `day_config` ausente | Con `NewsBlockSource = DayConfig` (sim/vivo) ⇒ `DONE` + `CONFIG_INVALID`; con `Manual` (backtest/Playback) se usa el parámetro (docs/02 §1, §9) |
+| 7 | `control.json` inválido | ⇒ `LOCK` fail-safe con motivo `MANUAL_LOCK` (`ControlResult.ToApply`); un `RESUME` válido posterior lo levanta (docs/03 §4) |
+
 Otras reglas: una fila inválida no entra al lote, porque el core rechaza el lote entero por una sola fila mala. BusIO no crea el directorio del bus (lo crea el RPA con su ACL, `docs/03` §5). El nombre de lote es estrictamente creciente dentro del proceso y nunca pisa un archivo existente (si hay choque, suma 1 ms). Los temporales son `<nombre>.tmp` (`heartbeat.json.tmp`), que el core ignora.
 
 ## Alternativas consideradas
