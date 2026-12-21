@@ -87,6 +87,35 @@ func (r *Registry) ReadFile(k Kind, path string) (*Batch, error) {
 	return &Batch{Kind: k, Path: path, Rows: rows}, nil
 }
 
+// ReadJSON valida un objeto JSON (UTF-8 sin BOM, un solo objeto) contra el
+// esquema de k. Lo usan los consumidores que no leen archivos del bus por
+// barrido (heartbeat.json, cuerpo de POST /api/events). source identifica el
+// origen en el error (*ErrInvalid).
+func (r *Registry) ReadJSON(k Kind, source string, raw []byte) (Row, error) {
+	s, ok := r.schemas[k]
+	if !ok {
+		return Row{}, fmt.Errorf("kind desconocido %q", k)
+	}
+	rows, verrs := s.readJSON(raw)
+	if len(verrs) > 0 {
+		return Row{}, &ErrInvalid{Path: source, Errors: verrs}
+	}
+	return rows[0], nil
+}
+
+// ValidateValue valida un objeto ya decodificado (con json.Number) contra el
+// esquema de k, p. ej. el payload de un evento DAY_CONFIG.
+func (r *Registry) ValidateValue(k Kind, source string, v map[string]any) (Row, error) {
+	s, ok := r.schemas[k]
+	if !ok {
+		return Row{}, fmt.Errorf("kind desconocido %q", k)
+	}
+	if err := s.validate(1, v); err != nil {
+		return Row{}, &ErrInvalid{Path: source, Errors: []ValidationError{err.(ValidationError)}}
+	}
+	return Row{Line: 1, Values: v}, nil
+}
+
 func checkEncoding(raw []byte) *ValidationError {
 	if bytes.HasPrefix(raw, []byte{0xEF, 0xBB, 0xBF}) {
 		return &ValidationError{Line: 1, Msg: "UTF-8 con BOM (el contrato exige sin BOM)"}

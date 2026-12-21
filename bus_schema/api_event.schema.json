@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Celeritis/ninja-superbot/bus_schema/api_event.schema.json",
+  "version": "1.2.0",
+  "title": "POST /api/events",
+  "description": "RPA → core por HTTP (no es un archivo del bus): cuerpo de POST /api/events en 127.0.0.1 con token local (docs/04 §4). El core lo guarda en system_events. Reenviar el mismo sobre (mismo event_id, component y ts) es idempotente. code DAY_CONFIG: payload es un day_config completo; el core lo valida contra day_config.schema.json y hace upsert de sessions (docs/04 §2).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "ts", "component", "level", "code", "message", "payload"],
+  "properties": {
+    "event_id": {
+      "description": "UUID v4 en minúsculas que genera el RPA una sola vez por evento y repite en cada reintento.",
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "ts": {
+      "description": "Momento del evento en UTC ISO-8601 con sufijo Z y como máximo milisegundos. El core rechaza ts más de 5 min en el futuro.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+    },
+    "component": {
+      "description": "Módulo del RPA que emite el evento: 'rpa' o 'rpa.<módulo>' (p. ej. rpa.watchdog). El RPA no puede emitir como nt8 ni core.*.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^rpa(\\.[a-z_]+)*$"
+    },
+    "level": {
+      "description": "Nivel, igual que system_events.level.",
+      "enum": ["DEBUG", "INFO", "WARN", "ERROR", "CRITICAL"]
+    },
+    "code": {
+      "description": "Código estable en mayúsculas (p. ej. RESUME, HEARTBEAT_STALE, FLATTEN_SENT). DAY_CONFIG está reservado para el envío del day_config del día.",
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]{1,63}$"
+    },
+    "message": {
+      "description": "Texto legible. Sin secretos, rutas de usuario ni datos de cuenta.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "payload": {
+      "description": "Datos estructurados del evento, o null. Con code DAY_CONFIG es obligatorio y es el day_config completo.",
+      "type": ["object", "null"]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "code": { "const": "DAY_CONFIG" }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": { "type": "object" }
+        }
+      }
+    }
+  ]
+}

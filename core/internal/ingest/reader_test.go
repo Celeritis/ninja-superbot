@@ -234,3 +234,31 @@ func TestReadDayConfigRejectsMajor(t *testing.T) {
 		t.Fatalf("major 2 debe rechazarse, llegó %v", err)
 	}
 }
+
+func TestReadJSONHeartbeatAndAPIEventExamples(t *testing.T) {
+	r := loadTestRegistry(t)
+	for _, k := range []Kind{KindHeartbeat, KindAPIEvent} {
+		dir := filepath.Join("..", "..", "..", "bus_schema", "examples", string(k))
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) == 0 {
+			t.Fatalf("%s: sin ejemplos (%v)", k, err)
+		}
+		for _, en := range entries {
+			raw, err := os.ReadFile(filepath.Join(dir, en.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.ReadJSON(k, en.Name(), raw); err != nil {
+				t.Errorf("%s/%s: %v", k, en.Name(), err)
+			}
+		}
+	}
+	if _, err := r.ReadJSON(KindAPIEvent, "x", []byte(`{"code":"X"}`)); err == nil {
+		t.Fatal("evento incompleto debía fallar")
+	}
+	var inv *ErrInvalid
+	_, err := r.ValidateValue(KindDayConfig, "payload", map[string]any{"mode": "TRADE"})
+	if !errors.As(err, &inv) {
+		t.Fatalf("ValidateValue: %v", err)
+	}
+}

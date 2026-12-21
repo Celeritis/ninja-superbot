@@ -1,5 +1,7 @@
-# 03 · Arquitectura del doble bot — v0.5
+# 03 · Arquitectura del doble bot — v0.6
 
+> **Cambios v0.6:** contrato v1.2.0: suma `bus_schema/api_event.schema.json`, el cuerpo de `POST /api/events` (RPA → core por HTTP, no es un archivo del bus). Token local en Credential Manager (§5). Ver `docs/adr/0007`.
+>
 > **Cambios v0.5:** contrato del bus v1.1.0 (§3): `heartbeat.json` suma `state_reason` y `state_detail` (motivo de `DONE`/`LOCKED`). Ver `docs/adr/0006`.
 >
 > **Cambios v0.4:** los CSV NT → core se escriben como lotes con nombre `trades_<YYYYMMDDTHHMMSSfffZ>.csv` (tmp → rename) y nunca se anexan en el lugar; el core los consume y los archiva. Sin cambios en `bus_schema/` (contrato sigue en v1.0.0). Ver `docs/adr/0005`.
@@ -50,7 +52,7 @@ Escritura atómica: `archivo.tmp` → rename. Todo `ts` en UTC ISO-8601.
 | `signals_<ts>.csv` | NT → core | `signal_id, ts, direction, taken, reject_reason, filters_json, run_mode, strategy_version` |
 | `bars_1m_<ts>.csv` | NT → core | `instrument, ts, o, h, l, c, v` |
 
-Los JSON Schemas viven en `/bus_schema` y son la fuente de verdad (contrato **v1.1.0**). Convenciones clave:
+Los JSON Schemas viven en `/bus_schema` y son la fuente de verdad (contrato **v1.2.0**; `api_event.schema.json` describe `POST /api/events`, `docs/04` §4). Convenciones clave:
 - `ts` solo con sufijo `Z` y como máximo milisegundos (`2027-01-12T14:30:00.250Z`). `bars_1m.ts` = **inicio** de la vela (NT8 sella al cierre ⇒ el productor resta 1 min). `signals.ts` = cierre de la vela 5m de la señal.
 - `instrument` = nombre NT8 (`MES 03-27`). `signal_id` y `trade_uuid` = UUID v4. `strategy_version` = semver.
 - `day_config.version` = versión semver del contrato; NT rechaza un major distinto.
@@ -66,7 +68,7 @@ Los JSON Schemas viven en `/bus_schema` y son la fuente de verdad (contrato **v1
 4. Telegram: `/status`, `/lock`, `/flatten` (con PIN).
 
 ## 5. Seguridad
-- Credenciales en Windows Credential Manager (`keyring`/DPAPI).
+- Credenciales en Windows Credential Manager (`keyring`/DPAPI). Token de `POST /api/events`: credencial `superbot/core-api` (usuario `rpa`), creada por `superbot-core token init`; core y RPA con la misma cuenta de Windows (`docs/04` §4).
 - Telegram: whitelist de `chat_id` + PIN para comandos destructivos.
 - Servicios con usuario sin privilegios; `bus/` con ACL solo para ese usuario.
 - Remoto por Tailscale; nunca RDP expuesto.

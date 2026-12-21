@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Celeritis/ninja-superbot/bus_schema/control.schema.json",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "title": "control.json",
   "description": "RPA → NT. Comando de control de la estrategia (docs/03 §3). Escritura atómica .tmp → rename. El consumidor descarta nonces ya vistos (anti-replay).",
   "type": "object",

@@ -1,0 +1,9 @@
+{
+  "event_id": "3f1c2b7a-9d4e-4c1a-8b2f-6e5d4c3b2a19",
+  "ts": "2027-01-14T15:40:05.120Z",
+  "component": "rpa.telegram",
+  "level": "INFO",
+  "code": "RESUME",
+  "message": "RESUME enviado por Telegram tras LOCKED MANUAL_LOCK",
+  "payload": { "nonce": "b6a0c1d2-3e4f-4a5b-9c6d-7e8f9a0b1c2d" }
+}

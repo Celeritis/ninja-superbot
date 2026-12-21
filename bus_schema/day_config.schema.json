@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Celeritis/ninja-superbot/bus_schema/day_config.schema.json",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "title": "day_config.json",
   "description": "RPA → NT. Configuración del día de sesión, escrita antes de las 09:20 ET (docs/03 §3, docs/02 §1). Escritura atómica .tmp → rename.",
   "type": "object",
