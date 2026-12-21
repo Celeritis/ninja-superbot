@@ -73,6 +73,37 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
+        public void Nonce_reutilizado_con_otro_cmd_es_invalido()
+        {
+            var reader = new ControlReader();
+            Assert.Equal(ControlStatus.New, reader.Accept(Lock).Status);
+            Assert.Equal(ControlStatus.Invalid, reader.Accept(Lock.Replace("LOCK", "RESUME")).Status);
+            Assert.Equal(ControlStatus.AlreadySeen, reader.Accept(Lock).Status);
+        }
+
+        [Theory]
+        [InlineData(StateReason.ManualLock, true)]
+        [InlineData(StateReason.DailyLoss, false)]
+        [InlineData(StateReason.WeeklyLoss, false)]
+        [InlineData(StateReason.EquityFloor, false)]
+        [InlineData(StateReason.OrderRejected, false)]
+        [InlineData(StateReason.Disconnected, false)]
+        [InlineData(StateReason.None, false)]
+        public void Resume_solo_levanta_manual_lock(StateReason current, bool can)
+        {
+            Assert.Equal(can, ControlReader.CanResume(current));
+        }
+
+        [Fact]
+        public void Directorio_inexistente_es_invalido()
+        {
+            using (var dir = new TempDir())
+            {
+                Assert.Equal(ControlStatus.Invalid, new ControlReader().Poll(Path.Combine(dir.Path, "x", "control.json")).Status);
+            }
+        }
+
+        [Fact]
         public void Invalido_no_consume_el_nonce()
         {
             var reader = new ControlReader();

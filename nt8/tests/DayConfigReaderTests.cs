@@ -140,6 +140,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
+        public void Parametro_NewsBlockWindows_con_digitos_unicode_no_lanza()
+        {
+            NewsBlock nb;
+            string error;
+            Assert.False(NewsBlock.TryParse("0\u0669:58-10:05", out nb, out error));
+            Assert.False(NewsBlock.TryParse("09:58-10:05\n", out nb, out error));
+        }
+
+        [Fact]
         public void Archivo_inexistente_es_missing()
         {
             using (var dir = new TempDir())
@@ -147,8 +156,32 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
                 DayConfigResult r = DayConfigReader.Load(dir.File("day_config.json"), Session);
                 Assert.Equal(DayConfigStatus.Missing, r.Status);
                 Assert.Null(r.Error);
-                Assert.Equal(DayConfigStatus.Missing, DayConfigReader.Load(Path.Combine(dir.Path, "x", "day_config.json"), Session).Status);
             }
+        }
+
+        [Fact]
+        public void Directorio_inexistente_es_invalido_no_missing()
+        {
+            using (var dir = new TempDir())
+            {
+                DayConfigResult r = DayConfigReader.Load(Path.Combine(dir.Path, "x", "day_config.json"), Session);
+                AssertInvalid(r, "directorio");
+                Assert.DoesNotContain(dir.Path, r.Error);
+            }
+        }
+
+        [Theory]
+        [InlineData("news_block_windows", "[\"0\u0669:58-10:05\"]")]       // dígito árabe-índico
+        [InlineData("news_block_windows", "[\"\u0660\u0669:58-10:05\"]")]
+        [InlineData("news_block_windows", "[\"09:58-10:05\\n\"]")]        // \n final
+        [InlineData("instrument", "\"MES 03-27\\n\"")]
+        [InlineData("version", "\"1.2.0\\n\"")]
+        [InlineData("date_et", "\"2027-01-12\\n\"")]
+        [InlineData("date_et", "\"\u0662027-01-12\"")]
+        [InlineData("instrument", "\"MES 03-2\\ud800\"")]               // surrogate suelto
+        public void Patrones_con_semantica_del_schema_sin_excepcion(string field, string raw)
+        {
+            Assert.Equal(DayConfigStatus.Invalid, Parse(With(field, raw)).Status);
         }
 
         [Fact]

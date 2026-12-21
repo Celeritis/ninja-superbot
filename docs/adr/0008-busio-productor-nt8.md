@@ -23,6 +23,13 @@ René aprobó la interfaz y las decisiones 1–4 (21/12/2026). Hay cinco módulo
 | 3 | `control.json` | Lo lee BusIO (`ControlReader`). Tras reiniciar la estrategia, el último comando vuelve a entregarse como `New`: `LOCK` se reaplica (fail-safe). `RESUME` solo levanta `MANUAL_LOCK`, nunca un `LOCKED` de RiskGuard (lo implementa la estrategia) |
 | 4 | Disco caído | Las filas de un lote fallido quedan en memoria y entran en el próximo `Flush`. Tope de 50 000 filas pendientes; pasado el tope, `Enqueue` devuelve error y la estrategia decide |
 
+Ajustes tras `risk-reviewer` (mismo PR):
+- Las regex usan `[0-9]` y `\z`, no `\d` y `$`. En .NET, `\d` acepta dígitos Unicode y `$` acepta un `\n` final; el schema (ECMA-262) no. Esto también aplica a `NewsBlock`, porque un dígito árabe-índico hacía lanzar a `int.Parse` hacia la estrategia. `DayConfigReader.Parse` además captura cualquier excepción y la convierte en `Invalid`.
+- Directorio del bus inexistente ⇒ `Invalid`, no `Missing`. Lo crea el RPA, así que si falta es un error de configuración y no puede habilitar operar con el parámetro.
+- El parser rechaza surrogates UTF-16 sueltos. `Heartbeat` reemplaza los que haya en `state_detail` por `?` para no dejar el heartbeat sin escribir.
+- `control.json`: si llega el mismo nonce con otro `cmd` ⇒ `Invalid`. `ControlReader.CanResume(StateReason)` es true solo para `MANUAL_LOCK`.
+- Reserva de 10 000 filas para signals/trades: `bars_1m` se rechaza al llegar a 40 000 pendientes, así que las barras no desplazan a los trades.
+
 Otras reglas: una fila inválida no entra al lote, porque el core rechaza el lote entero por una sola fila mala. BusIO no crea el directorio del bus (lo crea el RPA con su ACL, `docs/03` §5). El nombre de lote es estrictamente creciente dentro del proceso y nunca pisa un archivo existente (si hay choque, suma 1 ms). Los temporales son `<nombre>.tmp` (`heartbeat.json.tmp`), que el core ignora.
 
 ## Alternativas consideradas

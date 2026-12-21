@@ -39,11 +39,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         internal const int StateDetailMaxLength = 200;
 
         private static readonly Regex InstrumentPattern =
-            new Regex(@"^MES (03|06|09|12)-\d{2}$", RegexOptions.CultureInvariant);
+            new Regex(@"^MES (03|06|09|12)-[0-9]{2}\z", RegexOptions.CultureInvariant);
         private static readonly Regex SemverPattern =
-            new Regex(@"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$", RegexOptions.CultureInvariant);
+            new Regex(@"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z", RegexOptions.CultureInvariant);
         private static readonly Regex UuidV4Pattern =
-            new Regex(@"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", RegexOptions.CultureInvariant);
+            new Regex(@"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z", RegexOptions.CultureInvariant);
 
         internal static string Wire(RunMode v)
         {
@@ -213,6 +213,28 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             int len = max;
             if (char.IsHighSurrogate(s[len - 1])) len--;
             return s.Substring(0, len);
+        }
+
+        /// <summary>Reemplaza surrogates UTF-16 sueltos por '?' (no se pueden codificar en UTF-8).</summary>
+        internal static string ReplaceLoneSurrogates(string s)
+        {
+            if (s == null) return null;
+            StringBuilder sb = null;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char ch = s[i];
+                bool pair = char.IsHighSurrogate(ch) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]);
+                bool lone = !pair && char.IsSurrogate(ch);
+                if (lone && sb == null) sb = new StringBuilder(s, 0, i, s.Length);
+                if (sb != null)
+                {
+                    if (lone) sb.Append('?');
+                    else if (pair) sb.Append(ch).Append(s[i + 1]);
+                    else sb.Append(ch);
+                }
+                if (pair) i++;
+            }
+            return sb == null ? s : sb.ToString();
         }
 
         /// <summary>Cadena JSON con comillas y escapes (RFC 8259).</summary>
@@ -564,7 +586,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             {
                 TsUtc = tsUtc, State = state, Position = position, AvgPx = avgPx, DailyPnl = dailyPnl,
                 Connected = connected, StrategyVersion = strategyVersion, Reason = reason,
-                StateDetail = BusFormat.Truncate(detail, BusFormat.StateDetailMaxLength)
+                StateDetail = BusFormat.Truncate(BusFormat.ReplaceLoneSurrogates(detail), BusFormat.StateDetailMaxLength)
             };
             error = null;
             return true;

@@ -16,7 +16,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         NoFile,
         /// <summary>Comando con nonce no visto en este proceso: aplicarlo.</summary>
         New,
-        /// <summary>Mismo nonce ya entregado (anti-replay): ignorar.</summary>
+        /// <summary>Mismo nonce y mismo cmd ya entregados (anti-replay): ignorar. Mismo nonce con otro cmd ⇒ Invalid.</summary>
         AlreadySeen,
         /// <summary>Archivo presente pero inválido: ignorar y loguear (cada Poll lo vuelve a informar).</summary>
         Invalid
@@ -45,8 +45,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
     /// <summary>
     /// Lector de <c>control.json</c> con anti-replay por nonce en memoria. Tras reiniciar la estrategia, el último
-    /// comando del archivo se entrega de nuevo como New: LOCK se reaplica (fail-safe); RESUME solo debe levantar un
-    /// bloqueo MANUAL_LOCK, nunca uno de RiskGuard (decisión de la estrategia). Thread-safe.
+    /// comando del archivo se entrega de nuevo como New: LOCK se reaplica (fail-safe); RESUME solo levanta un
+    /// bloqueo MANUAL_LOCK (<see cref="CanResume"/>), nunca uno de RiskGuard. Thread-safe.
     /// </summary>
     public sealed class ControlReader
     {
@@ -55,11 +55,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         private static readonly string[] Required = { "cmd", "issued_ts", "nonce" };
         private static readonly Regex TsPattern =
-            new Regex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$", RegexOptions.CultureInvariant);
+            new Regex(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,3})?Z\z", RegexOptions.CultureInvariant);
         private static readonly Regex UuidV4Pattern =
-            new Regex(@"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", RegexOptions.CultureInvariant);
+            new Regex(@"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z", RegexOptions.CultureInvariant);
 
-        private readonly HashSet<Guid> _seen = new HashSet<Guid>();
+        private readonly Dictionary<Guid, ControlCommand> _seen = new Dictionary<Guid, ControlCommand>();
         private readonly object _lock = new object();
 
         /// <summary>Lee el archivo y clasifica el comando. Nunca lanza.</summary>
@@ -130,9 +130,25 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
             lock (_lock)
             {
-                bool isNew = _seen.Add(nonce);
-                return new ControlResult(isNew ? ControlStatus.New : ControlStatus.AlreadySeen, cmd, issued, nonce, null);
+                ControlCommand previous;
+                if (_seen.TryGetValue(nonce, out previous))
+                {
+                    if (previous != cmd)
+                        return Invalid("nonce reutilizado con otro cmd.");
+                    return new ControlResult(ControlStatus.AlreadySeen, cmd, issued, nonce, null);
+                }
+                _seen.Add(nonce, cmd);
+                return new ControlResult(ControlStatus.New, cmd, issued, nonce, null);
             }
+        }
+
+        /// <summary>
+        /// RESUME solo levanta un bloqueo manual (MANUAL_LOCK). Los LOCKED de RiskGuard o de conexión
+        /// (DAILY_LOSS, WEEKLY_LOSS, EQUITY_FLOOR, ORDER_REJECTED, DISCONNECTED) no se levantan por control.json.
+        /// </summary>
+        public static bool CanResume(StateReason current)
+        {
+            return current == StateReason.ManualLock;
         }
 
         private static ControlResult Invalid(string message)

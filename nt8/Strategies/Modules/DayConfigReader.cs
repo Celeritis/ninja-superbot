@@ -9,7 +9,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 {
     public enum DayConfigStatus
     {
-        /// <summary>El archivo no existe ⇒ la estrategia usa el parámetro NewsBlockWindows (docs/02 §9).</summary>
+        /// <summary>El archivo no existe y el directorio sí ⇒ la estrategia usa el parámetro NewsBlockWindows (docs/02 §9).</summary>
         Missing,
         Valid,
         /// <summary>Presente pero inválido ⇒ DONE + CONFIG_INVALID todo el día, sin reemplazo (ADR 0006).</summary>
@@ -75,12 +75,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             "date_et", "mode", "instrument", "news_block_windows", "daily_loss_usd", "weekly_loss_usd", "equity_floor_usd", "version"
         };
 
-        private static readonly Regex DatePattern = new Regex(@"^\d{4}-\d{2}-\d{2}$", RegexOptions.CultureInvariant);
-        private static readonly Regex AnySemver = new Regex(@"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$", RegexOptions.CultureInvariant);
+        private static readonly Regex DatePattern = new Regex(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}\z", RegexOptions.CultureInvariant);
+        private static readonly Regex AnySemver = new Regex(@"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z", RegexOptions.CultureInvariant);
 
         /// <summary>
         /// Lee y valida el archivo. <paramref name="sessionDateEt"/> = día de sesión ET actual (se compara solo la fecha).
-        /// Archivo inexistente ⇒ Missing. Cualquier otro problema ⇒ Invalid. Nunca lanza.
+        /// Archivo inexistente (con el directorio presente) ⇒ Missing. Directorio inexistente o cualquier otro
+        /// problema ⇒ Invalid. Nunca lanza.
         /// </summary>
         public static DayConfigResult Load(string path, DateTime sessionDateEt)
         {
@@ -113,6 +114,19 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         /// <summary>Valida el contenido JSON (sin disco). Nunca devuelve Missing. Nunca lanza.</summary>
         public static DayConfigResult Parse(string json, DateTime sessionDateEt)
+        {
+            try
+            {
+                return ParseCore(json, sessionDateEt);
+            }
+            catch (Exception ex)
+            {
+                if (ex is OutOfMemoryException) throw;
+                return Invalid("error inesperado al validar (" + ex.GetType().Name + ").");
+            }
+        }
+
+        private static DayConfigResult ParseCore(string json, DateTime sessionDateEt)
         {
             object root;
             string error;

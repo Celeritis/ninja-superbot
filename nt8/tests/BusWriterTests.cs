@@ -133,10 +133,14 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             {
                 var w = new BusWriter(Path.Combine(dir.Path, "no-existe"), null);
                 BarRow bar = Bar(31);
-                for (int i = 0; i < BusWriter.MaxPendingRows; i++)
+                SignalRow sig = Signal();
+                int barLimit = BusWriter.MaxPendingRows - BusWriter.ReservedRows;
+                for (int i = 0; i < barLimit; i++)
                     Assert.True(w.Enqueue(bar).Ok);
-                BusResult r = w.Enqueue(bar);
-                Assert.False(r.Ok);
+                Assert.False(w.Enqueue(bar).Ok); // las barras no ocupan la reserva
+                for (int i = 0; i < BusWriter.ReservedRows; i++)
+                    Assert.True(w.Enqueue(sig).Ok);
+                Assert.False(w.Enqueue(sig).Ok);
                 Assert.Equal(BusWriter.MaxPendingRows, w.PendingRows);
             }
         }

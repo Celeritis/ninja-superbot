@@ -46,9 +46,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
     /// </summary>
     public sealed class NewsBlock
     {
-        // Mismo patrón que bus_schema/day_config.schema.json (news_block_windows.items).
+        // Mismo patrón que bus_schema/day_config.schema.json (news_block_windows.items), con [0-9] y \z para igualar la
+        // semántica ECMA-262 del schema (en .NET, \d acepta dígitos Unicode y $ acepta un \n final).
         private static readonly Regex WindowPattern =
-            new Regex(@"^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$", RegexOptions.CultureInvariant);
+            new Regex(@"^([01][0-9]|2[0-3]):([0-5][0-9])-([01][0-9]|2[0-3]):([0-5][0-9])\z", RegexOptions.CultureInvariant);
 
         private static readonly NewsBlock EmptyInstance = new NewsBlock(new List<NewsBlockWindow>());
 

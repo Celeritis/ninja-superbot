@@ -56,6 +56,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// <summary>Tope de filas pendientes ante un disco caído (límite de memoria).</summary>
         public const int MaxPendingRows = 50000;
 
+        /// <summary>Parte del tope reservada a signals y trades: bars_1m se rechaza al llegar a MaxPendingRows − ReservedRows.</summary>
+        public const int ReservedRows = 10000;
+
         public const string HeartbeatFileName = "heartbeat.json";
         internal const string TmpSuffix = ".tmp";
 
@@ -92,27 +95,27 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         public BusResult Enqueue(BarRow row)
         {
-            return Add(_bars, row, "bars_1m");
+            return Add(_bars, row, "bars_1m", MaxPendingRows - ReservedRows);
         }
 
         public BusResult Enqueue(SignalRow row)
         {
-            return Add(_signals, row, "signals");
+            return Add(_signals, row, "signals", MaxPendingRows);
         }
 
         public BusResult Enqueue(TradeRow row)
         {
-            return Add(_trades, row, "trades");
+            return Add(_trades, row, "trades", MaxPendingRows);
         }
 
-        private BusResult Add<T>(List<T> list, T row, string label) where T : class
+        private BusResult Add<T>(List<T> list, T row, string label, int limit) where T : class
         {
             if (row == null)
                 return BusResult.Failure(label + ": fila null.");
             lock (_lock)
             {
-                if (_bars.Count + _signals.Count + _trades.Count >= MaxPendingRows)
-                    return BusResult.Failure(label + ": tope de " + MaxPendingRows.ToString(CultureInfo.InvariantCulture) +
+                if (_bars.Count + _signals.Count + _trades.Count >= limit)
+                    return BusResult.Failure(label + ": tope de " + limit.ToString(CultureInfo.InvariantCulture) +
                                              " filas pendientes alcanzado (¿bus sin escritura?).");
                 list.Add(row);
                 return BusResult.Success;

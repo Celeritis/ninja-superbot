@@ -61,7 +61,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// <summary>
         /// Lee un archivo pequeño del bus como UTF-8 estricto. <paramref name="ioRetries"/> reintentos ante
         /// <see cref="IOException"/> de archivo en uso (colisión con el rename del productor), cada <paramref name="retryDelayMs"/>.
-        /// Devuelve false con <paramref name="notFound"/> = true si el archivo no existe.
+        /// Devuelve false con <paramref name="notFound"/> = true solo si el archivo no existe y su directorio sí.
         /// Los mensajes de error no incluyen rutas.
         /// </summary>
         internal static bool TryReadSmallFile(string path, string label, int maxBytes, int ioRetries, int retryDelayMs,
@@ -109,8 +109,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 }
                 catch (DirectoryNotFoundException)
                 {
-                    notFound = true;
-                    return Fail(label + ": no existe.", out error);
+                    // El directorio del bus lo crea el RPA: si falta, es un error de configuración, no un archivo ausente.
+                    return Fail(label + ": el directorio del bus no existe.", out error);
                 }
                 catch (UnauthorizedAccessException)
                 {
@@ -247,7 +247,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 {
                     if (AtEnd) throw Error("cadena sin cerrar");
                     char c = _s[_i++];
-                    if (c == '"') return sb.ToString();
+                    if (c == '"') return CheckSurrogates(sb.ToString());
                     if (c < 0x20) throw Error("carácter de control en cadena");
                     if (c != '\\')
                     {
@@ -278,6 +278,23 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                             throw Error("escape inválido");
                     }
                 }
+            }
+
+            private string CheckSurrogates(string s)
+            {
+                for (int k = 0; k < s.Length; k++)
+                {
+                    if (char.IsHighSurrogate(s[k]))
+                    {
+                        if (k + 1 >= s.Length || !char.IsLowSurrogate(s[k + 1])) throw Error("surrogate UTF-16 suelto");
+                        k++;
+                    }
+                    else if (char.IsLowSurrogate(s[k]))
+                    {
+                        throw Error("surrogate UTF-16 suelto");
+                    }
+                }
+                return s;
             }
 
             private Number ReadNumber()

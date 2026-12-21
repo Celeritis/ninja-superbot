@@ -53,6 +53,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         [InlineData("MES 03-27", 10.0, 10.25, 10.25, 10.0, 0L, false)] // l > min(o,c)
         [InlineData("MES 03-27", 10.0, 10.25, 9.75, 10.0, -1L, false)]
         [InlineData("MES 03-27", 0.0, 10.25, 0.0, 10.0, 0L, false)]    // precio no positivo
+        [InlineData("MES 03-27\n", 10.0, 10.25, 9.75, 10.0, 0L, false)] // \n final
+        [InlineData("MES 03-2\u0667", 10.0, 10.25, 9.75, 10.0, 0L, false)] // dígito Unicode
         public void Bar_validacion(string instrument, double o, double h, double l, double c, long v, bool ok)
         {
             BarRow row;
@@ -117,6 +119,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
                                              Filters(), RunMode.Sim, "0.1.0", out row, out error));
             Assert.False(SignalRow.TryCreate(SignalId, Utc(2027, 1, 12, 14, 50), Direction.Long, true, null,
                                              Filters(), RunMode.Sim, "v0.1", out row, out error));
+            Assert.False(SignalRow.TryCreate(SignalId, Utc(2027, 1, 12, 14, 50), Direction.Long, true, null,
+                                             Filters(), RunMode.Sim, "0.1.0\n", out row, out error));
             Assert.False(SignalRow.TryCreate(SignalId, Utc(2027, 1, 12, 14, 50), Direction.Long, true, null,
                                              null, RunMode.Sim, "0.1.0", out row, out error));
         }
@@ -249,6 +253,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Assert.True(Heartbeat.TryCreate(Utc(2027, 1, 14, 15, 0), BotState.Locked, 0, null, 0, false, "0.1.0", StateReason.Disconnected,
                                             new string('a', 199) + "\U0001F600", out hb, out error));
             Assert.Equal(199, hb.StateDetail.Length); // no parte el par sustituto
+            Assert.True(Heartbeat.TryCreate(Utc(2027, 1, 14, 15, 0), BotState.Done, 0, null, 0, true, "0.1.0", StateReason.ConfigInvalid,
+                                            "a\ud800b\udc00c\U0001F600", out hb, out error));
+            Assert.Equal("a?b?c\U0001F600", hb.StateDetail);
         }
     }
 }
