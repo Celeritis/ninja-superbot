@@ -1,4 +1,8 @@
-# 05 · Roadmap y gates
+# 05 · Roadmap y gates — v0.2
+
+> **Cambios v0.2 (14/12/2026):** este documento es la **fuente única de los gates**; la skill `backtest-validation` lo referencia y no define umbrales propios. Se separan gates de **edge** (en R, independientes del capital) y gates de **capital** (en USD). Se agrega corrección por multiple testing, registro obligatorio de intentos, requisito de Tick Replay, bootstrap con reposición y paridad replay en F3. Se elimina el gate "neto ≥ $5/trade" (ver `01_CONTEXTO_GENERAL.md`: es techo teórico, no gate) y "PF ≥ 1,3" (queda PF ≥ 1,2).
+
+## 1. Fases
 
 | Fase | Entregable | Gate (pasa si) |
 |---|---|---|
@@ -6,27 +10,84 @@
 | F1a | Estrategia + BusIO en Playback | Heartbeat cada 10 s y lectura de `day_config` |
 | F1b | RPA básico: scheduler, watchdog, ATI, Telegram | FLATTEN por ATI en sim ante heartbeat caído |
 | F1d | Dashboard vistas 1–3 | Playback visible de punta a punta |
-| F2 | Backtest 2–3 años (1 min, costos reales) importado | ≥200 trades · **expectativa neta > 0 con t ≥ 2** · PF ≥ 1,2 · peor racha ≤ $150 |
-| F2 | Baseline de dirección aleatoria (mismo bracket, misma hora) | La estrategia supera al azar en ≥ 0,1R neto |
-| F2 | Walk-forward 12m/3m | OOS ≥ 60% del IS |
-| F2 | Monte Carlo 1000 | P(DD > $150) < 10% |
-| F3 | Stack completo 24/7 en sim, 4 semanas | Uptime ≥ 99% en mercado · 0 intervenciones · resultado ≥ 70% del backtest · slippage ≤ 1 tick |
+| F2 | Backtest 2–3 años + validación | **Todos** los gates E1–E8 de §2 |
+| F2-K | Viabilidad de capital | Gates K1–K2 de §3 con el capital disponible |
+| F3 | Stack completo 24/7 en sim, 4 semanas | Gates O1–O4 de §4 |
 | F4 | Vivo, 1 MES, $500 | 20 días respetando RiskGuard |
 
 Orden de arranque recomendado: **F1c → F1a → F1b → F1d → F2 → F3 → F4**.
 
-## Si un gate falla
-- F2 sin expectativa neta significativa ⇒ probar variantes (EntryMode StopOrder, ExitMode VwapTrail, OR de 5 min). Si ninguna pasa ⇒ **descartar el ORB y probar otra estrategia sobre la misma infraestructura**. No sobreoptimizar ni subir el riesgo.
-- Escalado: solo tras F4 aprobado, por capital (propio o prop firm que permita bots), nunca por más riesgo por trade.
+## 2. Gates de edge (F2) — en R, sin depender del capital
+
+Precondiciones del backtest (si no se cumplen, el resultado no es evaluable):
+- MES 2–3 años, roll por fecha, costos reales (comisión + fees del plan vigente) y slippage 1 tick por lado en entradas a mercado y stops.
+- **Tick Replay o serie de 1 tick** para resolver stop/target/BE/time stop. Prohibido resolver salidas sobre velas de 1 min cuando stop y target caen en la misma vela.
+- Ventanas de noticias por día desde el CSV histórico de `econ_events` (no la lista de hoy). Días `NO_TRADE` excluidos igual que en vivo.
+- Variante y parámetros **congelados antes** de mirar el OOS; cada corrida registrada (ver §5).
+
+| # | Métrica | Umbral |
+|---|---|---|
+| E1 | Trades | ≥ 200 |
+| E2 | Expectativa neta por trade (R) | > 0 con **t ≥ t\_min(N)** de la tabla §5 |
+| E3 | Profit factor neto | ≥ 1,2 |
+| E4 | Baseline de dirección aleatoria (mismo bracket, misma hora de entrada, ≥ 1000 simulaciones) | Estrategia − media del azar ≥ 0,1R neto |
+| E5 | Walk-forward 12m IS / 3m OOS rodando | OOS concatenado con expectativa neta > 0 **y** OOS ≥ 60% del IS |
+| E6 | Concentración | Top 5 trades ≤ 50% del neto |
+| E7 | Consistencia temporal | Ningún año calendario con expectativa neta < −0,05R; el resultado no depende de un solo año |
+| E8 | Estabilidad de parámetros | El elegido está en una meseta: vecinos inmediatos con expectativa ≥ 50% de la del elegido |
+
+Referencia de potencia (σ ≈ 1,2R por trade): para detectar 0,10R con t ≥ 2 hacen falta ~575 trades; con t ≥ 2,73, ~1075. Con 200 trades y t ≥ 2, la expectativa observada tiene que ser ≥ ~0,17R. Si la muestra no alcanza, el resultado es **no concluyente**, no "pasa".
+
+## 3. Gates de capital (F2-K) — en USD, dependen del capital disponible
+
+Se evalúan **solo si F2 pasa**. Monte Carlo por **bootstrap con reposición** (≥ 5000 series del mismo largo que la muestra), en USD con 1 contrato y costos reales.
+
+| # | Métrica | Umbral con capital actual (presupuesto $150, floor $350) |
+|---|---|---|
+| K1 | P(DD máx > presupuesto de validación) | < 10% |
+| K2 | Racha perdedora P95 (USD) | ≤ presupuesto de validación |
+
+Lectura:
+- F2 pasa y F2-K falla ⇒ **la estrategia tiene edge pero el capital no alcanza**. No se pasa a F4 con $500. Opciones: aumentar capital hasta cumplir K1–K2, o seguir en sim. **Nunca** achicar el stop, cambiar parámetros ni subir el riesgo para pasar K1–K2.
+- Capital requerido de referencia: `floor + DD_P95(bootstrap)`; documentarlo en el informe de F2.
+- Nota (14/12/2026): con R de $15–30, ~$4 de fricción y winrate ~40%, la racha esperada más larga en ~300 trades es ~9 trades (≈ $230). Es probable que K1–K2 fallen con $500 aunque F2 pase.
+
+## 4. Gates operativos (F3)
+
+| # | Métrica | Umbral |
+|---|---|---|
+| O1 | Uptime en horario de mercado | ≥ 99% |
+| O2 | Intervenciones manuales | 0 |
+| O3 | Slippage medio | ≤ 1 tick por lado |
+| O4 | Paridad sim vs replay | Correr cada día de sim en Playback con la misma versión: mismas señales tomadas/rechazadas y diferencia de PnL por trade explicada solo por fills (≤ 1 tick por lado) |
+
+El PnL de 4 semanas (~24 trades) **no** es gate: no tiene potencia estadística. Se reporta, no se evalúa.
+
+## 5. Multiple testing y registro de intentos
+
+Cada corrida de backtest (variante, combinación de parámetros, filtro nuevo) cuenta como un intento y se registra en `strategy_versions` con `params` y resultado, **incluidas las descartadas**. N = cantidad de configuraciones distintas evaluadas sobre los mismos datos (cada celda de una grilla de optimización cuenta como una).
+
+t\_min(N) por Bonferroni, unilateral, α = 0,025 (N = 1 se redondea a 2,00):
+
+| N | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| t\_min | 2,00 | 2,24 | 2,50 | 2,73 | 2,96 | 3,16 |
+
+Para N intermedio usar el valor de la columna siguiente (p. ej. N = 6 ⇒ 2,73). Reportar además el Deflated Sharpe Ratio como control (no reemplaza a E2).
+
+## 6. Si un gate falla
+- F2 sin expectativa neta significativa ⇒ probar variantes ya previstas (EntryMode StopOrder, ExitMode VwapTrail, OR de 5 min), **sumándolas a N**. Si ninguna pasa con t\_min(N) ⇒ **descartar el ORB y probar otra estrategia sobre la misma infraestructura**. No sobreoptimizar ni subir el riesgo.
+- F2 pasa, F2-K falla ⇒ ver §3.
 - F3 uptime < 99% ⇒ evaluar VPS.
 - F4 equity < $350 ⇒ apagar, volver a F2.
+- Escalado: solo tras F4 aprobado, por capital (propio o prop firm que permita bots), nunca por más riesgo por trade.
 
-## Definition of Done (cualquier tarea)
+## 7. Definition of Done (cualquier tarea)
 - Compila / pasa tests; **CI `ci-ok` en verde** en el PR.
 - Cumple contrato `bus_schema` y esquema SQL.
 - Logs sin secretos.
 - Documentado en `docs/` y versión incrementada si cambia un contrato.
 - Decisión de diseño nueva ⇒ ADR en `docs/adr/` y fila D# en `01_CONTEXTO_GENERAL.md`.
 
-## Backlog post-MVP
+## 8. Backlog post-MVP
 MNQ como segundo instrumento · MGC en días de tendencia · evaluación prop firm (verificar política de bots) · filtros por régimen de volatilidad.
