@@ -20,7 +20,7 @@ René aprobó (21/12/2026) las siguientes resoluciones, materializadas en `bus_s
 | A8 | `filters_json` | Objeto cerrado: `close, orh, orl, vwap, vwap_slope, room_r, stop_pts, in_news_block` |
 | A9 | `signals.csv` | Suma `run_mode` y `strategy_version`; `docs/03` §3 pasa a v0.3 |
 
-Convenciones comunes: Draft 2020-12, `additionalProperties: false`, `ts` UTC solo con `Z`, precios MES `multipleOf 0.25`, CSV descripto como una fila ya tipada (vacío = `null`).
+Convenciones comunes: Draft 2020-12, `additionalProperties: false`, `ts` UTC solo con `Z` y como máximo milisegundos, `signals.ts` en minuto múltiplo de 5, `instrument` solo con vencimientos trimestrales (03, 06, 09, 12), precios MES `multipleOf 0.25`, CSV descripto como una fila ya tipada (vacío = `null`).
 
 ## Alternativas consideradas
 | Alternativa | Pros | Contras |
