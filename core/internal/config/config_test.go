@@ -83,3 +83,29 @@ func TestLoadMissing(t *testing.T) {
 		}
 	}
 }
+
+func TestListenDefaultAndLoopbackOnly(t *testing.T) {
+	base := map[string]string{
+		"SUPERBOT_BUS_DIR":    t.TempDir(),
+		"SUPERBOT_SCHEMA_DIR": t.TempDir(),
+		"SUPERBOT_PG_URL":     "postgres://ingest@127.0.0.1:5432/superbot",
+	}
+	c, err := Load(nil, envMap(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Listen != "127.0.0.1:8080" {
+		t.Errorf("listen por defecto = %q", c.Listen)
+	}
+	for _, ok := range []string{"127.0.0.1:9000", "127.0.0.2:8080", "[::1]:8080"} {
+		if _, err := Load([]string{"-listen", ok}, envMap(base)); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"0.0.0.0:8080", ":8080", "localhost:8080", "192.168.1.10:8080",
+		"[::]:8080", "127.0.0.1", "127.0.0.1:0", "127.0.0.1:99999"} {
+		if _, err := Load([]string{"-listen", bad}, envMap(base)); err == nil || !strings.Contains(err.Error(), "listen") {
+			t.Errorf("%q: se esperaba rechazo, llegó %v", bad, err)
+		}
+	}
+}

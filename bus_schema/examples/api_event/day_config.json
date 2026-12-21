@@ -1,0 +1,18 @@
+{
+  "event_id": "8a7b6c5d-4e3f-4a2b-9c1d-0e9f8a7b6c5d",
+  "ts": "2027-01-12T14:05:00.000Z",
+  "component": "rpa.premarket",
+  "level": "INFO",
+  "code": "DAY_CONFIG",
+  "message": "day_config 2027-01-12 TRADE MES 03-27",
+  "payload": {
+    "date_et": "2027-01-12",
+    "mode": "TRADE",
+    "instrument": "MES 03-27",
+    "news_block_windows": ["09:58-10:05"],
+    "daily_loss_usd": 50,
+    "weekly_loss_usd": 100,
+    "equity_floor_usd": 350,
+    "version": "1.2.0"
+  }
+}

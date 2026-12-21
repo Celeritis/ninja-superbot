@@ -36,6 +36,10 @@ type Result struct {
 // queda en bus/ y se reintenta en el próximo barrido.
 var ErrPending = errors.New("pendiente de dependencias")
 
+// ErrEventConflict: POST /api/events con un event_id ya guardado (mismo
+// component y ts) y otro contenido. No es un reintento: se rechaza.
+var ErrEventConflict = errors.New("event_id ya registrado con otro contenido")
+
 // SystemEvent es una fila de system_events.
 type SystemEvent struct {
 	TS        time.Time

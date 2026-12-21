@@ -21,11 +21,18 @@ const (
 	KindBars1m    Kind = "bars_1m"
 	KindSignals   Kind = "signals"
 	KindTrades    Kind = "trades"
+	// KindHeartbeat y KindAPIEvent no son lotes de ingesta: los consumen
+	// internal/live (heartbeat.json) e internal/api (POST /api/events).
+	KindHeartbeat Kind = "heartbeat"
+	KindAPIEvent  Kind = "api_event"
 )
 
 // processOrder es el orden de proceso dentro de un barrido: los padres de
 // los FK (sessions, instruments, signals) antes que los hijos.
 var processOrder = []Kind{KindDayConfig, KindBars1m, KindSignals, KindTrades}
+
+// registryKinds son todos los esquemas que el core carga al arrancar.
+var registryKinds = append(append([]Kind{}, processOrder...), KindHeartbeat, KindAPIEvent)
 
 // colType son los tipos JSON admitidos por una columna según el esquema.
 type colType struct {
@@ -51,8 +58,8 @@ type Registry struct {
 // LoadRegistry carga y compila <dir>/<kind>.schema.json para cada Kind.
 // Falla si falta alguno: el core no arranca sin contrato.
 func LoadRegistry(dir string) (*Registry, error) {
-	r := &Registry{schemas: make(map[Kind]*rowSchema, len(processOrder))}
-	for _, k := range processOrder {
+	r := &Registry{schemas: make(map[Kind]*rowSchema, len(registryKinds))}
+	for _, k := range registryKinds {
 		s, err := loadRowSchema(dir, k)
 		if err != nil {
 			return nil, fmt.Errorf("esquema %s: %w", k, err)

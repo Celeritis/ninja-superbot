@@ -3,7 +3,8 @@ package db_test
 // Tests de integración contra PostgreSQL 17 real (testcontainers) con las
 // migraciones del repo (db/migrations, la 0001 mergeada) y conectando con el
 // rol de mínimo privilegio `ingest`, igual que en producción.
-// Requieren Docker; con -short se omiten.
+// Requieren Docker; con -short se omiten. Sin Docker, SUPERBOT_TEST_PG_ADMIN_URL
+// apunta a una base vacía y descartable con superusuario (se migra y se trunca).
 
 import (
 	"context"
@@ -52,6 +53,10 @@ func TestMain(m *testing.M) {
 
 func runWithPostgres(m *testing.M) int {
 	ctx := context.Background()
+	if u := os.Getenv("SUPERBOT_TEST_PG_ADMIN_URL"); u != "" {
+		adminURL = u
+		return migrateAndRun(ctx, m)
+	}
 	ctr, err := tcpg.Run(ctx, "postgres:17",
 		tcpg.WithDatabase("superbot"),
 		tcpg.WithUsername("postgres"),
@@ -69,6 +74,10 @@ func runWithPostgres(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	return migrateAndRun(ctx, m)
+}
+
+func migrateAndRun(ctx context.Context, m *testing.M) int {
 	if err := migrateUp(adminURL); err != nil {
 		fmt.Fprintf(os.Stderr, "migraciones: %v\n", err)
 		return 1
@@ -77,7 +86,11 @@ func runWithPostgres(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	u, _ := url.Parse(adminURL)
+	u, err := url.Parse(adminURL)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	u.User = url.UserPassword("ingest", ingestTestPassword)
 	ingestURL = u.String()
 	return m.Run()

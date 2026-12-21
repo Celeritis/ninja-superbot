@@ -8,10 +8,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -23,7 +25,11 @@ type Config struct {
 	PGURL         string        // DSN de PostgreSQL, sin contraseña
 	SweepInterval time.Duration // barrido de respaldo de bus/
 	Debounce      time.Duration // espera tras un evento fsnotify
+	Listen        string        // API local: IP de loopback:puerto
 }
+
+// DefaultListen: la API solo escucha en loopback (docs/04 §4).
+const DefaultListen = "127.0.0.1:8080"
 
 const envPrefix = "SUPERBOT_"
 
@@ -50,6 +56,7 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 	fs.StringVar(&c.SchemaDir, "schema-dir", env("SCHEMA_DIR", ""), "directorio de bus_schema ("+envPrefix+"SCHEMA_DIR)")
 	fs.StringVar(&c.PGURL, "pg-url", env("PG_URL", ""), "DSN de PostgreSQL sin contraseña ("+envPrefix+"PG_URL)")
 	fs.DurationVar(&c.SweepInterval, "sweep-interval", sweepDef, "barrido de respaldo ("+envPrefix+"SWEEP_INTERVAL)")
+	fs.StringVar(&c.Listen, "listen", env("LISTEN", DefaultListen), "API local, solo IP de loopback ("+envPrefix+"LISTEN)")
 	fs.DurationVar(&c.Debounce, "debounce", debDef, "espera tras un evento del watcher ("+envPrefix+"DEBOUNCE)")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
@@ -76,6 +83,9 @@ func (c *Config) validate() error {
 	if c.Debounce < 0 {
 		errs = append(errs, errors.New("debounce no puede ser negativo"))
 	}
+	if err := CheckLoopback(c.Listen); err != nil {
+		errs = append(errs, err)
+	}
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
@@ -92,6 +102,24 @@ func (c *Config) validate() error {
 			return fmt.Errorf("%s no es un directorio", abs)
 		}
 		*d = abs
+	}
+	return nil
+}
+
+// CheckLoopback exige host:port con una IP literal de loopback (127.0.0.0/8
+// o ::1) y puerto explícito. Un nombre de host se rechaza: podría resolver
+// fuera de loopback.
+func CheckLoopback(addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("listen %q: %w", addr, err)
+	}
+	if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+		return fmt.Errorf("listen %q: puerto inválido", addr)
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("listen %q: solo se admite una IP de loopback (127.0.0.1 o ::1)", addr)
 	}
 	return nil
 }
