@@ -25,7 +25,10 @@ if (Get-Process -Name 'NinjaTrader' -ErrorAction SilentlyContinue) {
 }
 
 if (Test-Path $Target) {
-  $backup = "$Target.bak_$(Get-Date -Format 'yyyyMMdd_HHmmss')"
+  # Fuera de bin\Custom: NT8 compila todo .cs de ese árbol y el backup duplicaría clases.
+  $backupRoot = Join-Path (Split-Path (Split-Path $custom -Parent) -Parent) 'SuperBot_backups'
+  New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
+  $backup = Join-Path $backupRoot "SuperBot_$(Get-Date -Format 'yyyyMMdd_HHmmss')"
   Copy-Item $Target $backup -Recurse
   Remove-Item $Target -Recurse -Force
   Write-Host "Backup: $backup"
