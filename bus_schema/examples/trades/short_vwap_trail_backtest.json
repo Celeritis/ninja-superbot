@@ -1,0 +1,19 @@
+{
+  "trade_uuid": "5b0e8a2f-9c41-4d7e-a6b3-2f8c1d9e0a47",
+  "signal_id": "d4f2a8c6-0b9e-4e13-9a75-3c6b1e8f2d90",
+  "side": "SHORT",
+  "entry_ts": "2026-11-04T15:05:00Z",
+  "entry_px": 5980.5,
+  "exit_ts": "2026-11-04T16:05:00Z",
+  "exit_px": 5978.75,
+  "stop_px": 5984.5,
+  "target_px": null,
+  "r_pts": 4,
+  "mae": 2.5,
+  "mfe": 3.25,
+  "slippage_ticks": 0,
+  "fees": 1.24,
+  "exit_reason": "TIME_STOP",
+  "run_mode": "backtest",
+  "strategy_version": "0.1.0"
+}

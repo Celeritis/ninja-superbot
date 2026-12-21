@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Celeritis/ninja-superbot/bus_schema/trades.schema.json",
+  "version": "1.0.0",
+  "title": "trades.csv (fila)",
+  "description": "NT → core. Una fila por trade cerrado (docs/03 §3). CSV UTF-8 sin BOM, separador ',', punto decimal, encabezado con los nombres de 'required' en ese orden, campo vacío = null. El esquema valida la fila ya tipada.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "trade_uuid",
+    "signal_id",
+    "side",
+    "entry_ts",
+    "entry_px",
+    "exit_ts",
+    "exit_px",
+    "stop_px",
+    "target_px",
+    "r_pts",
+    "mae",
+    "mfe",
+    "slippage_ticks",
+    "fees",
+    "exit_reason",
+    "run_mode",
+    "strategy_version"
+  ],
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "ts_utc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+    },
+    "price": {
+      "description": "Precio MES (tick 0.25).",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "multipleOf": 0.25
+    }
+  },
+  "properties": {
+    "trade_uuid": { "description": "UUID v4 del trade.", "$ref": "#/$defs/uuid" },
+    "signal_id": { "description": "signals.signal_id que originó el trade.", "$ref": "#/$defs/uuid" },
+    "side": { "enum": ["LONG", "SHORT"] },
+    "entry_ts": { "description": "Ejecución de la entrada, UTC.", "$ref": "#/$defs/ts_utc" },
+    "entry_px": { "$ref": "#/$defs/price" },
+    "exit_ts": { "description": "Ejecución de la salida, UTC (>= entry_ts lo valida el consumidor).", "$ref": "#/$defs/ts_utc" },
+    "exit_px": { "$ref": "#/$defs/price" },
+    "stop_px": { "description": "Stop inicial.", "$ref": "#/$defs/price" },
+    "target_px": {
+      "description": "Target fijo; null con ExitMode = VwapTrail.",
+      "anyOf": [{ "$ref": "#/$defs/price" }, { "type": "null" }]
+    },
+    "r_pts": {
+      "description": "Riesgo inicial en puntos = |entry_px − stop_px|.",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "mae": { "description": "Máxima excursión adversa, en puntos (>= 0).", "type": "number", "minimum": 0 },
+    "mfe": { "description": "Máxima excursión favorable, en puntos (>= 0).", "type": "number", "minimum": 0 },
+    "slippage_ticks": { "description": "Slippage total en ticks; positivo = en contra.", "type": "integer" },
+    "fees": { "description": "Comisiones ida y vuelta en USD.", "type": "number", "minimum": 0 },
+    "exit_reason": {
+      "description": "MANUAL = flatten por Telegram/ATI; RISK_FLATTEN = RiskGuard (rechazo de orden, desconexión, límites).",
+      "enum": ["STOP", "TARGET", "BREAKEVEN", "TIME_STOP", "VWAP_TRAIL", "FLAT_EOD", "RISK_FLATTEN", "MANUAL"]
+    },
+    "run_mode": { "enum": ["backtest", "sim", "live"] },
+    "strategy_version": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+    }
+  }
+}
