@@ -1,4 +1,4 @@
-# 04 · Capa de datos y análisis — v0.4
+# 04 · Capa de datos y análisis — v0.5
 
 | Componente | Lenguaje | Responsabilidad |
 |---|---|---|
@@ -38,8 +38,12 @@ Implementado en `db/migrations/0001_init.up.sql` (fuente de verdad del DDL). Enu
 
 ## 2. Reglas de ingesta
 - Idempotencia: `INSERT … ON CONFLICT (pk) DO UPDATE` sobre `trade_uuid`, `signal_id`, `(instrument, ts)`, `fill_id`; `econ_events` sobre `(source, ts_utc, country, name)`, `news_headlines` sobre `url`.
-- Orden: `signals` antes que `trades` (o `SET CONSTRAINTS ALL DEFERRED` en la misma transacción).
-- Archivo procesado ⇒ `bus/archive/AAAA-MM-DD/`. Archivo inválido ⇒ `bus/rejected/` + `system_events`.
+- Upsert con `… DO UPDATE … WHERE (cols) IS DISTINCT FROM EXCLUDED`: reprocesar un lote no reescribe filas. `sessions` sobre `(session_date, instrument)`.
+- Un worker, `fsnotify` + barrido de respaldo. Orden por barrido: `day_config` → `bars_1m` → `signals` → `trades`. Una transacción por archivo (todo o nada).
+- Archivo procesado ⇒ `bus/archive/AAAA-MM-DD/` (fecha UTC de proceso) **solo tras el commit**; si el rename falla se reprocesa sin duplicar. Archivo inválido (esquema, o `CHECK`/tipo en la base) ⇒ `bus/rejected/` + `system_events` (`core.ingest`, `BUS_INVALID`).
+- Dependencia faltante (trade sin su señal, señal sin `sessions` para su fecha ET) ⇒ el archivo queda en `bus/` y se reintenta en cada barrido; un único `system_events` `BUS_PENDING` por archivo.
+- `day_config.json` (del RPA, lo lee NT) no se mueve: se valida y hace upsert de `sessions(session_date, instrument, mode)`. `signals.instrument` sale de `sessions` por `session_date` (fecha ET de `ts`); `trades.instrument`, de su señal. Inválido ⇒ `BUS_INVALID`, sin moverlo.
+- `instruments`: alta automática solo para MES (`tick_size` 0.25, `tick_value` 1.25 USD, `expiry` = 3.er viernes del mes del símbolo). Ver `docs/adr/0005`.
 - Backtests del Strategy Analyzer: exportar CSV ⇒ importar con `run_mode='backtest'`.
 - Señales rechazadas se guardan siempre (permiten simular filtros alternativos sin NT8).
 
