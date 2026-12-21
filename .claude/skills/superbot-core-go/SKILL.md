@@ -29,7 +29,7 @@ web/             (SvelteKit adapter-static → build embebido con embed.FS)
 
 ## API
 - Escucha solo `127.0.0.1:8080`. `POST /api/events` con token local (Credential Manager).
-- SSE en `/api/live` leyendo `heartbeat.json`.
+- SSE en `/api/live` leyendo `heartbeat.json`. Cada cambio de `state_reason` a no nulo ⇒ fila en `system_events` (`docs/04` §2).
 - Endpoints según `docs/04_CAPA_DATOS.md` §4; JSON con `ts` UTC.
 
 ## Dashboard (SvelteKit)

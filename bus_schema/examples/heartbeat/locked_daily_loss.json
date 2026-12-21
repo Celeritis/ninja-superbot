@@ -1,0 +1,11 @@
+{
+  "ts": "2027-01-14T15:32:40.000Z",
+  "state": "LOCKED",
+  "position": 0,
+  "avg_px": null,
+  "daily_pnl": -51.24,
+  "connected": true,
+  "strategy_version": "0.1.0",
+  "state_reason": "DAILY_LOSS",
+  "state_detail": null
+}

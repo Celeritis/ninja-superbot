@@ -21,7 +21,8 @@ updates:
   #   directory: /core/web
   #   schedule: { interval: weekly, day: monday }
   #   labels: [area:web]
-  # - package-ecosystem: nuget
-  #   directory: /nt8/tests
-  #   schedule: { interval: weekly, day: monday }
-  #   labels: [area:nt8]
+  - package-ecosystem: nuget
+    directory: /nt8/tests
+    schedule: { interval: weekly, day: monday }
+    labels: [area:nt8]
+    commit-message: { prefix: "chore(nt8)" }

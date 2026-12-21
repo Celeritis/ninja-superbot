@@ -32,8 +32,9 @@ description: Desarrollar la estrategia OrbVwapMes y sus módulos en NinjaScript 
 6. `trade_uuid` = `Guid.NewGuid()` al enviar la entrada; viaja en el signal name y en `trades.csv`.
 7. `BusIO`: escritura atómica (`.tmp` + `File.Replace`/`File.Move`), `try/catch` sin romper la estrategia; en historical no escribir heartbeat.
 8. `RiskGuard` consulta PnL realizado + no realizado del día; al violar ⇒ `ExitLong/ExitShort`, estado `LOCKED`.
-9. Ante `OrderState.Rejected` o `ConnectionStatus` distinto de conectado ⇒ flatten + `LOCKED` + evento al bus.
-10. Logging: `Print` solo en debug; eventos relevantes al bus.
+9. Toda transición a `DONE` o `LOCKED` fija `state_reason` (y `state_detail` si aporta) en el heartbeat (contrato v1.1.0); configuración inválida ⇒ `DONE` + `CONFIG_INVALID` (docs/02 §1).
+10. Ante `OrderState.Rejected` o `ConnectionStatus` distinto de conectado ⇒ flatten + `LOCKED` + evento al bus.
+11. Logging: `Print` solo en debug; eventos relevantes al bus.
 
 ## Entrega
 Código completo y compilable por archivo, con ruta de repo. Tests de los módulos puros en verde (`dotnet test nt8/tests`). Indicar qué probar en Playback; la compilación en NT8 y el Playback se hacen en un **hilo local** (Remote Control en la PC con NinjaTrader).
