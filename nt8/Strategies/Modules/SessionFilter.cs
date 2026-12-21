@@ -25,13 +25,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private readonly TimeSpan _lastEntryEt;
         private readonly TimeSpan _flatEt;
 
-        /// <param name="orMinutes">ORMinutes (§9). Fin del OR = 09:30 + orMinutes.</param>
+        /// <param name="orMinutes">ORMinutes (§9), múltiplo de 5 (velas 5 min). Fin del OR = 09:30 + orMinutes.</param>
         /// <param name="lastEntryEt">LastEntryET (§9), hora ET.</param>
         /// <param name="flatEt">FlatET (§9), hora ET.</param>
         public SessionFilter(int orMinutes, TimeSpan lastEntryEt, TimeSpan flatEt)
         {
-            if (orMinutes <= 0)
-                throw new ArgumentOutOfRangeException("orMinutes", orMinutes, "ORMinutes debe ser > 0.");
+            if (orMinutes <= 0 || orMinutes % 5 != 0)
+                throw new ArgumentOutOfRangeException("orMinutes", orMinutes, "ORMinutes debe ser > 0 y múltiplo de 5.");
 
             TimeSpan orEnd = RthOpenEt + TimeSpan.FromMinutes(orMinutes);
             if (lastEntryEt < orEnd)
@@ -55,15 +55,14 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public TimeSpan FlatEt { get { return _flatEt; } }
 
         /// <summary>
-        /// Convierte un instante UTC a hora ET. Un <see cref="DateTime"/> con Kind Local se rechaza
-        /// (dependería de la zona de la PC); Unspecified se interpreta como UTC.
+        /// Convierte un instante UTC a hora ET. Exige Kind Utc: un Local o Unspecified (como
+        /// <c>Time[0]</c> de NT8, que viene en la zona de NT8) se rechaza; para eso usar <see cref="ToEt"/>.
         /// </summary>
         public static DateTime UtcToEt(DateTime utc)
         {
-            if (utc.Kind == DateTimeKind.Local)
-                throw new ArgumentException("Se esperaba un DateTime UTC, no Local.", "utc");
-            DateTime u = DateTime.SpecifyKind(utc, DateTimeKind.Utc);
-            return DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeFromUtc(u, Eastern), DateTimeKind.Unspecified);
+            if (utc.Kind != DateTimeKind.Utc)
+                throw new ArgumentException("Se esperaba un DateTime con Kind Utc; para horas de NT8 usar ToEt(time, zona).", "utc");
+            return DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeFromUtc(utc, Eastern), DateTimeKind.Unspecified);
         }
 
         /// <summary>

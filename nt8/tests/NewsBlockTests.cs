@@ -39,6 +39,14 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Assert.False(nb.IsBlocked(new DateTime(2027, 1, 14, 10, 5, 0)));
         }
 
+        [Fact]
+        public void IsBlocked_DateTime_rechaza_Utc_y_Local()
+        {
+            NewsBlock nb = NewsBlock.Parse("09:58-10:05");
+            Assert.Throws<ArgumentException>(() => nb.IsBlocked(new DateTime(2027, 1, 14, 15, 0, 0, DateTimeKind.Utc)));
+            Assert.Throws<ArgumentException>(() => nb.IsBlocked(new DateTime(2027, 1, 14, 10, 0, 0, DateTimeKind.Local)));
+        }
+
         [Theory]
         [InlineData(null)]
         [InlineData("")]
@@ -53,7 +61,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         [Fact]
         public void Varias_ventanas_se_ordenan_y_evaluan()
         {
-            NewsBlock nb = NewsBlock.Parse("10:28-10:35; 09:58-10:05");
+            NewsBlock nb = NewsBlock.Parse("10:28-10:35;09:58-10:05");
             Assert.Equal(2, nb.Windows.Count);
             Assert.Equal(T(9, 58), nb.Windows[0].Start);
             Assert.Equal("09:58-10:05;10:28-10:35", nb.ToString());
@@ -84,6 +92,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         [Theory]
         [InlineData("9:58-10:05")]          // sin cero a la izquierda
         [InlineData("09:58 - 10:05")]       // espacios internos
+        [InlineData(" 09:58-10:05")]        // espacios: el schema no los admite
+        [InlineData("09:58-10:05; 10:28-10:35")]
         [InlineData("09:58-24:00")]         // 24 no es hora válida
         [InlineData("09:60-10:05")]
         [InlineData("09:58")]

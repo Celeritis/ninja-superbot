@@ -40,7 +40,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
     /// ejecución 10:00 ⇒ bloqueada; ejecución 10:05 ⇒ permitida.
     /// El bloqueo afecta solo entradas nuevas; no cierra posiciones abiertas.
     /// Formato: <c>HH:mm-HH:mm[;HH:mm-HH:mm…]</c> (parámetro) o lista de <c>HH:mm-HH:mm</c>
-    /// (<c>day_config.news_block_windows</c>). Inicio &lt; fin y sin solapamientos; si no, el parseo falla.
+    /// (<c>day_config.news_block_windows</c>), sin espacios (mismo patrón que el schema).
+    /// Inicio &lt; fin y sin solapamientos; si no, el parseo falla.
     /// Ante un error de parseo el llamador debe tratar el día como no operable (fail-closed).
     /// </summary>
     public sealed class NewsBlock
@@ -119,7 +120,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             {
                 foreach (string raw in windows)
                 {
-                    string item = raw == null ? string.Empty : raw.Trim();
+                    string item = raw ?? string.Empty;
                     Match m = WindowPattern.Match(item);
                     if (!m.Success)
                     {
@@ -163,9 +164,14 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             return false;
         }
 
-        /// <summary>True si una entrada ejecutada en esa fecha/hora ET cae dentro de alguna ventana.</summary>
+        /// <summary>
+        /// True si una entrada ejecutada en esa fecha/hora ET cae dentro de alguna ventana.
+        /// Exige Kind Unspecified (hora ET de <see cref="SessionFilter"/>); Utc o Local se rechazan.
+        /// </summary>
         public bool IsBlocked(DateTime etExecTime)
         {
+            if (etExecTime.Kind != DateTimeKind.Unspecified)
+                throw new ArgumentException("Se esperaba una hora ET (Kind Unspecified); convertir con SessionFilter.", "etExecTime");
             return IsBlocked(etExecTime.TimeOfDay);
         }
 

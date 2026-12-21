@@ -53,9 +53,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
-        public void UtcToEt_rechaza_Kind_Local()
+        public void UtcToEt_rechaza_Kind_Local_y_Unspecified()
         {
             Assert.Throws<ArgumentException>(() => SessionFilter.UtcToEt(new DateTime(2027, 1, 14, 14, 30, 0, DateTimeKind.Local)));
+            Assert.Throws<ArgumentException>(() => SessionFilter.UtcToEt(new DateTime(2027, 1, 14, 14, 30, 0, DateTimeKind.Unspecified)));
         }
 
         [Fact]
@@ -180,6 +181,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         [Fact]
         public void Parametros_invalidos_fallan()
         {
+            Assert.Throws<ArgumentOutOfRangeException>(() => new SessionFilter(7, new TimeSpan(11, 0, 0), new TimeSpan(15, 50, 0)));
             Assert.Throws<ArgumentOutOfRangeException>(() => new SessionFilter(0, new TimeSpan(11, 0, 0), new TimeSpan(15, 50, 0)));
             Assert.Throws<ArgumentOutOfRangeException>(() => new SessionFilter(15, new TimeSpan(9, 40, 0), new TimeSpan(15, 50, 0)));
             Assert.Throws<ArgumentOutOfRangeException>(() => new SessionFilter(15, new TimeSpan(11, 0, 0), new TimeSpan(11, 0, 0)));
