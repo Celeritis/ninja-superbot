@@ -95,6 +95,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private double _entryCommissionUsd;
         private bool _exitRequested;
         private ExitReason? _exitReason;
+        private ExitReason? _retryExit;
         private double _exitReferencePx;
 
         private BotState _state = BotState.PreMarket;
@@ -140,6 +141,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _limits = settings.ParamLimits;
             _or = new OpeningRange(_p.OrMinutes);
             EmitRows = true;
+            AllowEntries = true;
         }
 
         /// <summary>
@@ -147,6 +149,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// duplicar <c>signal_id</c> al reprocesar el histórico del día.
         /// </summary>
         public bool EmitRows { get; set; }
+
+        /// <summary>
+        /// Permitir entradas nuevas. En sim/vivo la Strategy lo deja en false durante el histórico: las órdenes ahí son
+        /// virtuales y un trade virtual abierto al pasar a Realtime no existe en la cuenta (filas y PnL fantasma).
+        /// </summary>
+        public bool AllowEntries { get; set; }
 
         public BotState State { get { return _state; } }
         public StateReason Reason { get { return _reason; } }
@@ -203,6 +211,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (_trade != null && _session.IsFlatTime(closeEt.TimeOfDay))
                 RequestExit(ExitReason.FlatEod, _trade.LastPrice, cmds);
 
+            RetryExit(cmds);
             CheckRisk(cmds);
             return cmds;
         }
@@ -222,7 +231,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         {
             var cmds = new List<EngineCommand>();
             _lastEquityUsd = equityUsd;
-            if (_trade == null || _exitRequested) return cmds;
+            if (_trade == null) return cmds;
+            if (_exitRequested)
+            {
+                _trade.Observe(price);
+                return cmds;
+            }
+            if (RetryExit(cmds)) return cmds;
 
             ManageAction a = _trade.OnPrice(price, et);
             if (a == ManageAction.MoveStopToBreakeven)
@@ -243,13 +258,24 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         // ------------------------------------------------------------------ eventos de órdenes
 
         /// <summary>Fill de la entrada (OnExecutionUpdate). <paramref name="commissionUsd"/> de esa ejecución.</summary>
-        public List<EngineCommand> OnEntryFilled(Guid tradeUuid, double fillPx, DateTime fillEt, DateTime fillUtc,
-                                                 double commissionUsd)
+        public List<EngineCommand> OnEntryFilled(Guid tradeUuid, Direction side, double fillPx, DateTime fillEt,
+                                                 DateTime fillUtc, double commissionUsd)
         {
             var cmds = new List<EngineCommand>();
-            if (_pendingEntry == null || _pendingEntry.TradeUuid != tradeUuid)
+            if (_trade != null || _pendingEntry == null || _pendingEntry.TradeUuid != tradeUuid)
             {
-                _log("Fill de entrada desconocido " + tradeUuid.ToString("D") + ": se cierra.");
+                // Posición que el motor no pidió: se toma para cerrarla y contar su PnL, y se bloquea el día.
+                _log("Fill de entrada desconocido " + tradeUuid.ToString("D") + ": flatten + LOCKED.");
+                if (_trade == null)
+                {
+                    int st = (int)Math.Floor(_p.StopMax / _p.TickSize + 1e-9);
+                    _trade = new TradeManager(tradeUuid, Guid.NewGuid(), side, fillPx, fillPx, fillEt, fillUtc, st,
+                                              OrbMath.TargetTicks(st, _p), _p);
+                    _entryCommissionUsd = commissionUsd;
+                    _exitRequested = false;
+                    _exitReason = null;
+                }
+                Lock(StateReason.OrderRejected, "Fill de entrada desconocido.", cmds);
                 return cmds;
             }
             PendingEntry pe = _pendingEntry;
@@ -259,9 +285,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _entryCommissionUsd = commissionUsd;
             _exitRequested = false;
             _exitReason = null;
+            _retryExit = null;
 
             if (_state == BotState.Locked)
             {
+                _stateBeforeLock = BotState.InPosition;
                 RequestExit(_reason == StateReason.ManualLock ? ExitReason.Manual : ExitReason.RiskFlatten, fillPx, cmds);
                 return cmds;
             }
@@ -313,17 +341,19 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _entryCommissionUsd = 0;
             _exitRequested = false;
             _exitReason = null;
+            _retryExit = null;
 
-            if (_state != BotState.Locked)
-            {
-                if (netUsd > 0) SetState(BotState.Done, StateReason.Winner, null);
-                else if (_tradesToday >= _p.MaxTradesDay || (_longUsed && _shortUsed))
-                    SetState(BotState.Done, StateReason.MaxTrades, null);
-                else if (fillEt.TimeOfDay >= _p.LastEntryEt)
-                    SetState(BotState.Done, StateReason.WindowClosed, null);
-                else
-                    SetState(BotState.Armed, StateReason.None, null);
-            }
+            // Veredicto post-trade (§5). Con LOCK activo se guarda como estado previo: un RESUME nunca saltea un
+            // ganador, el cupo ni la ventana.
+            BotState next;
+            StateReason nextReason;
+            if (netUsd > 0) { next = BotState.Done; nextReason = StateReason.Winner; }
+            else if (_tradesToday >= _p.MaxTradesDay || (_longUsed && _shortUsed)) { next = BotState.Done; nextReason = StateReason.MaxTrades; }
+            else if (fillEt.TimeOfDay >= _p.LastEntryEt) { next = BotState.Done; nextReason = StateReason.WindowClosed; }
+            else { next = BotState.Armed; nextReason = StateReason.None; }
+
+            if (_state == BotState.Locked) SetBeforeLock(next, nextReason, null);
+            else SetState(next, nextReason, null);
             CheckRisk(cmds);
             if (EmitRows) Report(_bus.Flush());
             return cmds;
@@ -333,6 +363,33 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public List<EngineCommand> OnOrderRejected(string detail)
         {
             var cmds = new List<EngineCommand>();
+            Lock(StateReason.OrderRejected, detail, cmds);
+            return cmds;
+        }
+
+        /// <summary>
+        /// Rechazo de una orden de salida del motor: bloquea (ORDER_REJECTED) y reintenta la salida en el próximo tick
+        /// o vela 1m, nunca en el mismo evento (evita un bucle de rechazos).
+        /// </summary>
+        public List<EngineCommand> OnExitOrderRejected(string detail)
+        {
+            var cmds = new List<EngineCommand>();
+            ExitReason? pending = _exitReason;
+            Lock(StateReason.OrderRejected, detail, cmds);
+            cmds.Clear();
+            if (_trade != null)
+            {
+                _exitRequested = false;
+                _retryExit = pending ?? ExitReason.RiskFlatten;
+            }
+            return cmds;
+        }
+
+        /// <summary>Rechazo de la orden de entrada: se descarta la entrada pendiente y se bloquea (docs/02 §7).</summary>
+        public List<EngineCommand> OnEntryRejected(Guid tradeUuid, string detail)
+        {
+            var cmds = new List<EngineCommand>();
+            if (_pendingEntry != null && _pendingEntry.TradeUuid == tradeUuid) _pendingEntry = null;
             Lock(StateReason.OrderRejected, detail, cmds);
             return cmds;
         }
@@ -461,7 +518,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
             if (cfg != null && !cfg.TradeMode)
             {
-                if (_state != BotState.Locked) SetState(BotState.Done, StateReason.ModeNoTrade, null);
+                DayVerdict(StateReason.ModeNoTrade, null);
                 return;
             }
             CheckRisk(cmds);
@@ -470,7 +527,21 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private void ConfigInvalid(string detail)
         {
             _log("CONFIG_INVALID: " + detail);
-            if (_state != BotState.Locked) SetState(BotState.Done, StateReason.ConfigInvalid, detail);
+            DayVerdict(StateReason.ConfigInvalid, detail);
+        }
+
+        /// <summary>DONE del día por configuración. Con LOCK activo queda como estado previo: un RESUME no lo saltea.</summary>
+        private void DayVerdict(StateReason reason, string detail)
+        {
+            if (_state == BotState.Locked) SetBeforeLock(BotState.Done, reason, detail);
+            else SetState(BotState.Done, reason, detail);
+        }
+
+        private void SetBeforeLock(BotState s, StateReason r, string detail)
+        {
+            _stateBeforeLock = s;
+            _reasonBeforeLock = r;
+            _detailBeforeLock = r == StateReason.None ? null : detail;
         }
 
         private void ProcessPending5m(List<EngineCommand> cmds)
@@ -563,6 +634,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 InNewsBlock = _news.IsBlocked(b.CloseEt.TimeOfDay)
             };
             RejectReason? reject = SignalOrb.Evaluate(dir, ctx);
+            if (!AllowEntries) return; // histórico en sim/vivo: solo se reconstruyen OR/VWAP/niveles
             Guid signalId = Guid.NewGuid();
             EmitSignal(signalId, b, dir, reject, ctx);
             if (reject.HasValue) return;
@@ -630,22 +702,35 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (_sessionDateEt == DateTime.MinValue) return;
             StateReason r = RiskGuard.Check(_limits, DailyPnlUsd, _weekRealizedBeforeTodayUsd, _lastEquityUsd);
             if (r == StateReason.None) return;
-            if (_state == BotState.Locked && _reason == r) return;
-            // Un bloqueo de RiskGuard reemplaza a uno manual (que sí se podría levantar); nunca al revés.
-            if (_state == BotState.Locked && _reason != StateReason.ManualLock) return;
-            Lock(r, null, cmds);
+            // Con LOCK activo solo se escala a un motivo más grave (EQUITY_FLOOR > WEEKLY_LOSS > DAILY_LOSS > resto).
+            if (_state == BotState.Locked && Severity(r) <= Severity(_reason)) return;
+            string detail = double.IsNaN(_lastEquityUsd) || double.IsInfinity(_lastEquityUsd) ||
+                            double.IsNaN(DailyPnlUsd) || double.IsInfinity(DailyPnlUsd)
+                ? "Equity o PnL no disponible (fail-closed)."
+                : null;
+            Lock(r, detail, cmds);
+        }
+
+        private static int Severity(StateReason r)
+        {
+            switch (r)
+            {
+                case StateReason.EquityFloor: return 4;
+                case StateReason.WeeklyLoss: return 3;
+                case StateReason.DailyLoss: return 2;
+                case StateReason.ManualLock: return 0;
+                default: return 1; // ORDER_REJECTED, DISCONNECTED
+            }
         }
 
         private void Lock(StateReason reason, string detail, List<EngineCommand> cmds)
         {
             if (_state != BotState.Locked)
             {
-                _stateBeforeLock = _state;
-                _reasonBeforeLock = _reason;
-                _detailBeforeLock = _detail;
+                SetBeforeLock(_state, _reason, _detail);
                 SetState(BotState.Locked, reason, detail);
             }
-            else if (_reason == StateReason.ManualLock && reason != StateReason.ManualLock)
+            else if (Severity(reason) > Severity(_reason))
             {
                 SetState(BotState.Locked, reason, detail);
             }
@@ -656,12 +741,30 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             // Entrada pendiente sin fill: se cierra en OnEntryFilled.
         }
 
+        /// <summary>Reenvía una salida rechazada, o el flatten de un LOCK con posición abierta. True si pidió salida.</summary>
+        private bool RetryExit(List<EngineCommand> cmds)
+        {
+            if (_trade == null || _exitRequested) return false;
+            ExitReason? reason = _retryExit;
+            if (!reason.HasValue && _state == BotState.Locked)
+                reason = _reason == StateReason.ManualLock ? ExitReason.Manual : ExitReason.RiskFlatten;
+            if (!reason.HasValue) return false;
+            _retryExit = null;
+            RequestExit(reason.Value, _trade.LastPrice, cmds);
+            return true;
+        }
+
         private void Resume()
         {
             BotState prev = _stateBeforeLock;
+            if (prev == BotState.InPosition && _trade != null)
+            {
+                // El flatten del LOCK todavía no llenó: sigue en posición con su bracket.
+                SetState(BotState.InPosition, StateReason.None, null);
+                return;
+            }
             if (prev == BotState.InPosition || prev == BotState.Armed)
             {
-                // La posición (si había) ya se cerró al bloquear.
                 if (_tradesToday >= _p.MaxTradesDay || (_longUsed && _shortUsed))
                     SetState(BotState.Done, StateReason.MaxTrades, null);
                 else if (_lastBarEt.Date == _sessionDateEt && _lastBarEt.TimeOfDay >= _p.LastEntryEt)

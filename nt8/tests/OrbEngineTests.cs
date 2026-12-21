@@ -182,7 +182,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         {
             Sim s = LongSignalAt0950();
             EngineCommand enter = s.Last(EngineCommandKind.Enter);
-            s.Cmds.AddRange(s.E.OnEntryFilled(enter.TradeUuid, 5010.25, Et(9, 50), Utc(Et(9, 50)), 0.62));
+            s.Cmds.AddRange(s.E.OnEntryFilled(enter.TradeUuid, enter.Side, 5010.25, Et(9, 50), Utc(Et(9, 50)), 0.62));
             Assert.Equal(BotState.InPosition, s.E.State);
             Assert.Equal(1, s.E.Position);
             Assert.Equal(5010.25, s.E.AvgPx);
@@ -233,7 +233,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         {
             Sim s = LongSignalAt0950();
             EngineCommand enter = s.Last(EngineCommandKind.Enter);
-            s.E.OnEntryFilled(enter.TradeUuid, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
+            s.E.OnEntryFilled(enter.TradeUuid, enter.Side, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
             s.E.OnTick(5005.5, Et(9, 53), 500);
             s.E.OnExitFilled(5005.5, Et(9, 53), Utc(Et(9, 53)), 0.62, ExitSource.StopLoss);
             Assert.Equal(ExitReason.Stop, s.Bus.Trades.Single().ExitReason);
@@ -249,13 +249,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         {
             Sim s = LongSignalAt0950();
             EngineCommand e1 = s.Last(EngineCommandKind.Enter);
-            s.E.OnEntryFilled(e1.TradeUuid, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
+            s.E.OnEntryFilled(e1.TradeUuid, e1.Side, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
             s.E.OnExitFilled(5005.5, Et(9, 53), Utc(Et(9, 53)), 0.62, ExitSource.StopLoss); // −22,5 − 1,24
 
             s.Ramp(Et(9, 53), Et(10, 15), 5004, 4999.5); // short: cierre 10:15 < ORL 5000
             EngineCommand e2 = s.Last(EngineCommandKind.Enter);
             Assert.Equal(Direction.Short, e2.Side);
-            s.E.OnEntryFilled(e2.TradeUuid, 4999.5, Et(10, 15), Utc(Et(10, 15)), 0.62);
+            s.E.OnEntryFilled(e2.TradeUuid, e2.Side, 4999.5, Et(10, 15), Utc(Et(10, 15)), 0.62);
             s.E.OnExitFilled(5000, Et(10, 20), Utc(Et(10, 20)), 0.62, ExitSource.Engine); // −2,5 − 1,24
             Assert.Equal(BotState.Done, s.E.State);
             Assert.Equal(StateReason.MaxTrades, s.E.Reason);
@@ -267,11 +267,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         {
             Sim s = LongSignalAt0950();
             EngineCommand e1 = s.Last(EngineCommandKind.Enter);
-            s.E.OnEntryFilled(e1.TradeUuid, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
+            s.E.OnEntryFilled(e1.TradeUuid, e1.Side, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
             s.E.OnExitFilled(5005.5, Et(9, 53), Utc(Et(9, 53)), 0.62, ExitSource.StopLoss); // −23,74
             s.Ramp(Et(9, 53), Et(10, 15), 5004, 4999.5);
             EngineCommand e2 = s.Last(EngineCommandKind.Enter);
-            s.E.OnEntryFilled(e2.TradeUuid, 4999.5, Et(10, 15), Utc(Et(10, 15)), 0.62);
+            s.E.OnEntryFilled(e2.TradeUuid, e2.Side, 4999.5, Et(10, 15), Utc(Et(10, 15)), 0.62);
             var cmds = s.E.OnTick(5005, Et(10, 16), 500); // −27,5 − 0,62 ⇒ día −51,86
             Assert.Equal(BotState.Locked, s.E.State);
             Assert.Equal(StateReason.DailyLoss, s.E.Reason);
@@ -288,7 +288,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         {
             Sim s = LongSignalAt0950();
             EngineCommand e = s.Last(EngineCommandKind.Enter);
-            s.E.OnEntryFilled(e.TradeUuid, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
+            s.E.OnEntryFilled(e.TradeUuid, e.Side, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
             Assert.Empty(s.E.OnTick(5011, Et(10, 49), 500));
             var cmds = s.E.OnTick(5011, Et(10, 50), 500);
             Assert.Equal(ExitReason.TimeStop, Assert.Single(cmds).Reason);
@@ -304,7 +304,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         {
             Sim s = LongSignalAt0950();
             EngineCommand e = s.Last(EngineCommandKind.Enter);
-            s.E.OnEntryFilled(e.TradeUuid, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
+            s.E.OnEntryFilled(e.TradeUuid, e.Side, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
             s.E.OnTick(5013, Et(9, 51), 500); // +3 (< 1R) mantiene
             s.Cmds.Clear();
             s.M(Et(15, 49), 5013.5, 5012.5, 5013);
@@ -429,7 +429,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         {
             Sim s = LongSignalAt0950();
             EngineCommand e = s.Last(EngineCommandKind.Enter);
-            s.E.OnEntryFilled(e.TradeUuid, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
+            s.E.OnEntryFilled(e.TradeUuid, e.Side, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
             var cmds = s.E.OnControl(ControlCommand.Lock);
             Assert.Equal(ExitReason.Manual, Assert.Single(cmds).Reason);
             Assert.Equal(StateReason.ManualLock, s.E.Reason);
@@ -458,7 +458,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Sim s = LongSignalAt0950();
             EngineCommand e = s.Last(EngineCommandKind.Enter);
             s.E.OnConnectionLost("sin datos");
-            var cmds = s.E.OnEntryFilled(e.TradeUuid, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
+            var cmds = s.E.OnEntryFilled(e.TradeUuid, e.Side, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
             Assert.Equal(ExitReason.RiskFlatten, Assert.Single(cmds).Reason);
             Assert.Equal(StateReason.Disconnected, s.E.Reason);
         }
@@ -485,7 +485,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             s.UpToOr(Day);
             s.Ramp(Et(9, 45), Et(9, 50), 5009, 5010);
             EngineCommand e = s.Last(EngineCommandKind.Enter);
-            s.E.OnEntryFilled(e.TradeUuid, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
+            s.E.OnEntryFilled(e.TradeUuid, e.Side, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
             s.E.OnExitFilled(5005.5, Et(9, 53), Utc(Et(9, 53)), 0.62, ExitSource.StopLoss);
             // Miércoles: otra pérdida de 23,74 ⇒ semana −47,48 ≤ −40.
             DateTime wed = Day.AddDays(1);
@@ -493,7 +493,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Assert.Equal(-23.74, s.E.WeekRealizedBeforeTodayUsd, 6);
             s.Ramp(Sim.Et(wed, 9, 45), Sim.Et(wed, 9, 50), 5009, 5010);
             EngineCommand e2 = s.Last(EngineCommandKind.Enter);
-            s.E.OnEntryFilled(e2.TradeUuid, 5010, Sim.Et(wed, 9, 50), Utc(Sim.Et(wed, 9, 50)), 0.62);
+            s.E.OnEntryFilled(e2.TradeUuid, e2.Side, 5010, Sim.Et(wed, 9, 50), Utc(Sim.Et(wed, 9, 50)), 0.62);
             s.E.OnExitFilled(5005.5, Sim.Et(wed, 9, 53), Utc(Sim.Et(wed, 9, 53)), 0.62, ExitSource.StopLoss);
             Assert.Equal(StateReason.WeeklyLoss, s.E.Reason);
             // Jueves sigue bloqueado; el lunes siguiente arranca de nuevo.
@@ -542,6 +542,135 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Assert.True(s.E.TryBuildHeartbeat(Utc(Et(9, 50)), true, out hb, out err), err);
             Assert.Equal(StateReason.ConfigInvalid, hb.Reason);
             Assert.NotNull(hb.StateDetail);
+        }
+
+        // ---------- hallazgos de risk-reviewer (F1a) ----------
+
+        [Fact]
+        public void LOCK_antes_de_la_config_y_RESUME_no_saltea_NO_TRADE()
+        {
+            var s = new Sim(st => st.NewsFromDayConfig = true);
+            s.Config = DayConfigReader.Parse(Json("NO_TRADE", "[]"), Day);
+            s.History(Day);                               // llega hasta 09:00 ET
+            s.E.OnControl(ControlCommand.Lock);
+            s.Ramp(Et(9, 30), Et(9, 40), 5000.5, 5004.5); // config se lee con LOCK activo
+            s.E.OnControl(ControlCommand.Resume);
+            Assert.Equal(BotState.Done, s.E.State);
+            Assert.Equal(StateReason.ModeNoTrade, s.E.Reason);
+        }
+
+        [Fact]
+        public void LOCK_antes_de_la_config_y_RESUME_no_saltea_CONFIG_INVALID()
+        {
+            var s = new Sim(st => st.NewsFromDayConfig = true);
+            s.Config = DayConfigResult_Missing();
+            s.History(Day);
+            s.E.OnControl(ControlCommand.Lock);
+            s.Ramp(Et(9, 30), Et(9, 40), 5000.5, 5004.5);
+            s.E.OnControl(ControlCommand.Resume);
+            Assert.Equal(StateReason.ConfigInvalid, s.E.Reason);
+        }
+
+        [Fact]
+        public void Ganador_cerrado_bajo_LOCK_y_RESUME_queda_DONE_WINNER()
+        {
+            Sim s = LongSignalAt0950();
+            EngineCommand e = s.Last(EngineCommandKind.Enter);
+            s.E.OnEntryFilled(e.TradeUuid, e.Side, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
+            s.E.OnControl(ControlCommand.Lock);
+            s.E.OnExitFilled(5013, Et(9, 52), Utc(Et(9, 52)), 0.62, ExitSource.Engine); // +15 − 1,24
+            s.E.OnControl(ControlCommand.Resume);
+            Assert.Equal(BotState.Done, s.E.State);
+            Assert.Equal(StateReason.Winner, s.E.Reason);
+        }
+
+        [Fact]
+        public void Fill_de_entrada_desconocido_se_cierra_y_cuenta()
+        {
+            Sim s = LongSignalAt0950();
+            var cmds = s.E.OnEntryFilled(Guid.NewGuid(), Direction.Short, 5010, Et(9, 51), Utc(Et(9, 51)), 0.62);
+            EngineCommand exit = Assert.Single(cmds);
+            Assert.Equal(EngineCommandKind.Exit, exit.Kind);
+            Assert.Equal(Direction.Short, exit.Side);
+            Assert.Equal(BotState.Locked, s.E.State);
+            Assert.Equal(-1, s.E.Position);
+            s.E.OnExitFilled(5011, Et(9, 52), Utc(Et(9, 52)), 0.62, ExitSource.Engine);
+            Assert.Equal(-5 - 1.24, s.E.RealizedTodayUsd, 6);
+            Assert.Equal(0, s.E.Position);
+        }
+
+        [Fact]
+        public void Salida_rechazada_se_reintenta_en_el_proximo_tick()
+        {
+            Sim s = LongSignalAt0950();
+            EngineCommand e = s.Last(EngineCommandKind.Enter);
+            s.E.OnEntryFilled(e.TradeUuid, e.Side, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
+            Assert.Single(s.E.OnConnectionLost("caída"));
+            Assert.Empty(s.E.OnExitOrderRejected("rechazo"));     // no reintenta en el mismo evento
+            Assert.Equal(StateReason.Disconnected, s.E.Reason);   // misma severidad: conserva el primer motivo
+            EngineCommand retry = Assert.Single(s.E.OnTick(5009, Et(9, 51), 500));
+            Assert.Equal(ExitReason.RiskFlatten, retry.Reason);
+            Assert.Empty(s.E.OnTick(5009, Et(9, 51), 500));
+        }
+
+        [Fact]
+        public void FLAT_EOD_rechazado_se_reintenta_con_su_motivo()
+        {
+            Sim s = LongSignalAt0950();
+            EngineCommand e = s.Last(EngineCommandKind.Enter);
+            s.E.OnEntryFilled(e.TradeUuid, e.Side, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
+            s.Cmds.Clear();
+            s.M(Et(15, 50), 5011.5, 5010.5, 5011);
+            Assert.Equal(ExitReason.FlatEod, s.Last(EngineCommandKind.Exit).Reason);
+            s.E.OnExitOrderRejected("rechazo");
+            Assert.Equal(ExitReason.FlatEod, Assert.Single(s.E.OnTick(5011, Et(15, 50), 500)).Reason);
+        }
+
+        [Fact]
+        public void LOCK_por_rechazo_escala_a_EQUITY_FLOOR()
+        {
+            Sim s = LongSignalAt0950();
+            s.E.OnOrderRejected("x");
+            Assert.Equal(StateReason.OrderRejected, s.E.Reason);
+            s.Equity = 300;
+            s.M(Et(9, 51), 5010.5, 5009.5, 5010);
+            Assert.Equal(StateReason.EquityFloor, s.E.Reason);
+        }
+
+        [Fact]
+        public void Equity_no_disponible_bloquea_con_detalle()
+        {
+            var s = new Sim();
+            s.Equity = double.NaN;
+            s.History(Day);
+            Assert.Equal(StateReason.EquityFloor, s.E.Reason);
+            Assert.Contains("no disponible", s.E.Detail);
+        }
+
+        [Fact]
+        public void Sin_AllowEntries_no_hay_entradas_ni_cupo_usado()
+        {
+            var s = new Sim();
+            s.E.AllowEntries = false;
+            s.UpToOr(Day);
+            s.Ramp(Et(9, 45), Et(9, 50), 5009, 5010);
+            Assert.Null(s.Last(EngineCommandKind.Enter));
+            Assert.Equal(0, s.E.TradesToday);
+            Assert.False(s.E.HasPendingEntry);
+            Assert.Empty(s.Bus.Signals);
+            s.E.AllowEntries = true;
+            s.Ramp(Et(9, 50), Et(9, 55), 5010.5, 5011);
+            Assert.NotNull(s.Last(EngineCommandKind.Enter));
+        }
+
+        [Fact]
+        public void Entrada_rechazada_libera_la_pendiente_y_bloquea()
+        {
+            Sim s = LongSignalAt0950();
+            EngineCommand e = s.Last(EngineCommandKind.Enter);
+            Assert.Empty(s.E.OnEntryRejected(e.TradeUuid, "rechazo"));
+            Assert.False(s.E.HasPendingEntry);
+            Assert.Equal(StateReason.OrderRejected, s.E.Reason);
         }
 
         private static DayConfigResult DayConfigResult_Missing()

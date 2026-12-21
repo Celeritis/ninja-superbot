@@ -39,6 +39,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         private const int HeartbeatSeconds = 10;
         private const string ExitPrefix = "SB_EXIT_";
+        private const int TickBip = 2;
 
         private OrbEngine _engine;
         private BusWriter _bus;
@@ -66,6 +67,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 // porque se perdería el heartbeat.
                 RealtimeErrorHandling = RealtimeErrorHandling.IgnoreAllErrors;
                 IsInstantiatedOnEachOptimizationIteration = true;
+                // Recalculate (default) recrearía el motor al reconectar y perdería un LOCKED del día.
+                ConnectionLossHandling = ConnectionLossHandling.KeepRunning;
 
                 // docs/02 §9: valores por defecto aprobados. Cambiarlos requiere aprobación.
                 ORMinutes = 15;
@@ -103,10 +106,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 _engine = new OrbEngine(BuildSettings(), _bus, LoadDayConfig, msg => Log("OrbVwapMes: " + msg, LogLevel.Warning));
                 // En sim/vivo el histórico solo reconstruye el estado del día: sin filas al bus hasta Realtime.
                 _engine.EmitRows = _runMode == RunMode.Backtest;
+                _engine.AllowEntries = _runMode == RunMode.Backtest;
             }
             else if (State == State.Realtime)
             {
                 _engine.EmitRows = true;
+                _engine.AllowEntries = true;
                 _heartbeatTimer = new Timer(_ => TriggerCustomEvent(o => OnHeartbeat(), null), null,
                                             TimeSpan.Zero, TimeSpan.FromSeconds(HeartbeatSeconds));
             }
@@ -160,7 +165,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if ((order.OrderAction == OrderAction.Buy || order.OrderAction == OrderAction.SellShort) &&
                 Guid.TryParseExact(order.Name, "D", out tradeUuid))
             {
-                Apply(_engine.OnEntryFilled(tradeUuid, price, et, utc, execution.Commission));
+                Direction side = order.OrderAction == OrderAction.Buy ? Direction.Long : Direction.Short;
+                Apply(_engine.OnEntryFilled(tradeUuid, side, price, et, utc, execution.Commission));
                 return;
             }
             Apply(_engine.OnExitFilled(price, et, utc, execution.Commission, ClassifyExitOrder(order.Name)));
@@ -171,19 +177,29 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                                               ErrorCode error, string comment)
         {
             if (_engine == null || orderState != OrderState.Rejected) return;
-            string detail = "Orden rechazada: " + (order == null ? "?" : order.Name) + " (" + error + ")";
-            Apply(_engine.OnOrderRejected(detail));
+            string name = order == null ? null : order.Name;
+            string detail = "Orden rechazada: " + (name ?? "?") + " (" + error + ")";
+            Guid tradeUuid;
+            if (name != null && name.StartsWith(ExitPrefix, StringComparison.Ordinal))
+                Apply(_engine.OnExitOrderRejected(detail));        // reintenta en el próximo tick / 1m
+            else if (name != null && Guid.TryParseExact(name, "D", out tradeUuid))
+                Apply(_engine.OnEntryRejected(tradeUuid, detail)); // sin posición: LOCKED
+            else
+                Apply(_engine.OnOrderRejected(detail));            // stop/target rechazado ⇒ flatten + LOCKED
         }
 
         protected override void OnConnectionStatusUpdate(ConnectionStatusEventArgs connectionStatusUpdate)
         {
             if (_engine == null || State != State.Realtime) return;
-            bool ok = connectionStatusUpdate.Status == ConnectionStatus.Connected &&
-                      connectionStatusUpdate.PriceStatus == ConnectionStatus.Connected;
+            ConnectionStatus st = connectionStatusUpdate.Status;
+            ConnectionStatus price = connectionStatusUpdate.PriceStatus;
+            bool ok = st == ConnectionStatus.Connected && price == ConnectionStatus.Connected;
             _connected = ok;
             if (!ok)
-                Apply(_engine.OnConnectionLost("Conexión " + connectionStatusUpdate.Status +
-                                               " / datos " + connectionStatusUpdate.PriceStatus));
+            {
+                // El motor no es thread-safe: se ejecuta en el hilo de la estrategia.
+                TriggerCustomEvent(o => Apply(_engine.OnConnectionLost("Conexión " + st + " / datos " + price)), null);
+            }
         }
 
         // ------------------------------------------------------------------ heartbeat y control
@@ -225,15 +241,16 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                         // Bracket en ticks antes de la entrada: NT8 lo ancla al precio de fill real.
                         SetStopLoss(signal, CalculationMode.Ticks, c.StopTicks, false);
                         SetProfitTarget(signal, CalculationMode.Ticks, c.TargetTicks);
-                        if (c.Side == Direction.Long) EnterLong(0, false, 1, signal);
-                        else EnterShort(0, false, 1, signal);
+                        // BIP 2 (1 tick): en histórico, entrada, stop y target se resuelven con ticks (docs/05 §2).
+                        if (c.Side == Direction.Long) EnterLong(TickBip, false, 1, signal);
+                        else EnterShort(TickBip, false, 1, signal);
                         break;
                     case EngineCommandKind.MoveStop:
                         SetStopLoss(signal, CalculationMode.Price, c.StopPx, false);
                         break;
                     case EngineCommandKind.Exit:
-                        if (c.Side == Direction.Long) ExitLong(0, 1, ExitPrefix + c.Reason, signal);
-                        else ExitShort(0, 1, ExitPrefix + c.Reason, signal);
+                        if (c.Side == Direction.Long) ExitLong(TickBip, 1, ExitPrefix + c.Reason, signal);
+                        else ExitShort(TickBip, 1, ExitPrefix + c.Reason, signal);
                         break;
                 }
             }
