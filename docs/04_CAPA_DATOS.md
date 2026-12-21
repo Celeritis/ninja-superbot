@@ -1,4 +1,6 @@
-# 04 · Capa de datos y análisis — v0.4
+# 04 · Capa de datos y análisis — v0.5
+
+> **Cambios v0.5:** la ingesta registra en `system_events` cada cambio de `heartbeat.state_reason` (contrato v1.1.0). Ver `docs/adr/0005`.
 
 | Componente | Lenguaje | Responsabilidad |
 |---|---|---|
@@ -41,6 +43,7 @@ Implementado en `db/migrations/0001_init.up.sql` (fuente de verdad del DDL). Enu
 - Orden: `signals` antes que `trades` (o `SET CONSTRAINTS ALL DEFERRED` en la misma transacción).
 - Archivo procesado ⇒ `bus/archive/AAAA-MM-DD/`. Archivo inválido ⇒ `bus/rejected/` + `system_events`.
 - Backtests del Strategy Analyzer: exportar CSV ⇒ importar con `run_mode='backtest'`.
+- `heartbeat.json` no se persiste fila por fila: cuando `state_reason` cambia a un valor no nulo, Go inserta en `system_events` (`ts = heartbeat.ts`, `component='nt8'`, `code=state_reason`, `message=state_detail` o el código si es null, `payload` = heartbeat completo). `level`: `CRITICAL` para `EQUITY_FLOOR`; `ERROR` para `CONFIG_INVALID`, `ORDER_REJECTED`, `DISCONNECTED`; `WARN` para el resto de `LOCKED`; `INFO` para el resto de `DONE`. Sin duplicados tras reinicios: antes de insertar, Go compara con el último evento `component='nt8'` del mismo día ET en la base y no inserta si el `code` es igual. La vuelta a `state_reason = null` (p. ej. `RESUME`) no genera fila; la registra el RPA por `/api/events`.
 - Señales rechazadas se guardan siempre (permiten simular filtros alternativos sin NT8).
 
 ## 3. Noticias

@@ -1,0 +1,11 @@
+{
+  "ts": "2027-01-14T14:20:10.000Z",
+  "state": "DONE",
+  "position": 0,
+  "avg_px": null,
+  "daily_pnl": 0,
+  "connected": true,
+  "strategy_version": "0.1.0",
+  "state_reason": "CONFIG_INVALID",
+  "state_detail": "news_block_windows[1] '10:00-10:10' solapa con '09:58-10:05'"
+}

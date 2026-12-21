@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Celeritis/ninja-superbot/bus_schema/heartbeat.schema.json",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "title": "heartbeat.json",
   "description": "NT → RPA cada 10 s (docs/03 §3). Escritura atómica .tmp → rename.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["ts", "state", "position", "avg_px", "daily_pnl", "connected", "strategy_version"],
+  "required": ["ts", "state", "position", "avg_px", "daily_pnl", "connected", "strategy_version", "state_reason", "state_detail"],
   "properties": {
     "ts": {
       "description": "Momento de escritura en UTC ISO-8601 con sufijo Z.",
@@ -39,15 +39,90 @@
       "description": "Versión semver de la estrategia (strategy_versions.version).",
       "type": "string",
       "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+    },
+    "state_reason": {
+      "description": "Motivo del estado terminal (docs/02 §8). null salvo state DONE o LOCKED. DONE: CONFIG_INVALID (day_config o ventanas inválidas, docs/02 §1), MODE_NO_TRADE, FILTER_FAIL (filtros de día, §3), WINNER (tras un ganador), MAX_TRADES, WINDOW_CLOSED (pasó LastEntryET). LOCKED: DAILY_LOSS, WEEKLY_LOSS, EQUITY_FLOOR, ORDER_REJECTED, DISCONNECTED (§7), MANUAL_LOCK (control.json LOCK).",
+      "enum": [null, "CONFIG_INVALID", "MODE_NO_TRADE", "FILTER_FAIL", "WINNER", "MAX_TRADES", "WINDOW_CLOSED", "DAILY_LOSS", "WEEKLY_LOSS", "EQUITY_FLOOR", "ORDER_REJECTED", "DISCONNECTED", "MANUAL_LOCK"]
+    },
+    "state_detail": {
+      "description": "Detalle legible del motivo (p. ej. 'news_block_windows[1] solapa con [0]'); null si state_reason es null. Sin datos sensibles.",
+      "type": ["string", "null"],
+      "minLength": 1,
+      "maxLength": 200
     }
   },
-  "if": {
-    "properties": { "position": { "const": 0 } }
-  },
-  "then": {
-    "properties": { "avg_px": { "type": "null" } }
-  },
-  "else": {
-    "properties": { "avg_px": { "type": "number" } }
-  }
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "position": { "const": 0 }
+        }
+      },
+      "then": {
+        "properties": {
+          "avg_px": { "type": "null" }
+        }
+      },
+      "else": {
+        "properties": {
+          "avg_px": { "type": "number" }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": { "const": "DONE" }
+        }
+      },
+      "then": {
+        "properties": {
+          "state_reason": {
+            "enum": ["CONFIG_INVALID", "MODE_NO_TRADE", "FILTER_FAIL", "WINNER", "MAX_TRADES", "WINDOW_CLOSED"]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": { "const": "LOCKED" }
+        }
+      },
+      "then": {
+        "properties": {
+          "state_reason": {
+            "enum": ["DAILY_LOSS", "WEEKLY_LOSS", "EQUITY_FLOOR", "ORDER_REJECTED", "DISCONNECTED", "MANUAL_LOCK"]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "enum": ["PRE_MARKET", "BUILDING_OR", "FILTER_CHECK", "ARMED", "IN_POSITION"]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "state_reason": { "const": null },
+          "state_detail": { "const": null }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state_reason": { "const": null }
+        }
+      },
+      "then": {
+        "properties": {
+          "state_detail": { "const": null }
+        }
+      }
+    }
+  ]
 }

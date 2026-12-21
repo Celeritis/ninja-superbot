@@ -51,7 +51,7 @@ Roll trimestral (H, M, U, Z), ~8 días antes del vencimiento (3.er viernes). Des
 | D13 | (14/12/2026) Gates v0.2: `docs/05` fuente única; edge E1–E8 en R, capital K1–K2 en USD, operativos O1–O4, t\_min(N) Bonferroni, Tick Replay obligatorio | Separar falta de edge de falta de capital y controlar multiple testing; ver `docs/05` v0.2 |
 | D14 | (21/12/2026) Contrato del bus v1.0.0: tipos y formatos en `bus_schema/`; `signals.csv` suma `run_mode` y `strategy_version`; `bars_1m.ts` = inicio de vela; IDs UUID v4 | Contrato verificable en CI y alineado con `04`; ver `docs/adr/0003` |
 | D15 | (21/12/2026) Esquema SQL inicial: enums `text`+`CHECK`, `instrument` y PnL completados por Go, alta automática de `strategy_versions`, tabla `backtest_runs` para el registro de intentos, roles sin contraseña | Integridad en la base y N contable para t\_min(N); ver `docs/adr/0004` |
-| D16 | (21/12/2026) Fail-closed: `day_config` o ventanas de noticias inválidas ⇒ estrategia en `DONE` todo el día, sin valor de reemplazo | Una configuración rota nunca habilita operar; ver `docs/adr/0005` |
+| D16 | (21/12/2026) Fail-closed: `day_config` o ventanas de noticias inválidas ⇒ estrategia en `DONE` todo el día, sin valor de reemplazo; contrato v1.1.0: `heartbeat` suma `state_reason`/`state_detail` para el motivo de `DONE`/`LOCKED` | Una configuración rota nunca habilita operar y el motivo queda visible y persistido; ver `docs/adr/0005` |
 
 ## Glosario
 OR/ORH/ORL/ORw: opening range y su máximo/mínimo/ancho · PDH/PDL/PDC: máximo/mínimo/cierre del día previo (RTH) · ONH/ONL: máximo/mínimo overnight · R: riesgo inicial del trade · MAE/MFE: excursión adversa/favorable máxima · ATI: Automated Trading Interface de NT8 · OIF: Order Instruction File.
