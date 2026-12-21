@@ -48,6 +48,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private RunMode _runMode;
         private Timer _heartbeatTimer;
         private volatile bool _connected = true;
+        private readonly ConnectionGate _connectionGate = new ConnectionGate();
 
         protected override void OnStateChange()
         {
@@ -222,11 +223,17 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             ConnectionStatus price = connectionStatusUpdate.PriceStatus;
             bool ok = st == ConnectionStatus.Connected && price == ConnectionStatus.Connected;
             _connected = ok;
-            if (!ok)
+            if (_connectionGate.ShouldLock(ToLink(st), ToLink(price)))
             {
                 // El motor no es thread-safe: se ejecuta en el hilo de la estrategia.
                 TriggerCustomEvent(o => Apply(_engine.OnConnectionLost("Conexión " + st + " / datos " + price)), null);
             }
+        }
+
+        private static LinkState ToLink(ConnectionStatus s)
+        {
+            if (s == ConnectionStatus.Connected) return LinkState.Connected;
+            return s == ConnectionStatus.Connecting ? LinkState.Connecting : LinkState.Down;
         }
 
         // ------------------------------------------------------------------ heartbeat y control

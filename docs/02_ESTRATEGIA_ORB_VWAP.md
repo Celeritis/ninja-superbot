@@ -1,4 +1,6 @@
-# 02 · Estrategia ORB + VWAP — Especificación v0.5
+# 02 · Estrategia ORB + VWAP — Especificación v0.6
+
+> **Cambios v0.6:** el "Conectando" inicial de NT8 al activar la estrategia no es una desconexión (§7). Sin cambios de valores.
 
 > **Cambios v0.5:** precisiones aprobadas para F1a, sin cambiar valores de §9: el OR se cierra con la vela de 09:45 antes de evaluar señal (§2); el espacio se evalúa por señal (§3); ganador = PnL neto > 0 (§5); redondeo a tick del bracket y time stop por PnL actual (§6). Ver `docs/adr/0009`.
 
@@ -58,7 +60,7 @@ Variante B: trailing por VWAP en lugar de target fijo.
 - Pérdida diaria máx. $50 ⇒ `LOCKED`.
 - Pérdida semanal máx. $100 ⇒ `LOCKED` hasta lunes.
 - Equity < $350 ⇒ `LOCKED` (motivo `EQUITY_FLOOR`), apagado total y revisión.
-- Orden rechazada / desconexión de datos ⇒ flatten + `LOCKED`.
+- Orden rechazada / desconexión de datos ⇒ flatten + `LOCKED`. El "Conectando" que NT8 informa al activar la estrategia, antes de la primera conexión, no cuenta como desconexión; un enlace caído, sí.
 - `day_config` solo puede endurecer estos límites: pérdida diaria efectiva = `min(DailyLossUSD, daily_loss_usd)`, semanal = `min(WeeklyLossUSD, weekly_loss_usd)`, piso = `max(EquityFloorUSD, equity_floor_usd)`. Un monto más laxo que el parámetro se ignora.
 
 ## 8. Máquina de estados

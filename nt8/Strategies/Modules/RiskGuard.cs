@@ -66,4 +66,28 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             return d.AddDays(-offset);
         }
     }
+
+    /// <summary>Estado de un enlace (órdenes o datos) para <see cref="ConnectionGate"/>.</summary>
+    public enum LinkState { Connected, Connecting, Down }
+
+    /// <summary>
+    /// Decide si un cambio de conexión es una desconexión (docs/02 §7 ⇒ flatten + LOCKED). Al activar la estrategia,
+    /// NT8 informa "Connecting" antes del primer "Connected" aunque no haya corte: eso no bloquea. Después de la
+    /// primera conexión, o ante un enlace caído en cualquier momento, todo estado distinto de conectado bloquea.
+    /// </summary>
+    public sealed class ConnectionGate
+    {
+        private bool _everConnected;
+
+        /// <returns>true si corresponde flatten + LOCKED/DISCONNECTED.</returns>
+        public bool ShouldLock(LinkState orders, LinkState prices)
+        {
+            if (orders == LinkState.Connected && prices == LinkState.Connected)
+            {
+                _everConnected = true;
+                return false;
+            }
+            return _everConnected || orders == LinkState.Down || prices == LinkState.Down;
+        }
+    }
 }
