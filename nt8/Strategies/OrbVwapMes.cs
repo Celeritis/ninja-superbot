@@ -269,8 +269,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                         SetStopLoss(signal, CalculationMode.Ticks, c.StopTicks, false);
                         SetProfitTarget(signal, CalculationMode.Ticks, c.TargetTicks);
                         // BIP 2 (1 tick): en histórico, entrada, stop y target se resuelven con ticks (docs/05 §2).
-                        if (c.Side == Direction.Long) EnterLong(TickBip, false, 1, signal);
-                        else EnterShort(TickBip, false, 1, signal);
+                        if (c.Side == Direction.Long) EnterLong(TickBip, 1, signal);
+                        else EnterShort(TickBip, 1, signal);
                         break;
                     case EngineCommandKind.MoveStop:
                         SetStopLoss(signal, CalculationMode.Price, c.StopPx, false);
