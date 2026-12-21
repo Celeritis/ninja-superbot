@@ -29,7 +29,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// <summary>Mover el stop a <see cref="EngineCommand.StopPx"/>.</summary>
         MoveStop,
         /// <summary>Cerrar la posición a mercado con <see cref="EngineCommand.Reason"/>.</summary>
-        Exit
+        Exit,
+        /// <summary>Cerrar toda la posición real de NT8 (conciliación), sin importar la señal de entrada.</summary>
+        FlattenAll
     }
 
     /// <summary>Orden que la Strategy traduce a NT8. El signal name de la entrada es <see cref="TradeUuid"/>.</summary>
@@ -62,6 +64,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
     {
         /// <summary>Hora ET a partir de la cual se lee <c>day_config.json</c> (el RPA lo escribe a las 08:00, docs/03 §2).</summary>
         public static readonly TimeSpan ConfigLoadEt = new TimeSpan(9, 30, 0);
+
+        /// <summary>Espera antes de reintentar una salida rechazada o cancelada, por intento (segundos).</summary>
+        public static readonly int[] ExitRetryDelaysSec = { 1, 2, 5, 10, 30 };
 
         /// <summary>Tope de <c>room_r</c> en <c>filters_json</c> cuando no hay nivel en la dirección (espacio infinito).</summary>
         public const double RoomRCap = 99.0;
@@ -96,6 +101,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private bool _exitRequested;
         private ExitReason? _exitReason;
         private ExitReason? _retryExit;
+        private int _exitFailures;
+        private DateTime _retryNotBeforeEt = DateTime.MinValue;
+        private bool _manualLock;
         private double _exitReferencePx;
 
         private BotState _state = BotState.PreMarket;
@@ -166,6 +174,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public double RealizedTodayUsd { get { return _realizedTodayUsd; } }
         public double WeekRealizedBeforeTodayUsd { get { return _weekRealizedBeforeTodayUsd; } }
         public bool HasPendingEntry { get { return _pendingEntry != null; } }
+        /// <summary>LOCK manual vigente (hasta un RESUME), aunque el motivo visible sea uno de riesgo más grave.</summary>
+        public bool ManualLockActive { get { return _manualLock; } }
+        /// <summary>Se agotaron los reintentos de la salida: hace falta FLATTEN por ATI (docs/03 §4 capa 3).</summary>
+        public bool FlattenFailed { get { return _exitFailures >= ExitRetryDelaysSec.Length; } }
 
         /// <summary>Posición: 1 long, −1 short, 0 flat.</summary>
         public int Position
@@ -211,7 +223,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (_trade != null && _session.IsFlatTime(closeEt.TimeOfDay))
                 RequestExit(ExitReason.FlatEod, _trade.LastPrice, cmds);
 
-            RetryExit(cmds);
+            RetryExit(cmds, closeEt);
             CheckRisk(cmds);
             return cmds;
         }
@@ -237,7 +249,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 _trade.Observe(price);
                 return cmds;
             }
-            if (RetryExit(cmds)) return cmds;
+            if (RetryExit(cmds, et)) return cmds;
 
             ManageAction a = _trade.OnPrice(price, et);
             if (a == ManageAction.MoveStopToBreakeven)
@@ -275,6 +287,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                     _exitRequested = false;
                     _exitReason = null;
                 }
+                _pendingEntry = null;
                 Lock(StateReason.OrderRejected, "Fill de entrada desconocido.", cmds);
                 return cmds;
             }
@@ -286,11 +299,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _exitRequested = false;
             _exitReason = null;
             _retryExit = null;
+            _exitFailures = 0;
+            _retryNotBeforeEt = DateTime.MinValue;
 
             if (_state == BotState.Locked)
             {
                 _stateBeforeLock = BotState.InPosition;
-                RequestExit(_reason == StateReason.ManualLock ? ExitReason.Manual : ExitReason.RiskFlatten, fillPx, cmds);
+                RequestExit(LockExitReason(), fillPx, cmds);
                 return cmds;
             }
             SetState(BotState.InPosition, StateReason.None, null);
@@ -305,7 +320,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             var cmds = new List<EngineCommand>();
             if (_trade == null)
             {
-                _log("Fill de salida sin posición del motor: ignorado.");
+                // Fill cruzado (p. ej. target y salida a mercado a la vez) o cierre externo: la conciliación de posición
+                // de la Strategy cierra lo que quede abierto.
+                Lock(StateReason.OrderRejected, "Fill de salida sin trade del motor.", cmds);
                 return cmds;
             }
             TradeManager t = _trade;
@@ -342,6 +359,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _exitRequested = false;
             _exitReason = null;
             _retryExit = null;
+            _exitFailures = 0;
+            _retryNotBeforeEt = DateTime.MinValue;
 
             // Veredicto post-trade (§5). Con LOCK activo se guarda como estado previo: un RESUME nunca saltea un
             // ganador, el cupo ni la ventana.
@@ -368,21 +387,63 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         }
 
         /// <summary>
-        /// Rechazo de una orden de salida del motor: bloquea (ORDER_REJECTED) y reintenta la salida en el próximo tick
-        /// o vela 1m, nunca en el mismo evento (evita un bucle de rechazos).
+        /// Una orden de salida del motor fue rechazada (bloquea ORDER_REJECTED) o cancelada sin llenar (no bloquea).
+        /// La salida se reintenta con espera creciente (<see cref="ExitRetryDelaysSec"/>) en ticks o velas 1m
+        /// posteriores, nunca en el mismo evento. Agotados los intentos se deja de enviar órdenes y el detalle pide
+        /// FLATTEN por ATI (docs/03 §4).
         /// </summary>
-        public List<EngineCommand> OnExitOrderRejected(string detail)
+        public List<EngineCommand> OnExitOrderFailed(string detail, DateTime et, bool rejected)
         {
             var cmds = new List<EngineCommand>();
             ExitReason? pending = _exitReason;
-            Lock(StateReason.OrderRejected, detail, cmds);
-            cmds.Clear();
-            if (_trade != null)
+            if (rejected)
             {
-                _exitRequested = false;
-                _retryExit = pending ?? ExitReason.RiskFlatten;
+                Lock(StateReason.OrderRejected, detail, cmds);
+                cmds.Clear();
+            }
+            if (_trade == null) return cmds;
+            _exitRequested = false;
+            _retryExit = pending ?? ExitReason.RiskFlatten;
+            int i = Math.Min(_exitFailures, ExitRetryDelaysSec.Length - 1);
+            _retryNotBeforeEt = et.AddSeconds(ExitRetryDelaysSec[i]);
+            _exitFailures++;
+            if (FlattenFailed)
+            {
+                string msg = "Flatten fallido tras " + _exitFailures + " intentos: requiere FLATTEN por ATI.";
+                _log(msg);
+                if (_state != BotState.Locked) Lock(StateReason.OrderRejected, msg, cmds);
+                else SetState(BotState.Locked, _reason, msg);
+                cmds.Clear();
             }
             return cmds;
+        }
+
+        /// <summary>
+        /// La posición de NT8 no coincide con la del motor (fill cruzado, salida sin trade, intervención externa):
+        /// LOCKED/ORDER_REJECTED y cierre de toda la posición real (docs/02 §7, docs/03 §4 capa 2).
+        /// </summary>
+        public List<EngineCommand> OnPositionMismatch(int ntPosition, string detail)
+        {
+            var cmds = new List<EngineCommand>();
+            if (ntPosition == Position) return cmds;
+            Lock(StateReason.OrderRejected, detail, cmds);
+            cmds.Clear();
+            if (ntPosition != 0)
+            {
+                cmds.Add(new EngineCommand
+                {
+                    Kind = EngineCommandKind.FlattenAll,
+                    Side = ntPosition > 0 ? Direction.Long : Direction.Short,
+                    Reason = ExitReason.RiskFlatten
+                });
+            }
+            return cmds;
+        }
+
+        /// <summary>Entrada cancelada sin fill (p. ej. por NT8 al cierre): se descarta, sin bloquear.</summary>
+        public void OnEntryCancelled(Guid tradeUuid)
+        {
+            if (_pendingEntry != null && _pendingEntry.TradeUuid == tradeUuid) _pendingEntry = null;
         }
 
         /// <summary>Rechazo de la orden de entrada: se descarta la entrada pendiente y se bloquea (docs/02 §7).</summary>
@@ -411,9 +472,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             var cmds = new List<EngineCommand>();
             if (cmd == ControlCommand.Lock)
             {
+                _manualLock = true;
                 Lock(StateReason.ManualLock, "control.json LOCK", cmds);
                 return cmds;
             }
+            // RESUME apaga el LOCK manual; solo levanta el estado si el motivo visible es el manual (nunca uno de riesgo).
+            _manualLock = false;
             if (_state != BotState.Locked || !ControlReader.CanResume(_reason)) return cmds;
             Resume();
             return cmds;
@@ -455,15 +519,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             // Bloqueos que sobreviven al cambio de día: piso de equity (revisión manual), semanal en la misma semana y
             // MANUAL_LOCK hasta un RESUME.
             if (_state == BotState.Locked &&
-                (_reason == StateReason.EquityFloor || _reason == StateReason.ManualLock ||
-                 (_reason == StateReason.WeeklyLoss && sameWeek)))
+                (_reason == StateReason.EquityFloor || (_reason == StateReason.WeeklyLoss && sameWeek)))
+                return;
+            if (_manualLock)
             {
-                if (_reason == StateReason.ManualLock)
-                {
-                    _stateBeforeLock = BotState.PreMarket;
-                    _reasonBeforeLock = StateReason.None;
-                    _detailBeforeLock = null;
-                }
+                // El LOCK manual sigue hasta un RESUME, aunque el día anterior lo tapara un motivo de riesgo.
+                SetBeforeLock(BotState.PreMarket, StateReason.None, null);
+                SetState(BotState.Locked, StateReason.ManualLock, "control.json LOCK");
                 return;
             }
             SetState(BotState.PreMarket, StateReason.None, null);
@@ -735,23 +797,26 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 SetState(BotState.Locked, reason, detail);
             }
             _log("LOCKED " + _reason + (detail == null ? "" : ": " + detail));
-            if (_trade != null)
-                RequestExit(reason == StateReason.ManualLock ? ExitReason.Manual : ExitReason.RiskFlatten,
-                            _trade.LastPrice, cmds);
+            if (_trade != null) RequestExit(LockExitReason(), _trade.LastPrice, cmds);
             // Entrada pendiente sin fill: se cierra en OnEntryFilled.
         }
 
         /// <summary>Reenvía una salida rechazada, o el flatten de un LOCK con posición abierta. True si pidió salida.</summary>
-        private bool RetryExit(List<EngineCommand> cmds)
+        private bool RetryExit(List<EngineCommand> cmds, DateTime nowEt)
         {
             if (_trade == null || _exitRequested) return false;
             ExitReason? reason = _retryExit;
-            if (!reason.HasValue && _state == BotState.Locked)
-                reason = _reason == StateReason.ManualLock ? ExitReason.Manual : ExitReason.RiskFlatten;
+            if (!reason.HasValue && _state == BotState.Locked) reason = LockExitReason();
             if (!reason.HasValue) return false;
+            if (FlattenFailed || nowEt < _retryNotBeforeEt) return false;
             _retryExit = null;
             RequestExit(reason.Value, _trade.LastPrice, cmds);
             return true;
+        }
+
+        private ExitReason LockExitReason()
+        {
+            return _reason == StateReason.ManualLock ? ExitReason.Manual : ExitReason.RiskFlatten;
         }
 
         private void Resume()

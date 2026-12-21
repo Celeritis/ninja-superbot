@@ -176,16 +176,43 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                                               double averageFillPrice, OrderState orderState, DateTime time,
                                               ErrorCode error, string comment)
         {
-            if (_engine == null || orderState != OrderState.Rejected) return;
-            string name = order == null ? null : order.Name;
-            string detail = "Orden rechazada: " + (name ?? "?") + " (" + error + ")";
+            if (_engine == null || order == null) return;
+            if (orderState != OrderState.Rejected && orderState != OrderState.Cancelled) return;
+            string name = order.Name;
+            bool rejected = orderState == OrderState.Rejected;
+            bool isExit = name != null && name.StartsWith(ExitPrefix, StringComparison.Ordinal);
             Guid tradeUuid;
-            if (name != null && name.StartsWith(ExitPrefix, StringComparison.Ordinal))
-                Apply(_engine.OnExitOrderRejected(detail));        // reintenta en el próximo tick / 1m
-            else if (name != null && Guid.TryParseExact(name, "D", out tradeUuid))
-                Apply(_engine.OnEntryRejected(tradeUuid, detail)); // sin posición: LOCKED
+            bool isEntry = name != null && Guid.TryParseExact(name, "D", out tradeUuid);
+
+            if (!rejected)
+            {
+                // Cancelada sin llenar: una salida con posición abierta se reintenta; una entrada se descarta.
+                if (isExit && Position.MarketPosition != MarketPosition.Flat)
+                    Apply(_engine.OnExitOrderFailed("Salida cancelada: " + name, ToEt(time), false));
+                else if (isEntry && Guid.TryParseExact(name, "D", out tradeUuid))
+                    _engine.OnEntryCancelled(tradeUuid);
+                return;
+            }
+
+            string detail = "Orden rechazada: " + (name ?? "?") + " (" + error + ")";
+            if (isExit)
+                Apply(_engine.OnExitOrderFailed(detail, ToEt(time), true)); // reintento con espera creciente
+            else if (isEntry && Guid.TryParseExact(name, "D", out tradeUuid))
+                Apply(_engine.OnEntryRejected(tradeUuid, detail));          // sin posición: LOCKED
             else
-                Apply(_engine.OnOrderRejected(detail));            // stop/target rechazado ⇒ flatten + LOCKED
+                Apply(_engine.OnOrderRejected(detail));                     // stop/target rechazado ⇒ flatten + LOCKED
+        }
+
+        protected override void OnPositionUpdate(Position position, double averagePrice, int quantity,
+                                                 MarketPosition marketPosition)
+        {
+            // Conciliación: la posición real de NT8 tiene que coincidir con la del motor (OnExecutionUpdate ya corrió).
+            if (_engine == null) return;
+            if (State == State.Historical && _runMode != RunMode.Backtest) return;
+            int nt = marketPosition == MarketPosition.Long ? quantity
+                   : marketPosition == MarketPosition.Short ? -quantity : 0;
+            if (nt != _engine.Position)
+                Apply(_engine.OnPositionMismatch(nt, "Posición NT8 " + nt + " ≠ motor " + _engine.Position + "."));
         }
 
         protected override void OnConnectionStatusUpdate(ConnectionStatusEventArgs connectionStatusUpdate)
@@ -247,6 +274,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                         break;
                     case EngineCommandKind.MoveStop:
                         SetStopLoss(signal, CalculationMode.Price, c.StopPx, false);
+                        break;
+                    case EngineCommandKind.FlattenAll:
+                        // Sin fromEntrySignal: cierra toda la posición de la estrategia en esa dirección.
+                        if (c.Side == Direction.Long) ExitLong(TickBip, Position.Quantity, ExitPrefix + "Reconcile", "");
+                        else ExitShort(TickBip, Position.Quantity, ExitPrefix + "Reconcile", "");
                         break;
                     case EngineCommandKind.Exit:
                         if (c.Side == Direction.Long) ExitLong(TickBip, 1, ExitPrefix + c.Reason, signal);
@@ -319,7 +351,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         {
             double unrealized = Position.MarketPosition == MarketPosition.Flat
                 ? 0
-                : Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Closes[1][0]);
+                : Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency,
+                                                   BarsInProgress == TickBip ? Closes[TickBip][0] : Closes[1][0]);
             if (_runMode == RunMode.Backtest)
                 return BacktestAccountUsd + SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit + unrealized;
             return Account.Get(AccountItem.CashValue, Currency.UsDollar) + unrealized;

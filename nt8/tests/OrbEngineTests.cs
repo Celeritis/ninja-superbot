@@ -606,11 +606,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             EngineCommand e = s.Last(EngineCommandKind.Enter);
             s.E.OnEntryFilled(e.TradeUuid, e.Side, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
             Assert.Single(s.E.OnConnectionLost("caída"));
-            Assert.Empty(s.E.OnExitOrderRejected("rechazo"));     // no reintenta en el mismo evento
-            Assert.Equal(StateReason.Disconnected, s.E.Reason);   // misma severidad: conserva el primer motivo
-            EngineCommand retry = Assert.Single(s.E.OnTick(5009, Et(9, 51), 500));
+            DateTime t0 = Et(9, 51);
+            Assert.Empty(s.E.OnExitOrderFailed("rechazo", t0, true)); // no reintenta en el mismo evento
+            Assert.Equal(StateReason.Disconnected, s.E.Reason);       // misma severidad: conserva el primer motivo
+            Assert.Empty(s.E.OnTick(5009, t0.AddMilliseconds(500), 500)); // espera 1 s
+            EngineCommand retry = Assert.Single(s.E.OnTick(5009, t0.AddSeconds(1), 500));
             Assert.Equal(ExitReason.RiskFlatten, retry.Reason);
-            Assert.Empty(s.E.OnTick(5009, Et(9, 51), 500));
+            Assert.Empty(s.E.OnTick(5009, t0.AddSeconds(1), 500));
         }
 
         [Fact]
@@ -622,8 +624,101 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             s.Cmds.Clear();
             s.M(Et(15, 50), 5011.5, 5010.5, 5011);
             Assert.Equal(ExitReason.FlatEod, s.Last(EngineCommandKind.Exit).Reason);
-            s.E.OnExitOrderRejected("rechazo");
-            Assert.Equal(ExitReason.FlatEod, Assert.Single(s.E.OnTick(5011, Et(15, 50), 500)).Reason);
+            s.E.OnExitOrderFailed("rechazo", Et(15, 50), true);
+            Assert.Equal(ExitReason.FlatEod, Assert.Single(s.E.OnTick(5011, Et(15, 50).AddSeconds(1), 500)).Reason);
+        }
+
+        [Fact]
+        public void Reintentos_con_espera_creciente_y_tope()
+        {
+            Sim s = LongSignalAt0950();
+            EngineCommand e = s.Last(EngineCommandKind.Enter);
+            s.E.OnEntryFilled(e.TradeUuid, e.Side, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
+            Assert.Single(s.E.OnOrderRejected("stop rechazado")); // pide flatten
+            DateTime t = Et(9, 51);
+            s.E.OnExitOrderFailed("rechazo", t, true);           // 1er rechazo
+            int orders = 0;
+            for (int i = 0; i < 600; i++)                       // 10 min de ticks cada 1 s, rechazando cada salida
+            {
+                DateTime now = t.AddSeconds(i);
+                var cmds = s.E.OnTick(5009, now, 500);
+                if (cmds.Count > 0)
+                {
+                    orders++;
+                    s.E.OnExitOrderFailed("rechazo", now, true);
+                }
+            }
+            Assert.Equal(OrbEngine.ExitRetryDelaysSec.Length - 1, orders); // la 1ª salida salió en OnOrderRejected
+            Assert.True(s.E.FlattenFailed);
+            Assert.Contains("ATI", s.E.Detail);
+        }
+
+        [Fact]
+        public void Salida_cancelada_se_reintenta_sin_bloquear()
+        {
+            Sim s = LongSignalAt0950();
+            EngineCommand e = s.Last(EngineCommandKind.Enter);
+            s.E.OnEntryFilled(e.TradeUuid, e.Side, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
+            s.Cmds.Clear();
+            s.M(Et(15, 50), 5011.5, 5010.5, 5011);
+            s.E.OnExitOrderFailed("cancelada", Et(15, 50), false);
+            Assert.Equal(BotState.InPosition, s.E.State);
+            Assert.Equal(ExitReason.FlatEod, Assert.Single(s.E.OnTick(5011, Et(15, 50).AddSeconds(2), 500)).Reason);
+        }
+
+        [Fact]
+        public void Conciliacion_cierra_la_posicion_real_y_bloquea()
+        {
+            Sim s = LongSignalAt0950();
+            EngineCommand e = s.Last(EngineCommandKind.Enter);
+            s.E.OnEntryFilled(e.TradeUuid, e.Side, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
+            s.E.OnExitFilled(5018, Et(9, 55), Utc(Et(9, 55)), 0.62, ExitSource.ProfitTarget);
+            // La salida a mercado cruzada llena después del target: NT8 queda short 1.
+            s.E.OnExitFilled(5018, Et(9, 55), Utc(Et(9, 55)), 0.62, ExitSource.Engine);
+            Assert.Equal(BotState.Locked, s.E.State);
+            var cmds = s.E.OnPositionMismatch(-1, "Posición NT8 -1 ≠ motor 0.");
+            EngineCommand f = Assert.Single(cmds);
+            Assert.Equal(EngineCommandKind.FlattenAll, f.Kind);
+            Assert.Equal(Direction.Short, f.Side);
+            Assert.Empty(s.E.OnPositionMismatch(0, "ok"));
+        }
+
+        [Fact]
+        public void LOCK_manual_tapado_por_riesgo_persiste_al_dia_siguiente()
+        {
+            Sim s = LongSignalAt0950();
+            s.E.OnControl(ControlCommand.Lock);
+            s.E.OnOrderRejected("x");                          // misma o menor gravedad: sigue MANUAL
+            s.Equity = 300;
+            s.M(Et(9, 51), 5010.5, 5009.5, 5010);
+            Assert.Equal(StateReason.EquityFloor, s.E.Reason);
+            Assert.True(s.E.ManualLockActive);
+
+            var s2 = new Sim();
+            s2.UpToOr(Day);
+            s2.E.OnOrderRejected("x");
+            s2.E.OnControl(ControlCommand.Lock);               // queda registrado aunque el motivo visible sea otro
+            Assert.Equal(StateReason.OrderRejected, s2.E.Reason);
+            s2.M(Sim.Et(Day.AddDays(1), 9, 0), 5001, 4999, 5000);
+            Assert.Equal(BotState.Locked, s2.E.State);
+            Assert.Equal(StateReason.ManualLock, s2.E.Reason);
+            s2.E.OnControl(ControlCommand.Resume);
+            Assert.Equal(BotState.PreMarket, s2.E.State);
+        }
+
+        [Fact]
+        public void RESUME_con_riesgo_activo_apaga_el_manual_pero_no_desbloquea()
+        {
+            var s = new Sim();
+            s.UpToOr(Day);
+            s.E.OnControl(ControlCommand.Lock);
+            s.E.OnOrderRejected("x");
+            s.E.OnConnectionLost("y");
+            s.E.OnControl(ControlCommand.Resume);
+            Assert.Equal(BotState.Locked, s.E.State);
+            Assert.False(s.E.ManualLockActive);
+            s.M(Sim.Et(Day.AddDays(1), 9, 0), 5001, 4999, 5000);
+            Assert.Equal(BotState.PreMarket, s.E.State);    // ORDER_REJECTED no sobrevive al día; el manual ya no está
         }
 
         [Fact]
