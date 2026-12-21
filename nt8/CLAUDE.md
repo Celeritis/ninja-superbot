@@ -6,11 +6,14 @@ Skill obligatoria: `.claude/skills/ninjascript-dev/SKILL.md`. Spec: `docs/02_EST
 ```
 nt8/
 ├─ Strategies/
-│  ├─ OrbVwapMes.cs            # Strategy delgada: orquesta módulos (depende de NT8)
+│  ├─ OrbVwapMes.cs            # Strategy delgada: series, ET/UTC, órdenes gestionadas, heartbeat (depende de NT8)
 │  └─ Modules/
+│     ├─ OrbEngine.cs          # puro (máquina de estados §8: eventos ⇒ comandos + filas del bus)
 │     ├─ SessionFilter.cs      # puro
-│     ├─ SignalORB.cs          # puro
-│     ├─ VwapCalc.cs           # puro
+│     ├─ SignalORB.cs          # puro (OpeningRange, bracket en ticks, regla de entrada y orden de rechazo)
+│     ├─ VwapCalc.cs           # puro (VWAP 1m anclado 09:30 ET + pendiente 3×5m)
+│     ├─ PreMarketLevels.cs    # puro (PDH/PDL/PDC, ONH/ONL, espacio al próximo nivel)
+│     ├─ TradeManager.cs       # puro (break-even, time stop, MAE/MFE, slippage)
 │     ├─ RiskGuard.cs          # puro (lógica de límites)
 │     ├─ NewsBlock.cs          # puro (parseo/evaluación de ventanas ET)
 │     ├─ BusIO.cs              # puro (System.IO, escritura atómica)
@@ -18,8 +21,7 @@ nt8/
 │     ├─ BusJson.cs            # puro (parser JSON estricto, sin DLL)
 │     ├─ DayConfigReader.cs    # puro (day_config fail-closed, ADR 0006/0008)
 │     ├─ ControlReader.cs      # puro (control.json, anti-replay de nonce)
-│     ├─ OrderManager.cs       # depende de NT8
-│     └─ BarRecorder.cs        # depende de NT8
+│     └─ (órdenes y grabación de velas viven en OrbVwapMes.cs; separar si crecen)
 └─ tests/
    └─ SuperBot.Tests.csproj    # xUnit, net48, LangVersion 7.3; vincula los .cs puros
 ```

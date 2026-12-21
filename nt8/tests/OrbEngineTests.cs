@@ -416,6 +416,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
+        public void Error_de_parametros_CONFIG_INVALID()
+        {
+            var s = new Sim(st => st.ParamError = "LastEntryET inválido.");
+            s.UpToOr(Day);
+            Assert.Equal(StateReason.ConfigInvalid, s.E.Reason);
+            Assert.Equal("LastEntryET inválido.", s.E.Detail);
+        }
+
+        [Fact]
         public void LOCK_manual_cierra_y_RESUME_vuelve_a_ARMED()
         {
             Sim s = LongSignalAt0950();

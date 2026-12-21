@@ -15,6 +15,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public string ManualNewsWindows = "09:58-10:05";
         /// <summary>EntryMode ≠ CloseConfirm o ExitMode ≠ FixedTarget (variante B, fuera de F1a).</summary>
         public bool VariantB;
+        /// <summary>Error de parámetros detectado por la Strategy (hora inválida, serie primaria no 5m): día sin operar.</summary>
+        public string ParamError;
         public string Instrument = "MES 03-27";
         public RunMode RunMode = RunMode.Sim;
         public string StrategyVersion = "0.1.0";
@@ -418,6 +420,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             string detail;
             NewsBlock news;
             DayConfig cfg = null;
+
+            if (!string.IsNullOrEmpty(_s.ParamError))
+            {
+                ConfigInvalid(_s.ParamError);
+                return;
+            }
 
             if (_s.VariantB)
             {
