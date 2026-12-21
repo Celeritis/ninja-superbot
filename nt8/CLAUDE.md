@@ -14,6 +14,10 @@ nt8/
 │     ├─ RiskGuard.cs          # puro (lógica de límites)
 │     ├─ NewsBlock.cs          # puro (parseo/evaluación de ventanas ET)
 │     ├─ BusIO.cs              # puro (System.IO, escritura atómica)
+│     ├─ BusRows.cs            # puro (filas del bus validadas con TryCreate)
+│     ├─ BusJson.cs            # puro (parser JSON estricto, sin DLL)
+│     ├─ DayConfigReader.cs    # puro (day_config fail-closed, ADR 0006/0008)
+│     ├─ ControlReader.cs      # puro (control.json, anti-replay de nonce)
 │     ├─ OrderManager.cs       # depende de NT8
 │     └─ BarRecorder.cs        # depende de NT8
 └─ tests/

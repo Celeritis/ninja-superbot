@@ -1,4 +1,6 @@
-# 02 · Estrategia ORB + VWAP — Especificación v0.3
+# 02 · Estrategia ORB + VWAP — Especificación v0.4
+
+> **Cambios v0.4:** el "no se puede leer" de §1 admite hasta 3 reintentos de I/O de 50 ms ante archivo en uso; el contenido inválido sigue sin reintento. Ver `docs/adr/0008`.
 
 > **Cambios v0.3:** configuración inválida ⇒ día sin operar (fail-closed). Afecta §1 y §9. Ver `docs/adr/0006`.
 
@@ -10,7 +12,7 @@ Leer `day_config.json`:
 - `mode`: `TRADE` / `NO_TRADE`. FOMC ⇒ `NO_TRADE`.
 - `news_block_windows`: lista de ventanas ET del día, p. ej. `["09:58-10:05"]`. La arma el core a partir de `econ_events` (eventos de impacto alto dentro de 9:45–11:00 ET). Lista vacía = sin bloqueos.
 
-**Configuración inválida ⇒ día sin operar (fail-closed).** Si `day_config.json` existe pero no se puede leer, no es JSON válido, no cumple `bus_schema/day_config.schema.json` trae un major de `version` distinto o un `date_et` distinto del día de sesión ET actual (archivo viejo), o si alguna ventana de noticias (de `day_config` o del parámetro `NewsBlockWindows` cuando se usa) tiene formato inválido, inicio ≥ fin o se solapa con otra, la estrategia pasa a `DONE` desde `PRE_MARKET` y no abre entradas en todo el día. El motivo se publica en `heartbeat.state_reason = CONFIG_INVALID` con el detalle en `state_detail` (contrato v1.1.0) y en el log de NT8. No hay reintento ni valor por defecto de reemplazo: una configuración presente pero rota nunca habilita operar.
+**Configuración inválida ⇒ día sin operar (fail-closed).** Si `day_config.json` existe pero no se puede leer, no es JSON válido, no cumple `bus_schema/day_config.schema.json` trae un major de `version` distinto o un `date_et` distinto del día de sesión ET actual (archivo viejo), o si alguna ventana de noticias (de `day_config` o del parámetro `NewsBlockWindows` cuando se usa) tiene formato inválido, inicio ≥ fin o se solapa con otra, la estrategia pasa a `DONE` desde `PRE_MARKET` y no abre entradas en todo el día. El motivo se publica en `heartbeat.state_reason = CONFIG_INVALID` con el detalle en `state_detail` (contrato v1.1.0) y en el log de NT8. No hay reintento (salvo hasta 3 reintentos de I/O de 50 ms si el archivo está en uso por el rename del RPA, `docs/adr/0008`) ni valor por defecto de reemplazo: una configuración presente pero rota nunca habilita operar.
 
 ## 2. Opening Range
 - Velas 5 min de 9:30 a 9:45 ET (3 velas) ⇒ ORH, ORL, ORmid, ORw.
