@@ -12,10 +12,11 @@ updates:
   #   directory: /orchestrator
   #   schedule: { interval: weekly, day: monday }
   #   labels: [area:orchestrator]
-  # - package-ecosystem: gomod
-  #   directory: /core
-  #   schedule: { interval: weekly, day: monday }
-  #   labels: [area:core]
+  - package-ecosystem: gomod
+    directory: /core
+    schedule: { interval: weekly, day: monday }
+    labels: [area:core]
+    commit-message: { prefix: "chore(core)" }
   # - package-ecosystem: npm
   #   directory: /core/web
   #   schedule: { interval: weekly, day: monday }

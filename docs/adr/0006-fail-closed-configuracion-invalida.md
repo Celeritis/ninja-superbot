@@ -1,4 +1,4 @@
-# 0005 · Fail-closed ante configuración inválida y motivo de estado en el bus
+# 0006 · Fail-closed ante configuración inválida y motivo de estado en el bus
 
 **Estado:** Aceptado · **Fecha:** 2026-12-21
 
@@ -38,4 +38,4 @@ Todos los esquemas pasan a `version` 1.1.0. Con `additionalProperties: false` el
 - Riesgo: `state_detail` es texto libre; el productor no debe incluir rutas de usuario ni datos de cuenta.
 
 ## Referencias
-- `docs/02` v0.3 §1 y §9; `docs/03` v0.4 §3; `docs/04` v0.5 §2; `bus_schema/heartbeat.schema.json` 1.1.0; `bus_schema/day_config.schema.json`; `nt8/Strategies/Modules/NewsBlock.cs`.
+- `docs/02` v0.3 §1 y §9; `docs/03` v0.5 §3; `docs/04` v0.6 §2; `bus_schema/heartbeat.schema.json` 1.1.0; `bus_schema/day_config.schema.json`; `nt8/Strategies/Modules/NewsBlock.cs`.

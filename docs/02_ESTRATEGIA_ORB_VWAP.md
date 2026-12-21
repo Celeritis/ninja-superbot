@@ -1,6 +1,6 @@
 # 02 · Estrategia ORB + VWAP — Especificación v0.3
 
-> **Cambios v0.3:** configuración inválida ⇒ día sin operar (fail-closed). Afecta §1 y §9. Ver `docs/adr/0005`.
+> **Cambios v0.3:** configuración inválida ⇒ día sin operar (fail-closed). Afecta §1 y §9. Ver `docs/adr/0006`.
 
 > **Cambios v0.2:** nuevo parámetro `NewsBlockWindows` (bloqueo de entradas alrededor de datos macro de las 10:00 ET: ISM, JOLTS, confianza del consumidor, etc.). Afecta §1, §3, §5, §9 y §10.
 

@@ -1,0 +1,3 @@
+signal_id,ts,direction,taken,reject_reason,filters_json,run_mode,strategy_version
+7e1a9c3b-5d2f-4a60-b8e4-1c9d0f7a2b35,2027-01-12T14:50:00Z,LONG,true,,"{""close"":6021.0,""orh"":6019.5,""orl"":6009.5,""vwap"":6015.42,""vwap_slope"":0.84,""room_r"":1.6,""stop_pts"":5,""in_news_block"":false}",sim,0.1.0
+3c9e2b71-8a4d-4f06-9b5e-0d7a1c6f2e84,2027-01-12T15:00:00Z,SHORT,false,NEWS_BLOCK,"{""close"":6008.25,""orh"":6019.5,""orl"":6009.5,""vwap"":6013.9,""vwap_slope"":-0.37,""room_r"":1.2,""stop_pts"":5,""in_news_block"":true}",sim,0.1.0
