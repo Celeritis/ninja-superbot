@@ -145,7 +145,6 @@ func (s *Server) authorized(r *http.Request) bool {
 	if h != "" {
 		reason = "inválido"
 	}
-	s.Log.Warn("auth fallida en /api/events", "remote", r.RemoteAddr, "token", reason)
 	s.authMu.Lock()
 	now := s.now()
 	emit := s.authLast.IsZero() || now.Sub(s.authLast) >= authEventEvery
@@ -153,7 +152,14 @@ func (s *Server) authorized(r *http.Request) bool {
 		s.authLast = now
 	}
 	s.authMu.Unlock()
-	if emit {
+	// Log y system_events con el mismo límite: un proceso local no puede
+	// llenar el log a fuerza de 401.
+	if !emit {
+		s.Log.Debug("auth fallida en /api/events", "remote", r.RemoteAddr, "token", reason)
+		return false
+	}
+	s.Log.Warn("auth fallida en /api/events (siguientes del minuto en DEBUG)", "remote", r.RemoteAddr, "token", reason)
+	{
 		if err := s.Store.RecordEvent(r.Context(), ingest.SystemEvent{
 			TS: now.UTC(), Component: component, Level: "WARN", Code: "AUTH_FAILED",
 			Message: "POST /api/events con token " + reason,

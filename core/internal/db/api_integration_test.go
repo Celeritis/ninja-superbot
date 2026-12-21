@@ -257,3 +257,20 @@ func (e *env) eventsAny(code string) int {
 	}
 	return n
 }
+
+func TestAPIDayConfigRetryWithOtherPayloadConflicts(t *testing.T) {
+	e := newEnv(t)
+	h, tok := e.apiHandler()
+	body := readExample(t, "day_config.json")
+	if code, resp := postEvent(t, h, tok, body); code != http.StatusCreated {
+		t.Fatalf("alta: %d %s", code, resp)
+	}
+	other := strings.Replace(body, `"mode": "TRADE"`, `"mode": "NO_TRADE"`, 1)
+	if code, resp := postEvent(t, h, tok, other); code != http.StatusConflict {
+		t.Fatalf("mismo event_id con otro payload: %d %s", code, resp)
+	}
+	var mode string
+	if err := e.store.Pool().QueryRow(e.ctx, `SELECT mode FROM sessions`).Scan(&mode); err != nil || mode != "TRADE" {
+		t.Fatalf("sessions no debe cambiar: %s %v", mode, err)
+	}
+}

@@ -15,7 +15,7 @@ René aprobó el diseño y las decisiones 1–4 (21/12/2026):
 |---|---|---|
 | — | Superficie | `net/http` de la stdlib en una IP literal de loopback (`--listen`, por defecto `127.0.0.1:8080`; otra dirección ⇒ no arranca). Host permitido (anti DNS rebinding), POST sin `Origin` (anti CSRF), cuerpo ≤ 64 KiB, timeouts de lectura y escritura |
 | — | Token | Credencial genérica de Credential Manager `superbot/core-api`, usuario `rpa`, 32 bytes aleatorios en base64url, blob UTF-16LE (`keyring.get_password("superbot/core-api", "rpa")`). Lo crean `superbot-core token init\|rotate` (`danieljoos/wincred`). Sin token válido el core no arranca. Core y RPA con la misma cuenta de Windows. `Authorization: Bearer`, comparación en tiempo constante; ni flag ni variable de entorno |
-| — | Idempotencia | Sin migración: `event_id` va en `system_events.payload`, el reintento se detecta por `(component, ts, payload->>'event_id')` con el índice `(component, ts)` y un advisory lock por `event_id`. Reintento ⇒ 200 `duplicate`; mismo trío con otro contenido ⇒ 409 |
+| — | Idempotencia | Sin migración: `event_id` va en `system_events.payload`, el reintento se detecta por `(component, ts, payload->>'event_id')` con el índice `(component, ts)` y un advisory lock por `event_id`. Reintento idéntico (`code`, `level`, `message`, `payload`) ⇒ 200 `duplicate`; mismo trío con otro contenido ⇒ 409 |
 | — | `DAY_CONFIG` | `payload` = `day_config` completo, validado con el mismo `Registry` y aplicado con el mismo upsert que la ingesta, en la misma transacción que el evento. Sin chequeo de "hoy" para reenviar historial |
 | 1 | Esquema del sobre | `bus_schema/api_event.schema.json`, aditivo; todos los esquemas pasan a 1.2.0. CI lo valida y el RPA genera su modelo pydantic desde ahí |
 | 2 | `/api/live` | Sin token: el `EventSource` del navegador no envía cabeceras, el puerto es loopback con Host verificado y cualquier proceso local ya puede leer `heartbeat.json` |
@@ -41,6 +41,8 @@ René aprobó el diseño y las decisiones 1–4 (21/12/2026):
 - (−) Rotar el token exige reiniciar core y RPA.
 - (−) Fuera de Windows el binario no arranca (sin Credential Manager); los tests usan dobles.
 - Riesgo: la dedup por `(component, ts, event_id)` asume que el RPA reenvía el mismo `ts` en cada reintento; documentado en el esquema.
+- Riesgo aceptado: si `MANUAL_LOCK` → null → `MANUAL_LOCK` ocurre con el core caído, el segundo lock no queda en `system_events` (la vuelta a null no se persiste); el RPA registra el `RESUME` y el `LOCK` por su lado.
+- `/api/live` admite `Origin` ausente o el propio; un proceso local puede ocupar los 16 lugares (solo afecta la vista, el watchdog lee el archivo).
 - Pendiente: `orchestrator/events.py` (cliente, modelo desde el esquema, reintentos con backoff) en el PR del RPA.
 
 ## Referencias

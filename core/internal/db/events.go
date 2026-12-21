@@ -22,7 +22,9 @@ import (
 // upsert de sessions/instruments con el mismo código que la ingesta del bus
 // (docs/04 §2). Un error de contenido de la base devuelve *ingest.ErrInvalid.
 //
-// Devuelve el id de la fila y false si ya existía (reintento).
+// Un reintento debe ser idéntico (code, level, message y payload); si no,
+// devuelve ingest.ErrEventConflict. Devuelve el id de la fila y false si ya
+// existía (reintento).
 func (s *Store) RecordAPIEvent(ctx context.Context, e ingest.SystemEvent, eventID string, dayConfig *ingest.Row) (int64, bool, error) {
 	payload, err := json.Marshal(e.Payload)
 	if err != nil {
@@ -37,15 +39,18 @@ func (s *Store) RecordAPIEvent(ctx context.Context, e ingest.SystemEvent, eventI
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, eventID); err != nil {
 			return err
 		}
-		var code, level, msg string
+		var (
+			code, level, msg string
+			samePayload      bool
+		)
 		err := tx.QueryRow(ctx,
-			`SELECT id, code, level, message FROM system_events
+			`SELECT id, code, level, message, payload IS NOT DISTINCT FROM $4::jsonb FROM system_events
 			 WHERE component = $1 AND ts = $2 AND payload->>'event_id' = $3
 			 ORDER BY id LIMIT 1`,
-			e.Component, ts, eventID).Scan(&id, &code, &level, &msg)
+			e.Component, ts, eventID, string(payload)).Scan(&id, &code, &level, &msg, &samePayload)
 		switch {
 		case err == nil:
-			if code != e.Code || level != e.Level || msg != e.Message {
+			if code != e.Code || level != e.Level || msg != e.Message || !samePayload {
 				return ingest.ErrEventConflict
 			}
 			return nil

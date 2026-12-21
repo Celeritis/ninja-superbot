@@ -69,13 +69,13 @@ Implementado en `db/migrations/0001_init.up.sql` (fuente de verdad del DDL). Enu
 | POST | `/api/events` | eventos del RPA (token local) |
 
 Reglas comunes (ver `docs/adr/0007`):
-- Escucha solo en una IP literal de loopback (`--listen`, por defecto `127.0.0.1:8080`); cualquier otra dirección ⇒ el proceso no arranca. Header `Host` distinto de `127.0.0.1:<puerto>`/`localhost:<puerto>` ⇒ 403 (anti DNS rebinding). Respuestas con `Cache-Control: no-store` y `X-Content-Type-Options: nosniff`.
+- Escucha solo en una IP literal de loopback (`--listen`, por defecto `127.0.0.1:8080`); cualquier otra dirección ⇒ el proceso no arranca. Header `Host` distinto de `127.0.0.1:<puerto>`/`localhost:<puerto>` ⇒ 403 (anti DNS rebinding). Header `Origin` presente y distinto de `http://<host permitido>` ⇒ 403. Respuestas con `Cache-Control: no-store` y `X-Content-Type-Options: nosniff`.
 - **Token:** credencial genérica de Windows Credential Manager `superbot/core-api`, usuario `rpa`, 32 bytes aleatorios en base64url (43 caracteres), blob UTF-16LE como lo escribe `keyring`. Lo crean `superbot-core token init` / `token rotate` (rotar ⇒ reiniciar core y RPA); nunca se pasa por flag, variable de entorno ni log. El core y el RPA corren con la misma cuenta de Windows (Credential Manager es por usuario). Sin token válido el core no arranca.
 
 `POST /api/events`
-- `Authorization: Bearer <token>` (comparación en tiempo constante), `Content-Type: application/json`, cuerpo ≤ 64 KiB, sin header `Origin` (un POST desde un navegador ⇒ 403). Auth fallida ⇒ 401 y como mucho un `system_events` `core.api`/`AUTH_FAILED` (`WARN`) por minuto, sin el token.
+- `Authorization: Bearer <token>` (comparación en tiempo constante), `Content-Type: application/json`, cuerpo ≤ 64 KiB, sin header `Origin` (un POST desde un navegador ⇒ 403). Auth fallida ⇒ 401 y como mucho un `system_events` `core.api`/`AUTH_FAILED` (`WARN`) y un log `WARN` por minuto (el resto en `DEBUG`), sin el token.
 - Cuerpo según `bus_schema/api_event.schema.json`: `event_id` (UUID v4), `ts` (UTC `Z`, ≤ 5 min en el futuro), `component` (`rpa` o `rpa.<módulo>`; el RPA no puede escribir como `nt8` ni `core.*`), `level`, `code`, `message` (≤ 256), `payload` (objeto o null).
-- Se guarda en `system_events` con `payload = {"event_id": …, "data": <payload>}`. Idempotente sin columna nueva: un reintento con el mismo `event_id`, `component` y `ts` devuelve 200 `{"id":…,"duplicate":true}` sin insertar; mismo trío con otro `code`/`level`/`message` ⇒ 409. Alta ⇒ 201 `{"id":…,"duplicate":false}`.
+- Se guarda en `system_events` con `payload = {"event_id": …, "data": <payload>}`. Idempotente sin columna nueva: un reintento con el mismo `event_id`, `component` y `ts` devuelve 200 `{"id":…,"duplicate":true}` sin insertar; mismo trío con otro `code`/`level`/`message`/`payload` ⇒ 409. Alta ⇒ 201 `{"id":…,"duplicate":false}`.
 - `code = DAY_CONFIG`: `payload` es un `day_config` completo y se aplica como indica §2.
 - Errores: 400 JSON mal formado · 401 · 403 Host/Origin · 413 · 415 · 422 fuera de esquema (lista `errors`) o violación de la base · 500 sin detalle interno.
 

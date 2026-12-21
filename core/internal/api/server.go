@@ -124,9 +124,20 @@ func allowedHosts(addr string) map[string]bool {
 	return ok
 }
 
-// guard aplica a todas las rutas: Host permitido y cabeceras defensivas.
+// allowedOrigins: Origin aceptado en GET (el propio dashboard).
+func allowedOrigins(hosts map[string]bool) map[string]bool {
+	ok := make(map[string]bool, len(hosts))
+	for h := range hosts {
+		ok["http://"+h] = true
+	}
+	return ok
+}
+
+// guard aplica a todas las rutas: Host permitido, Origin ausente o propio
+// (POST /api/events exige ausente, ver handleEvents) y cabeceras defensivas.
 func (s *Server) guard(next http.Handler) http.Handler {
 	hosts := allowedHosts(s.Addr)
+	origins := allowedOrigins(hosts)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -134,6 +145,10 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		if !hosts[strings.ToLower(r.Host)] {
 			writeError(w, http.StatusForbidden, "host no permitido", nil)
+			return
+		}
+		if o := r.Header.Get("Origin"); o != "" && !origins[strings.ToLower(o)] {
+			writeError(w, http.StatusForbidden, "origen no permitido", nil)
 			return
 		}
 		next.ServeHTTP(w, r)

@@ -356,6 +356,13 @@ func TestLiveWithoutHeartbeatAndLimit(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("límite de clientes: %d", rec.Code)
 	}
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/api/live", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	rec = httptest.NewRecorder()
+	f.h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("origin ajeno en /api/live: %d", rec.Code)
+	}
 	rec = httptest.NewRecorder()
 	f.h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://evil.example/api/live", nil))
 	if rec.Code != http.StatusForbidden {

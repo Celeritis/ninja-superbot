@@ -42,7 +42,7 @@
       "maxLength": 256
     },
     "payload": {
-      "description": "Datos estructurados del evento, o null. Con code DAY_CONFIG es obligatorio y es el day_config completo.",
+      "description": "Datos estructurados del evento, o null. Con code DAY_CONFIG es obligatorio y es el day_config completo. Igual que message: sin secretos, tokens, rutas de usuario, IDs de cuenta ni datos personales. Un reintento debe repetir el payload idéntico.",
       "type": ["object", "null"]
     }
   },
