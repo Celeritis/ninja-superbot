@@ -49,7 +49,7 @@ jobs:
         run: |
           if ls nt8/tests/*.csproj >/dev/null 2>&1; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; echo "::notice::nt8/tests sin proyecto todavía; se omite"; fi
       - if: steps.has.outputs.ok == 'true'
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with: { dotnet-version: '8.0.x' }
       - if: steps.has.outputs.ok == 'true'
         run: dotnet test nt8/tests -c Release
