@@ -26,7 +26,7 @@ jobs:
       db: ${{ steps.f.outputs.db }}
       schema: ${{ steps.f.outputs.schema }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v3
         id: f
         with:
@@ -44,7 +44,7 @@ jobs:
     runs-on: windows-latest
     defaults: { run: { shell: bash } }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: has
         run: |
           if ls nt8/tests/*.csproj >/dev/null 2>&1; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; echo "::notice::nt8/tests sin proyecto todavía; se omite"; fi
@@ -60,7 +60,7 @@ jobs:
     runs-on: windows-latest
     defaults: { run: { shell: bash, working-directory: orchestrator } }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: has
         run: |
           if [ -f pyproject.toml ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; echo "::notice::orchestrator sin pyproject.toml todavía; se omite"; fi
@@ -82,7 +82,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: core/web } }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: has
         run: |
           if [ -f package.json ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; echo "::notice::core/web sin package.json todavía; se omite"; fi
@@ -101,7 +101,7 @@ jobs:
     if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: has
         run: |
           if [ -f core/go.mod ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; echo "::notice::core sin go.mod todavía; se omite"; fi
@@ -138,7 +138,7 @@ jobs:
           --health-cmd "pg_isready -U ci -d superbot"
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: has
         run: |
           if ls db/migrations/*.sql >/dev/null 2>&1; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; echo "::notice::sin migraciones todavía; se omite"; fi
@@ -155,7 +155,7 @@ jobs:
     if: needs.changes.outputs.schema == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Validar esquemas y ejemplos
         run: |
           shopt -s nullglob
