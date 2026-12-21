@@ -21,6 +21,11 @@
     <Compile Include="..\Strategies\Modules\BusIO.cs" Link="Modules\BusIO.cs" />
     <Compile Include="..\Strategies\Modules\DayConfigReader.cs" Link="Modules\DayConfigReader.cs" />
     <Compile Include="..\Strategies\Modules\ControlReader.cs" Link="Modules\ControlReader.cs" />
+    <Compile Include="..\Strategies\Modules\VwapCalc.cs" Link="Modules\VwapCalc.cs" />
+    <Compile Include="..\Strategies\Modules\PreMarketLevels.cs" Link="Modules\PreMarketLevels.cs" />
+    <Compile Include="..\Strategies\Modules\SignalORB.cs" Link="Modules\SignalORB.cs" />
+    <Compile Include="..\Strategies\Modules\RiskGuard.cs" Link="Modules\RiskGuard.cs" />
+    <Compile Include="..\Strategies\Modules\TradeManager.cs" Link="Modules\TradeManager.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,0 +1,69 @@
+using System;
+
+namespace NinjaTrader.NinjaScript.Strategies.SuperBot
+{
+    /// <summary>Límites de RiskGuard en USD (magnitudes positivas, docs/02 §7).</summary>
+    public sealed class RiskLimits
+    {
+        public RiskLimits(double dailyLossUsd, double weeklyLossUsd, double equityFloorUsd)
+        {
+            if (!(dailyLossUsd > 0) || !(weeklyLossUsd > 0) || !(equityFloorUsd > 0))
+                throw new ArgumentOutOfRangeException("dailyLossUsd", "Los límites de RiskGuard deben ser > 0.");
+            DailyLossUsd = dailyLossUsd;
+            WeeklyLossUsd = weeklyLossUsd;
+            EquityFloorUsd = equityFloorUsd;
+        }
+
+        public double DailyLossUsd { get; private set; }
+        public double WeeklyLossUsd { get; private set; }
+        public double EquityFloorUsd { get; private set; }
+
+        /// <summary>
+        /// Límites efectivos: con <c>day_config</c> válido, solo puede endurecer (mínimo de pérdidas, máximo del piso;
+        /// docs/02 v0.4 §7, ADR 0008). Sin config, los parámetros.
+        /// </summary>
+        public static RiskLimits Effective(RiskLimits parameters, DayConfig config)
+        {
+            if (config == null) return parameters;
+            return new RiskLimits(
+                config.EffectiveDailyLossUsd(parameters.DailyLossUsd),
+                config.EffectiveWeeklyLossUsd(parameters.WeeklyLossUsd),
+                config.EffectiveEquityFloorUsd(parameters.EquityFloorUsd));
+        }
+    }
+
+    /// <summary>
+    /// Evalúa los límites de docs/02 §7 sobre PnL neto realizado + no realizado. Devuelve el motivo de bloqueo más
+    /// grave que se cumple (EQUITY_FLOOR &gt; WEEKLY_LOSS &gt; DAILY_LOSS) o <see cref="StateReason.None"/>.
+    /// Pérdida diaria/semanal: bloquea al llegar al límite (PnL ≤ −límite). Piso: bloquea con equity &lt; piso.
+    /// </summary>
+    public static class RiskGuard
+    {
+        /// <param name="dailyPnlUsd">PnL neto del día de sesión, realizado + no realizado.</param>
+        /// <param name="weekRealizedBeforeTodayUsd">PnL neto realizado de la semana (desde el lunes ET) antes de hoy.</param>
+        /// <param name="equityUsd">Equity de la cuenta (efectivo + no realizado).</param>
+        public static StateReason Check(RiskLimits limits, double dailyPnlUsd, double weekRealizedBeforeTodayUsd,
+                                        double equityUsd)
+        {
+            if (limits == null) throw new ArgumentNullException("limits");
+            // Valores no finitos: no se puede verificar el riesgo ⇒ bloquear (fail-closed).
+            if (double.IsNaN(dailyPnlUsd) || double.IsInfinity(dailyPnlUsd) ||
+                double.IsNaN(weekRealizedBeforeTodayUsd) || double.IsInfinity(weekRealizedBeforeTodayUsd) ||
+                double.IsNaN(equityUsd) || double.IsInfinity(equityUsd))
+                return StateReason.EquityFloor;
+
+            if (equityUsd < limits.EquityFloorUsd) return StateReason.EquityFloor;
+            if (weekRealizedBeforeTodayUsd + dailyPnlUsd <= -limits.WeeklyLossUsd) return StateReason.WeeklyLoss;
+            if (dailyPnlUsd <= -limits.DailyLossUsd) return StateReason.DailyLoss;
+            return StateReason.None;
+        }
+
+        /// <summary>Lunes ET de la semana de <paramref name="sessionDateEt"/> (inicio del acumulado semanal).</summary>
+        public static DateTime WeekStart(DateTime sessionDateEt)
+        {
+            DateTime d = sessionDateEt.Date;
+            int offset = ((int)d.DayOfWeek + 6) % 7; // lunes = 0 … domingo = 6
+            return d.AddDays(-offset);
+        }
+    }
+}
