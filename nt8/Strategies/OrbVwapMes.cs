@@ -144,6 +144,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             }
             else if (BarsInProgress == 1)
             {
+                if (State == State.Realtime) _connectionGate.MarkConnected();
                 Apply(_engine.OnBar1m(et, utc, Open[0], High[0], Low[0], Close[0], (long)Volume[0], Equity()));
             }
             else if (BarsInProgress == 2)
@@ -353,6 +354,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// </summary>
         private string BusInstrumentName()
         {
+            // Contrato continuo ("MES ##-##"): no es un contrato real; se deja FullName para que BarRow lo rechace.
+            if (Instrument.FullName.IndexOf('#') >= 0) return Instrument.FullName;
             return Instrument.MasterInstrument.Name + " " + Instrument.Expiry.ToString("MM-yy", CultureInfo.InvariantCulture);
         }
 

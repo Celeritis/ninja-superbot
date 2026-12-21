@@ -266,6 +266,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Assert.True(g.ShouldLock(orders, prices));
         }
 
+        [Fact]
+        public void Con_datos_en_tiempo_real_un_Connecting_bloquea()
+        {
+            var g = new ConnectionGate();
+            Assert.False(g.ShouldLock(LinkState.Connecting, LinkState.Connecting));
+            g.MarkConnected();
+            Assert.True(g.ShouldLock(LinkState.Connecting, LinkState.Connecting));
+        }
+
         [Theory]
         [InlineData(LinkState.Down, LinkState.Connecting)]
         [InlineData(LinkState.Connecting, LinkState.Down)]

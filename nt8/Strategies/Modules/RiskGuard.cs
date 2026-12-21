@@ -77,7 +77,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
     /// </summary>
     public sealed class ConnectionGate
     {
-        private bool _everConnected;
+        private volatile bool _everConnected;
+
+        /// <summary>Hay datos en tiempo real: la conexión ya existía aunque no haya llegado el evento Connected.</summary>
+        public void MarkConnected()
+        {
+            _everConnected = true;
+        }
 
         /// <returns>true si corresponde flatten + LOCKED/DISCONNECTED.</returns>
         public bool ShouldLock(LinkState orders, LinkState prices)
