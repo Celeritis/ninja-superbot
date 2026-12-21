@@ -1,4 +1,6 @@
-# 02 · Estrategia ORB + VWAP — Especificación v0.4
+# 02 · Estrategia ORB + VWAP — Especificación v0.5
+
+> **Cambios v0.5:** precisiones aprobadas para F1a, sin cambiar valores de §9: el OR se cierra con la vela de 09:45 antes de evaluar señal (§2); el espacio se evalúa por señal (§3); ganador = PnL neto > 0 (§5); redondeo a tick del bracket y time stop por PnL actual (§6). Ver `docs/adr/0009`.
 
 > **Cambios v0.4:** el "no se puede leer" de §1 admite hasta 3 reintentos de I/O de 50 ms ante archivo en uso; el contenido inválido sigue sin reintento. Con `NewsBlockSource = DayConfig` (sim/vivo), un `day_config.json` ausente también deja el día sin operar (§1, §9). Los montos de `day_config` solo pueden endurecer los límites de RiskGuard (§7). Ver `docs/adr/0008`.
 
@@ -15,14 +17,14 @@ Leer `day_config.json`:
 **Configuración inválida ⇒ día sin operar (fail-closed).** Si `day_config.json` existe pero no se puede leer, no es JSON válido, no cumple `bus_schema/day_config.schema.json` trae un major de `version` distinto o un `date_et` distinto del día de sesión ET actual (archivo viejo), o si alguna ventana de noticias (de `day_config` o del parámetro `NewsBlockWindows` cuando se usa) tiene formato inválido, inicio ≥ fin o se solapa con otra, la estrategia pasa a `DONE` desde `PRE_MARKET` y no abre entradas en todo el día. El motivo se publica en `heartbeat.state_reason = CONFIG_INVALID` con el detalle en `state_detail` (contrato v1.1.0) y en el log de NT8. Con `NewsBlockSource = DayConfig` (sim/vivo), un `day_config.json` **ausente** también pasa a `DONE` + `CONFIG_INVALID` (así no se pierde un `NO_TRADE` de FOMC si el RPA no llegó a escribirlo); el directorio del bus inexistente cuenta como configuración inválida. No hay reintento (salvo hasta 3 reintentos de I/O de 50 ms si el archivo está en uso por el rename del RPA, `docs/adr/0008`) ni valor por defecto de reemplazo: una configuración presente pero rota nunca habilita operar.
 
 ## 2. Opening Range
-- Velas 5 min de 9:30 a 9:45 ET (3 velas) ⇒ ORH, ORL, ORmid, ORw.
+- Velas 5 min de 9:30 a 9:45 ET (3 velas) ⇒ ORH, ORL, ORmid, ORw. El OR se cierra con la vela que cierra 09:45 **antes** de evaluar señal con esa misma vela; la primera señal posible es la de 09:50. Si falta una de las 3 velas ⇒ `DONE` (`FILTER_FAIL`).
 
 ## 3. Filtros (todos deben pasar)
 | Filtro | Regla | Parámetro |
 |---|---|---|
 | Ancho | `ORwMin ≤ ORw ≤ ORwMax` | 4 / 14 pts |
 | Modo | `day_config.mode == TRADE` | — |
-| Espacio | distancia al próximo nivel (PDH/PDL/ONH/ONL) ≥ 1R | `RoomMinR = 1.0` |
+| Espacio | distancia del cierre de la vela de señal al nivel más cercano (PDH/PDL/ONH/ONL) en la dirección del trade ≥ 1R (R = stop en puntos); sin nivel en esa dirección = sin límite. Se evalúa por señal (`reject_reason = ROOM`); sin niveles previos disponibles ⇒ `DONE` (`FILTER_FAIL`) | `RoomMinR = 1.0` |
 | Noticias | la hora ET de **ejecución** de la entrada no cae dentro de ninguna ventana de `NewsBlockWindows` | `["09:58-10:05"]` cuando hay dato de 10:00 |
 
 El filtro de noticias se evalúa en cada señal (no descarta el día): una señal bloqueada se registra con `reject_reason = NEWS_BLOCK` y la estrategia sigue `ARMED` para señales posteriores.
@@ -37,16 +39,16 @@ Pendiente: `VWAP[0] − VWAP[3 barras 5m]`.
 - Ventana: 9:45–11:00 ET, **excluyendo** `NewsBlockWindows`.
   - Ejemplo: con `09:58-10:05`, la señal de la vela que cierra 10:00 (ejecución 10:00) se rechaza; la de la vela que cierra 10:05 (ejecución 10:05) se permite si sigue cumpliendo las condiciones.
 - Posición abierta al iniciar una ventana de bloqueo: se mantiene con su stop y target (el bloqueo afecta solo nuevas entradas).
-- Máx. 1 por dirección, 2 por día. Tras un ganador ⇒ `DONE`. Con ambas direcciones usadas o `MaxTradesDay` alcanzado ⇒ `DONE` (motivo `MAX_TRADES`).
+- Máx. 1 por dirección, 2 por día. Tras un ganador (PnL neto en USD > 0, después de comisiones) ⇒ `DONE`. Con ambas direcciones usadas o `MaxTradesDay` alcanzado ⇒ `DONE` (motivo `MAX_TRADES`).
 - Variante B (backtest): stop order en ORH + 1 tick.
 
 ## 6. Salidas
 | Regla | Valor |
 |---|---|
-| Stop inicial | `clamp(0.5 × ORw, 3, 6)` pts ($15–30) |
-| Target | 1,8R (`TargetR`) |
+| Stop inicial | `clamp(0.5 × ORw, 3, 6)` pts ($15–30), redondeado hacia arriba al tick y reacotado a `StopMax` |
+| Target | 1,8R (`TargetR`), en ticks: `floor(1,8 × stopTicks)` |
 | Break-even | a +1R ⇒ stop a entrada + 1 tick |
-| Time stop | 60 min sin +0,5R ⇒ salir |
+| Time stop | a los 60 min del fill, si el PnL actual es < +0,5R ⇒ salir (se evalúa en cada tick desde ese momento) |
 | Flat forzado | 15:50 ET |
 
 Variante B: trailing por VWAP en lugar de target fijo.
