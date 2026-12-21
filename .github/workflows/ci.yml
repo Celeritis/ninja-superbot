@@ -87,7 +87,7 @@ jobs:
         run: |
           if [ -f package.json ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; echo "::notice::core/web sin package.json todavía; se omite"; fi
       - if: steps.has.outputs.ok == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with: { node-version: '22', cache: npm, cache-dependency-path: core/web/package-lock.json }
       - if: steps.has.outputs.ok == 'true'
         run: npm ci
@@ -107,7 +107,7 @@ jobs:
           if [ -f core/go.mod ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; echo "::notice::core sin go.mod todavía; se omite"; fi
           if [ -f core/web/package.json ]; then echo "web=true" >> "$GITHUB_OUTPUT"; else echo "web=false" >> "$GITHUB_OUTPUT"; fi
       - if: steps.has.outputs.ok == 'true' && steps.has.outputs.web == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with: { node-version: '22', cache: npm, cache-dependency-path: core/web/package-lock.json }
       - if: steps.has.outputs.ok == 'true' && steps.has.outputs.web == 'true'
         working-directory: core/web
