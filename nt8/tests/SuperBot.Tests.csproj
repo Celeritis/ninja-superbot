@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- xUnit sobre net48 con C# 7.3: si compila acá, la sintaxis compila en NT8 (ADR 0001). -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>NinjaTrader.NinjaScript.Strategies.SuperBot.Tests</RootNamespace>
+    <AssemblyName>SuperBot.Tests</AssemblyName>
+  </PropertyGroup>
+
+  <!-- Solo módulos puros (sin using NinjaTrader.*). Vincular aquí cada módulo puro nuevo. -->
+  <ItemGroup>
+    <Compile Include="..\Strategies\Modules\NewsBlock.cs" Link="Modules\NewsBlock.cs" />
+    <Compile Include="..\Strategies\Modules\SessionFilter.cs" Link="Modules\SessionFilter.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <!-- Ensamblados de referencia de .NET Framework: compila net48 sin targeting pack instalado. -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+</Project>
