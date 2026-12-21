@@ -6,7 +6,7 @@
 `docs/04` §1 lista tablas y columnas clave pero no tipos, restricciones ni roles. El contrato del bus v1.0.0 (`docs/adr/0003`) no trae algunos datos que la base necesita (`instrument` en señales/trades, PnL en USD) y `docs/05` §5 exige registrar cada intento de backtest con su resultado.
 
 ## Decisión
-René aprobó (21/12/2026) S1–S4, S6 y S7. S5 se implementó como se propuso y queda pendiente de su confirmación.
+René aprobó (21/12/2026) S1–S7.
 
 | # | Tema | Decisión |
 |---|---|---|
