@@ -335,10 +335,18 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 ManualNewsWindows = NewsBlockWindows,
                 VariantB = EntryMode != OrbEntryMode.CloseConfirm || ExitMode != OrbExitMode.FixedTarget,
                 ParamError = paramError,
-                Instrument = Instrument.FullName,
+                Instrument = BusInstrumentName(),
                 RunMode = _runMode,
                 StrategyVersion = StrategyVersionValue
             };
+        }
+
+        /// <summary>
+        /// Nombre "MES MM-YY" del contrato del bus (bars_1m). FullName no sirve: NT8 8.1.9.3 devuelve "MES MAR27".
+        /// </summary>
+        private string BusInstrumentName()
+        {
+            return Instrument.MasterInstrument.Name + " " + Instrument.Expiry.ToString("MM-yy", CultureInfo.InvariantCulture);
         }
 
         private DayConfigResult LoadDayConfig(DateTime sessionDateEt)
