@@ -32,14 +32,43 @@ func TestLoadEnvAndFlags(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsPasswordInURL(t *testing.T) {
+func TestLoadRejectsPasswordInDSN(t *testing.T) {
+	for _, dsn := range []string{
+		"postgres://ingest:secreto@127.0.0.1/superbot",
+		"postgres://ingest@127.0.0.1/superbot?sslmode=disable&password=secreto",
+		"postgresql://ingest@127.0.0.1/superbot?PASSWORD=secreto",
+		"host=127.0.0.1 user=ingest password=secreto dbname=superbot",
+		"host=127.0.0.1 user=ingest dbname=superbot PassWord = secreto",
+	} {
+		_, err := Load(nil, envMap(map[string]string{
+			"SUPERBOT_BUS_DIR":    t.TempDir(),
+			"SUPERBOT_SCHEMA_DIR": t.TempDir(),
+			"SUPERBOT_PG_URL":     dsn,
+		}))
+		if err == nil || !strings.Contains(err.Error(), "contraseña") {
+			t.Errorf("%q: se esperaba error por contraseña, llegó %v", dsn, err)
+		}
+	}
+}
+
+func TestLoadRejectsMalformedURL(t *testing.T) {
 	_, err := Load(nil, envMap(map[string]string{
 		"SUPERBOT_BUS_DIR":    t.TempDir(),
 		"SUPERBOT_SCHEMA_DIR": t.TempDir(),
-		"SUPERBOT_PG_URL":     "postgres://ingest:secreto@127.0.0.1/superbot",
+		"SUPERBOT_PG_URL":     "postgres://ingest@127.0.0.1:puerto/superbot",
 	}))
-	if err == nil || !strings.Contains(err.Error(), "contraseña") {
-		t.Fatalf("se esperaba error por contraseña en la URL, llegó %v", err)
+	if err == nil || !strings.Contains(err.Error(), "mal formada") {
+		t.Fatalf("se esperaba error por URL mal formada, llegó %v", err)
+	}
+}
+
+func TestLoadAcceptsKeywordDSNWithoutPassword(t *testing.T) {
+	if _, err := Load(nil, envMap(map[string]string{
+		"SUPERBOT_BUS_DIR":    t.TempDir(),
+		"SUPERBOT_SCHEMA_DIR": t.TempDir(),
+		"SUPERBOT_PG_URL":     "host=127.0.0.1 user=ingest dbname=superbot sslmode=disable",
+	})); err != nil {
+		t.Fatal(err)
 	}
 }
 

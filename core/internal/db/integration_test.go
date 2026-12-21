@@ -417,6 +417,33 @@ func TestInvalidFilesRejectedAtomically(t *testing.T) {
 	}
 }
 
+// Reescritura de un trade ya cargado ⇒ se aplica y queda BUS_OVERWRITE.
+func TestOverwriteLeavesAuditEvent(t *testing.T) {
+	e := newEnv(t)
+	e.copyLote()
+	e.sweep(e.ingester())
+	raw, err := os.ReadFile(filepath.Join(loteDir, "trades_20270112T151500000Z.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.write("trades_20270112T160000000Z.csv", strings.Replace(string(raw), ",1.24,", ",1.50,", 1))
+	st := e.sweep(e.ingester())
+	if st.Archived != 1 {
+		t.Fatalf("%+v", st)
+	}
+	if n := e.events("BUS_OVERWRITE"); n != 1 {
+		t.Errorf("BUS_OVERWRITE = %d, se esperaba 1", n)
+	}
+	var net string
+	if err := e.store.Pool().QueryRow(e.ctx, `SELECT pnl_net::text FROM trades`).Scan(&net); err != nil {
+		t.Fatal(err)
+	}
+	if net != "43.50" {
+		t.Errorf("pnl_net = %s, se esperaba 43.50", net)
+	}
+	assertCounts(t, e.counts(), map[string]int{"trades": 1})
+}
+
 // Más de 2 decimales en una columna numeric(…,2) ⇒ inválido, sin redondeo.
 func TestTradeScaleRejected(t *testing.T) {
 	e := newEnv(t)

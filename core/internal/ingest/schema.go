@@ -228,6 +228,18 @@ type ValidationError struct {
 	Msg    string `json:"msg"`
 }
 
+// maxMsg acota el texto derivado del archivo (contenido no confiable) que
+// llega a system_events.
+const maxMsg = 256
+
+func truncate(s string) string {
+	r := []rune(s)
+	if len(r) <= maxMsg {
+		return s
+	}
+	return string(r[:maxMsg]) + "…"
+}
+
 func (e ValidationError) Error() string {
 	if e.Column != "" {
 		return fmt.Sprintf("línea %d, %s: %s", e.Line, e.Column, e.Msg)
@@ -239,7 +251,7 @@ func (e ValidationError) Error() string {
 // el esquema compilado.
 func (s *rowSchema) validate(line int, v map[string]any) error {
 	if err := s.compiled.Validate(v); err != nil {
-		return ValidationError{Line: line, Msg: flattenValidation(err)}
+		return ValidationError{Line: line, Msg: truncate(flattenValidation(err))}
 	}
 	return nil
 }

@@ -51,12 +51,24 @@ func (e *ErrInvalid) Error() string {
 // maxErrors acota los errores reportados por archivo.
 const maxErrors = 50
 
+// MaxFileBytes es el tamaño máximo de un archivo del bus (un día de
+// bars_1m ronda 100 KB).
+const MaxFileBytes = 64 << 20
+
 // ReadFile lee y valida un archivo del bus. Devuelve *ErrInvalid si viola
 // el contrato; cualquier otro error es de E/S y el archivo se reintenta.
 func (r *Registry) ReadFile(k Kind, path string) (*Batch, error) {
 	s, ok := r.schemas[k]
 	if !ok {
 		return nil, fmt.Errorf("kind desconocido %q", k)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if fi.Size() > MaxFileBytes {
+		return nil, &ErrInvalid{Path: path, Errors: []ValidationError{{Line: 1,
+			Msg: fmt.Sprintf("archivo de %d bytes supera el máximo de %d", fi.Size(), MaxFileBytes)}}}
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -93,7 +105,7 @@ func (s *rowSchema) readJSON(raw []byte) ([]Row, []ValidationError) {
 	dec.UseNumber()
 	var v map[string]any
 	if err := dec.Decode(&v); err != nil {
-		return nil, []ValidationError{{Line: 1, Msg: "JSON inválido: " + err.Error()}}
+		return nil, []ValidationError{{Line: 1, Msg: truncate("JSON inválido: " + err.Error())}}
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, []ValidationError{{Line: 1, Msg: "contenido extra después del objeto JSON"}}
@@ -117,7 +129,7 @@ func (s *rowSchema) readCSV(raw []byte) ([]Row, []ValidationError) {
 		return nil, []ValidationError{{Line: 1, Msg: "encabezado ilegible: " + err.Error()}}
 	}
 	if strings.Join(header, ",") != strings.Join(s.columns, ",") {
-		return nil, []ValidationError{{Line: 1, Msg: fmt.Sprintf("encabezado %q; se espera %q", strings.Join(header, ","), strings.Join(s.columns, ","))}}
+		return nil, []ValidationError{{Line: 1, Msg: truncate(fmt.Sprintf("encabezado %q; se espera %q", strings.Join(header, ","), strings.Join(s.columns, ",")))}}
 	}
 
 	var rows []Row
@@ -129,7 +141,7 @@ func (s *rowSchema) readCSV(raw []byte) ([]Row, []ValidationError) {
 		}
 		line, _ := cr.FieldPos(0)
 		if err != nil {
-			verrs = append(verrs, ValidationError{Line: line, Msg: err.Error()})
+			verrs = append(verrs, ValidationError{Line: line, Msg: truncate(err.Error())})
 			var pe *csv.ParseError
 			if errors.As(err, &pe) && errors.Is(pe.Err, csv.ErrFieldCount) {
 				if len(verrs) >= maxErrors {
@@ -144,7 +156,7 @@ func (s *rowSchema) readCSV(raw []byte) ([]Row, []ValidationError) {
 		for i, col := range s.columns {
 			val, cerr := s.types[col].parse(rec[i])
 			if cerr != nil {
-				verrs = append(verrs, ValidationError{Line: line, Column: col, Msg: cerr.Error()})
+				verrs = append(verrs, ValidationError{Line: line, Column: col, Msg: truncate(cerr.Error())})
 				ok = false
 				continue
 			}

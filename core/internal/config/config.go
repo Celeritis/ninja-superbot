@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -66,10 +67,8 @@ func (c *Config) validate() error {
 	}
 	if c.PGURL == "" {
 		errs = append(errs, errors.New("falta pg-url"))
-	} else if u, err := url.Parse(c.PGURL); err == nil && u.User != nil {
-		if _, has := u.User.Password(); has {
-			errs = append(errs, errors.New("pg-url no debe incluir contraseña (usar PGPASSWORD/pgpass o Credential Manager)"))
-		}
+	} else if err := checkNoPassword(c.PGURL); err != nil {
+		errs = append(errs, err)
 	}
 	if c.SweepInterval < time.Second {
 		errs = append(errs, errors.New("sweep-interval debe ser >= 1s"))
@@ -93,6 +92,35 @@ func (c *Config) validate() error {
 			return fmt.Errorf("%s no es un directorio", abs)
 		}
 		*d = abs
+	}
+	return nil
+}
+
+var kvPassword = regexp.MustCompile(`(?i)(^|\s)password\s*=`)
+
+// checkNoPassword rechaza una DSN con contraseña en cualquiera de sus
+// formas: URL (user:pass@ o ?password=) o clave=valor (password=...).
+func checkNoPassword(dsn string) error {
+	errPw := errors.New("pg-url no debe incluir contraseña (usar PGPASSWORD/pgpass o Credential Manager)")
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		u, err := url.Parse(dsn)
+		if err != nil {
+			return errors.New("pg-url mal formada")
+		}
+		if u.User != nil {
+			if _, has := u.User.Password(); has {
+				return errPw
+			}
+		}
+		for k := range u.Query() {
+			if strings.EqualFold(k, "password") {
+				return errPw
+			}
+		}
+		return nil
+	}
+	if kvPassword.MatchString(dsn) {
+		return errPw
 	}
 	return nil
 }

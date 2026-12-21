@@ -191,6 +191,16 @@ func (in *Ingester) processFile(ctx context.Context, f pendingFile, st *Stats) e
 				return mvErr
 			}
 			st.Archived++
+			if res.Updated > 0 && (f.kind == KindTrades || f.kind == KindSignals) {
+				// Reescritura de histórico: queda traza de auditoría.
+				if err := in.Store.RecordEvent(ctx, SystemEvent{
+					TS: in.Now().UTC(), Component: component, Level: "WARN", Code: "BUS_OVERWRITE",
+					Message: fmt.Sprintf("%s: %d filas existentes modificadas", f.name, res.Updated),
+					Payload: map[string]any{"file": f.name, "kind": string(f.kind), "updated": res.Updated, "archived_to": dst},
+				}); err != nil {
+					return err
+				}
+			}
 			in.Log.Info("archivado", "file", f.name, "to", dst, "inserted", res.Inserted, "updated", res.Updated, "skipped", res.Skipped)
 			return nil
 		}
