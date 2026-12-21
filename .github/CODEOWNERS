@@ -1,0 +1,12 @@
+# Único dueño. Sirve para solicitar revisión automática y documentar responsabilidad.
+# La protección efectiva de main es CI obligatorio (ci-ok) + merge manual (ver docs/adr/0002).
+*                                   @Celeritis
+
+# Zonas de aprobación explícita (contratos, riesgo, plataforma)
+/bus_schema/                        @Celeritis
+/db/migrations/                     @Celeritis
+/nt8/Strategies/Modules/RiskGuard.cs @Celeritis
+/docs/02_ESTRATEGIA_ORB_VWAP.md     @Celeritis
+/docs/05_ROADMAP_FASES.md           @Celeritis
+/.github/                           @Celeritis
+/.claude/settings.json              @Celeritis

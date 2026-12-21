@@ -1,0 +1,44 @@
+name: Tarea para hilo
+description: Unidad de trabajo para un hilo de Claude Code (1 issue = 1 hilo = 1 PR)
+labels: [agent-ready]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área
+      options: [nt8, orchestrator, core, web, db, bus_schema, infra, docs]
+    validations: { required: true }
+  - type: dropdown
+    id: fase
+    attributes:
+      label: Fase
+      options: [F1c, F1a, F1b, F1d, F2, F3, F4]
+    validations: { required: true }
+  - type: textarea
+    id: tarea
+    attributes:
+      label: Tarea
+      description: Qué hay que hacer, en una o dos frases.
+    validations: { required: true }
+  - type: textarea
+    id: contexto
+    attributes:
+      label: Contexto
+      description: Secciones de docs/, archivos, decisiones (D#), issues relacionados.
+  - type: textarea
+    id: done
+    attributes:
+      label: Criterio de terminado
+      description: Verificable (test, comando, métrica, gate).
+    validations: { required: true }
+  - type: dropdown
+    id: ejecucion
+    attributes:
+      label: Dónde corre el hilo
+      options: [Cloud, Local (requiere NT8 / Windows / Postgres con datos)]
+    validations: { required: true }
+  - type: textarea
+    id: escalar
+    attributes:
+      label: Escalar si
+      description: Qué tiene que consultar antes de seguir.

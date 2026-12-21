@@ -1,0 +1,181 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      nt8: ${{ steps.f.outputs.nt8 }}
+      orchestrator: ${{ steps.f.outputs.orchestrator }}
+      core: ${{ steps.f.outputs.core }}
+      web: ${{ steps.f.outputs.web }}
+      db: ${{ steps.f.outputs.db }}
+      schema: ${{ steps.f.outputs.schema }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: f
+        with:
+          filters: |
+            nt8: ['nt8/**', '.github/workflows/ci.yml']
+            orchestrator: ['orchestrator/**', 'bus_schema/**', '.github/workflows/ci.yml']
+            core: ['core/**', 'db/**', 'bus_schema/**', '.github/workflows/ci.yml']
+            web: ['core/web/**', '.github/workflows/ci.yml']
+            db: ['db/**', '.github/workflows/ci.yml']
+            schema: ['bus_schema/**', '.github/workflows/ci.yml']
+
+  nt8:
+    needs: changes
+    if: needs.changes.outputs.nt8 == 'true'
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - id: has
+        run: |
+          if ls nt8/tests/*.csproj >/dev/null 2>&1; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; echo "::notice::nt8/tests sin proyecto todavía; se omite"; fi
+      - if: steps.has.outputs.ok == 'true'
+        uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '8.0.x' }
+      - if: steps.has.outputs.ok == 'true'
+        run: dotnet test nt8/tests -c Release
+
+  orchestrator:
+    needs: changes
+    if: needs.changes.outputs.orchestrator == 'true'
+    runs-on: windows-latest
+    defaults: { run: { shell: bash, working-directory: orchestrator } }
+    steps:
+      - uses: actions/checkout@v4
+      - id: has
+        run: |
+          if [ -f pyproject.toml ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; echo "::notice::orchestrator sin pyproject.toml todavía; se omite"; fi
+      - if: steps.has.outputs.ok == 'true'
+        uses: astral-sh/setup-uv@v6
+        with: { python-version: '3.12' }
+      - if: steps.has.outputs.ok == 'true'
+        run: uv sync --locked
+      - if: steps.has.outputs.ok == 'true'
+        run: uv run ruff check .
+      - if: steps.has.outputs.ok == 'true'
+        run: uv run mypy --strict .
+      - if: steps.has.outputs.ok == 'true'
+        run: uv run pytest
+
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: core/web } }
+    steps:
+      - uses: actions/checkout@v4
+      - id: has
+        run: |
+          if [ -f package.json ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; echo "::notice::core/web sin package.json todavía; se omite"; fi
+      - if: steps.has.outputs.ok == 'true'
+        uses: actions/setup-node@v4
+        with: { node-version: '22', cache: npm, cache-dependency-path: core/web/package-lock.json }
+      - if: steps.has.outputs.ok == 'true'
+        run: npm ci
+      - if: steps.has.outputs.ok == 'true'
+        run: npm run check
+      - if: steps.has.outputs.ok == 'true'
+        run: npm run build
+
+  core:
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: has
+        run: |
+          if [ -f core/go.mod ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; echo "::notice::core sin go.mod todavía; se omite"; fi
+          if [ -f core/web/package.json ]; then echo "web=true" >> "$GITHUB_OUTPUT"; else echo "web=false" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.has.outputs.ok == 'true' && steps.has.outputs.web == 'true'
+        uses: actions/setup-node@v4
+        with: { node-version: '22', cache: npm, cache-dependency-path: core/web/package-lock.json }
+      - if: steps.has.outputs.ok == 'true' && steps.has.outputs.web == 'true'
+        working-directory: core/web
+        run: npm ci && npm run build
+      - if: steps.has.outputs.ok == 'true'
+        uses: actions/setup-go@v5
+        with: { go-version-file: core/go.mod, cache-dependency-path: core/go.sum }
+      - if: steps.has.outputs.ok == 'true'
+        working-directory: core
+        run: |
+          go vet ./...
+          go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+          go test -race ./...
+
+  db:
+    needs: changes
+    if: needs.changes.outputs.db == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: superbot
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci -d superbot"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - id: has
+        run: |
+          if ls db/migrations/*.sql >/dev/null 2>&1; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; echo "::notice::sin migraciones todavía; se omite"; fi
+      - if: steps.has.outputs.ok == 'true'
+        name: up → down -all → up
+        run: |
+          M="docker run --rm --network host -v $PWD/db/migrations:/migrations migrate/migrate:v4.18.1 -path=/migrations -database postgres://ci:ci@localhost:5432/superbot?sslmode=disable"
+          $M up
+          $M down -all
+          $M up
+
+  schema:
+    needs: changes
+    if: needs.changes.outputs.schema == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar esquemas y ejemplos
+        run: |
+          shopt -s nullglob
+          schemas=(bus_schema/*.schema.json)
+          if [ ${#schemas[@]} -eq 0 ]; then echo "::notice::sin esquemas todavía; se omite"; exit 0; fi
+          pipx run check-jsonschema --check-metaschema "${schemas[@]}"
+          for s in "${schemas[@]}"; do
+            name=$(basename "$s" .schema.json)
+            ex=(bus_schema/examples/"$name"/*.json)
+            if [ ${#ex[@]} -gt 0 ]; then pipx run check-jsonschema --schemafile "$s" "${ex[@]}"; fi
+          done
+
+  ci-ok:
+    if: always()
+    needs: [changes, nt8, orchestrator, web, core, db, schema]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fallar si algún job falló o se canceló
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: |
+          echo "Resultados: ${{ toJSON(needs) }}"
+          exit 1
+      - run: echo "CI OK"

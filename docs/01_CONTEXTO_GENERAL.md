@@ -1,0 +1,62 @@
+# 01 · Contexto general
+
+## Objetivo
+| Ítem | Valor |
+|---|---|
+| Capital inicial | USD 500 (cuenta propia, NinjaTrader Clearing) |
+| Meta fase 1 | **Demostrar expectativa neta positiva** en MES con costos reales (backtest → sim → vivo) |
+| Meta económica | Escalar por **capital**, no por riesgo. Referencia: USD 200/mes ≈ USD 8.000 de capital a ~30% anual |
+| Presupuesto de validación en vivo | USD 150 (equity floor USD 350) |
+| Estilo | Intradía exclusivamente; flat al cierre |
+| Instrumento | **MES** (Micro E-mini S&P 500). Secundario futuro: MNQ |
+| Contratos | 1 fijo |
+
+**No hay cuota diaria ni mensual en dólares.** La métrica es la expectativa neta por trade y su significancia estadística.
+
+## Evidencia de base (investigada 11/12/2026)
+- Brasil, futuros (Chague, De-Losso, Giovannetti, FGV): de quienes persistieron ≥300 días, 97% perdió; 0,4% superó USD 54/día; sin evidencia de aprendizaje.
+- Taiwán (Barber, Lee, Liu, Odean): <1% de day traders con rentabilidad neta persistente.
+- ORB (Zarattini & Aziz): edge bruto replicable; una replicación independiente 2015–2026 en CFDs de índices quedó ≈0R neto (NQ +0,002R, SPX −0,081R). Futuros con solo comisión no testeados ⇒ pregunta abierta: es lo que validamos.
+- World Cup Championship of Futures Trading: campeón mediano ≈252% anual (el mejor de miles, un año).
+- Prop firms: ~8–17 de cada 100 que empiezan cobran algún payout.
+
+Conclusión operativa: 40%/mes sostenido no tiene antecedentes. El valor del proyecto es la infraestructura y un protocolo que descarta estrategias sin edge **antes** de arriesgar capital.
+
+## Realidad matemática
+- MES: 1 pt = $5 · 1 tick (0,25) = $1,25 · margen intradía NT: $50.
+- Costo ida y vuelta estimado: $1,5–2 (verificar plan de comisiones vigente).
+- Referencia: USD 7–10/día con ~1,2 trades/día requeriría ≈ USD 5–8 netos por trade (0,3–0,4R con R = USD 25). La evidencia no lo respalda; queda como techo teórico, no como gate.
+
+## Instrumentos descartados en fase 1
+MCL (gaps por inventarios EIA), M2K (ruido), MYM (menor liquidez), MGC (reservado para más adelante).
+
+## Contrato vigente
+Roll trimestral (H, M, U, Z), ~8 días antes del vencimiento (3.er viernes). Desde el 10/12/2026: **MES 03-27**.
+
+## Decisiones tomadas
+| # | Decisión | Motivo |
+|---|---|---|
+| D1 | Cuenta propia $500, no prop firm (por ahora) | Elección del usuario; prop firms suelen restringir bots automatizados |
+| D2 | Estrategia única: ORB 15 min + filtro VWAP en 5 min | Simple, testeable, robusta |
+| D3 | Doble bot: trading (C#) + RPA (Python) | Separación de responsabilidades |
+| D4 | Comunicación por archivos JSON atómicos en `bus/` | Auditable, sobrevive reinicios |
+| D5 | Go único escritor de PostgreSQL | Integridad e idempotencia |
+| D6 | SvelteKit embebido en binario Go | Un solo .exe / servicio |
+| D7 | Horario en ET, almacenamiento en UTC | Independencia de la máquina/zona |
+| D8 | (14/12/2026) ORB en futuros (MES) es el proyecto principal; ORB sobre Stocks in Play descartado | Decisión del usuario: capital de $500 y costo fijo de datos de acciones (~$99/mes) no viables hoy |
+| D9 | Bloqueo de entradas por datos macro de 10:00 ET (`NewsBlockWindows`) | Ver `02_ESTRATEGIA_ORB_VWAP.md` v0.2 |
+| D10 | (20/12/2026) Módulos NinjaScript puros (sin dependencias de NT8) testeados con xUnit vinculando las fuentes (`net48`, C# 7.3) | Testear la lógica en CI sin NinjaTrader; ver `docs/adr/0001` |
+| D11 | (20/12/2026) Monorepo público `Celeritis/ninja-superbot`; desarrollo por hilos de Claude Code (1 tarea = 1 hilo = 1 rama = 1 PR) | Paralelismo controlado y trazabilidad; ver `docs/adr/0002` |
+| D12 | (20/12/2026) `main` solo por PR con CI `ci-ok` obligatorio y `enforce_admins` activo; sin review obligatoria (único dueño) | La protección real es CI + merge manual de René; ver `docs/adr/0002` |
+
+## Glosario
+OR/ORH/ORL/ORw: opening range y su máximo/mínimo/ancho · PDH/PDL/PDC: máximo/mínimo/cierre del día previo (RTH) · ONH/ONL: máximo/mínimo overnight · R: riesgo inicial del trade · MAE/MFE: excursión adversa/favorable máxima · ATI: Automated Trading Interface de NT8 · OIF: Order Instruction File.
+
+## Horarios de referencia
+| Evento ET | ART (invierno EE. UU.) | ART (verano EE. UU.) |
+|---|---|---|
+| Pre-market 08:00 | 10:00 | 09:00 |
+| OR 9:30–9:45 | 11:30–11:45 | 10:30–10:45 |
+| Última entrada 11:00 | 13:00 | 12:00 |
+| Flat 15:50 | 17:50 | 16:50 |
+| Pausa CME 17:00–18:00 | 19:00–20:00 | 18:00–19:00 |

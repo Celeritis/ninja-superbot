@@ -1,19 +1,48 @@
+# Secretos y operación real
 .env
 .env.*
 !.env.example
 config/live/
+orchestrator/config.yaml
 *.pem
 *.key
-bin/
-obj/
-*.user
-__pycache__/
-.venv/
-*.pyc
-/data/bin/
-node_modules/
-.svelte-kit/
-/build/
-*.log
+*.pfx
+
+# Bus y datos locales (solo raíz; no afecta a bus_schema/)
 /bus/
 /exports/
+/logs/
+*.log
+logs/screens/
+
+# C# / NT8
+nt8/tests/bin/
+nt8/tests/obj/
+*.user
+*.suo
+.vs/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Go
+core/bin/
+*.exe
+
+# SvelteKit
+node_modules/
+core/web/.svelte-kit/
+core/web/build/*
+!core/web/build/.gitkeep
+
+# SO / editores
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

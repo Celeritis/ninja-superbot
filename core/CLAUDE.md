@@ -1,0 +1,30 @@
+# core/ — superbot-core (Go) + dashboard (core/web, SvelteKit)
+
+Skill obligatoria: `.claude/skills/superbot-core-go/SKILL.md`. Spec: `docs/04_CAPA_DATOS.md`.
+
+## Estructura
+```
+core/
+├─ cmd/superbot-core/main.go
+├─ internal/{config,db,ingest,news,metrics,api,svc}
+├─ web/                 # SvelteKit adapter-static; build embebido con embed.FS
+├─ go.mod
+└─ Makefile             # make build ⇒ un solo .exe (build web + go build)
+```
+
+## Reglas del componente
+- Go 1.23+, `pgx`, `golang-migrate`. **Único escritor** de PostgreSQL (rol `ingest`).
+- Ingesta: `fsnotify` + barrido de respaldo; validar contra `bus_schema/`; upsert idempotente en transacción; mover a `bus/archive/AAAA-MM-DD/` solo tras el commit.
+- Test obligatorio: reprocesar el mismo lote 2 veces ⇒ 0 duplicados (gate F1c).
+- API solo en `127.0.0.1:8080`; `POST /api/events` con token local; SSE en `/api/live`.
+- Dinero y precios: `numeric` en SQL, decimal en Go (nunca `float64` para dinero).
+- `embed`: para que `go vet` no falle sin build del front, el directorio embebido debe existir siempre (`web/build/.gitkeep` + `//go:embed all:web/build`).
+
+## Verificación
+```
+cd core/web && npm ci && npm run check && npm run build   # si existe package.json
+cd core && go vet ./... && go run honnef.co/go/tools/cmd/staticcheck@latest ./... && go test ./...
+```
+
+## Antes de pedir merge
+`contract-guardian` si toca ingesta, API o modelos; `security-reviewer` si toca `internal/api` o auth.
