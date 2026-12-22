@@ -78,7 +78,7 @@ Variante B: trailing por VWAP en lugar de target fijo.
 - Equity < $350 ⇒ `LOCKED` (motivo `EQUITY_FLOOR`), apagado total y revisión.
 - Orden rechazada ⇒ flatten + `LOCKED` (`ORDER_REJECTED`). Un corte de conexión o de datos sigue §7.1: solo bloquea (`DISCONNECTED`) si la verificación al volver falla.
 - Un reinicio de NT8 no levanta bloqueos (§1): `DAILY_LOSS`, `ORDER_REJECTED` y `DISCONNECTED` duran el día ET; `WEEKLY_LOSS`, hasta el lunes; `EQUITY_FLOOR`, hasta que René corra `superbot-core risk ack` tras la revisión, con la estrategia deshabilitada, y la vuelva a habilitar; `MANUAL_LOCK`, hasta un `RESUME`.
-- Posición abierta en la cuenta al arrancar ⇒ se cierra a mercado (`StartBehavior = WaitUntilFlatSynchronizeAccount`) y el día queda `LOCKED` (`ORDER_REJECTED`). Alcanza también a una posición manual en el mismo instrumento. Si a los 30 s con el enlace de órdenes conectado la cuenta no quedó flat, reintenta con la espera creciente de las salidas; agotados los intentos, `state_detail` pide FLATTEN por ATI. Mientras tanto `heartbeat.position` informa la posición real de la cuenta.
+- Posición abierta en la cuenta al arrancar ⇒ se cierra a mercado (`StartBehavior = WaitUntilFlatSynchronizeAccount`) y el día queda `LOCKED` (`ORDER_REJECTED`). Alcanza también a una posición manual en el mismo instrumento. Si a los 30 s con el enlace de órdenes conectado la cuenta no quedó flat, reintenta con la espera creciente de las salidas; agotados los intentos, `state_detail` pide FLATTEN por ATI. Rige esta regla y no la tabla de §7.1: durante esos 30 s solo actúa el cierre de NT8; después, la estrategia usa el cierre seguro de §7.1, que espera el estado terminal de la orden de NT8. Mientras tanto `heartbeat.position` informa la posición real de la cuenta.
 - Equity no finito o ≤ 0 = **desconocido** (p. ej. antes de conectar la cuenta): no se envían entradas y no se emite `EQUITY_FLOOR`; con posición abierta y el enlace en `OK` ⇒ flatten + `LOCKED` (`DISCONNECTED`). Durante un corte y su verificación esta regla queda suspendida (§7.1). El piso se evalúa solo en tiempo real, conectado y con una lectura válida (en backtest, siempre).
 - PnL semanal en sim/vivo = `week_pnl_before_today_usd` + PnL del día. Un trade sin cierre registrado cuenta como −1R.
 - `day_config` solo puede endurecer estos límites: pérdida diaria efectiva = `min(DailyLossUSD, daily_loss_usd)`, semanal = `min(WeeklyLossUSD, weekly_loss_usd)`, piso = `max(EquityFloorUSD, equity_floor_usd)`. Un monto más laxo que el parámetro se ignora.
@@ -105,7 +105,7 @@ CORTE ⇄ VERIFICANDO → OK → CORTE
 
 Los pasos 1 y 2 dependen solo del enlace de **órdenes** y empiezan a los 15 s de que esté estable, aunque no haya precios. Volver a `OK` exige los tres pasos y 15 s seguidos con órdenes y precios `Connected`, el temporizador corriendo y, entre 09:30 y 16:00 ET, al menos un tick posterior al inicio del corte. Una excepción: con un trade retomado, la gestión del trade no espera a las velas, que solo condicionan nuevas entradas.
 
-**Plazo de los pasos 1 y 2:** 60 s, haya o no posición, contados desde la primera vez que vuelve el enlace de órdenes. No se reinicia si vuelve a caer: pasar de `VERIFICANDO` a `CORTE` es el mismo corte. Vencido ⇒ `LOCKED` (`DISCONNECTED`) aunque no haya enlace, y se cierra lo que haya en la cuenta en cuanto vuelva el de órdenes.
+**Plazo de los pasos 1 y 2:** 60 s contados desde la primera vez que vuelve el enlace de órdenes. No se reinicia si vuelve a caer antes de completarlos: es el mismo corte. Se cumple al completar los pasos 1 y 2; si el enlace de órdenes cae después, antes de volver a `OK`, es un corte nuevo, con plazo nuevo, y suma al conteo. Vencido con posición o con una entrada sin confirmar en el motor ⇒ `LOCKED` (`DISCONNECTED`) aunque no haya enlace, y se cierra lo que haya en la cuenta en cuanto vuelva el de órdenes. Vencido con el motor plano y sin entradas pendientes no bloquea: sigue sin operar y verificando.
 
 **Corte solo de datos** (precios caídos o feed mudo, con el enlace de órdenes conectado) **y posición abierta:** los pasos 1 y 2 se repiten en cada ciclo del temporizador. Si coinciden, se mantiene el trade; si no, rige la tabla de abajo. El time stop a los `TimeStopMin` (sin precio, el PnL es desconocido ⇒ salir) y el cierre de `FlatET` corren por reloj.
 
@@ -122,22 +122,23 @@ Los pasos 1 y 2 dependen solo del enlace de **órdenes** y empiezan a los 15 s d
 |---|---|
 | Planos, sin órdenes activas | Sigue con las velas y rearma |
 | Misma posición, con stop y target activos en su precio, y precio dentro del bracket | Evalúa RiskGuard; si supera un límite, cierra + `LOCKED` con ese motivo. Si no, **retoma el trade**: aplica break-even, time stop y `FlatET` con el precio actual |
+| Misma posición, con stop y target activos en su precio, **sin precio válido** | Mantiene el trade con su bracket, repite los pasos 1 y 2 en cada ciclo y aplica `TimeStopMin` y `FlatET` por reloj. Con el primer precio válido rige la fila anterior |
 | Había posición y la cuenta está plana, con la ejecución del stop o del target identificada | Registra el trade, cancela la orden sobrante y sigue con las reglas de §5 |
 | Posición inversa, de otra cantidad, o posición con el motor plano | Cancela las órdenes, cierra lo que haya en la cuenta + `LOCKED` (`ORDER_REJECTED`) |
 | Planos, con órdenes activas | Las cancela + `LOCKED` (`ORDER_REJECTED`) |
 | Entrada enviada antes del corte sin confirmar | Cancela la orden, cierra si se ejecutó + `LOCKED` (`DISCONNECTED`) |
-| **Cualquier otra combinación**: falta el stop o el target, precio distinto al del motor, órdenes duplicadas, precio fuera del bracket, cuenta plana sin ejecución identificada | Cancela las órdenes, cierra lo que haya + `LOCKED` (`DISCONNECTED`) |
+| **Cualquier otra combinación**: falta el stop o el target, precio distinto al del motor, órdenes duplicadas, precio válido fuera del bracket, cuenta plana sin ejecución identificada | Cancela las órdenes, cierra lo que haya + `LOCKED` (`DISCONNECTED`) |
 
-**Cierre seguro.** Se pide cancelar las órdenes activas y se espera a que cada una quede en estado terminal; recién ahí se lee la posición de la cuenta y se cierra solo ese lado y cantidad. Con una orden sin estado terminal no se envía el cierre: se vuelve a consultar con la espera creciente de las salidas y, agotada, `state_detail` pide FLATTEN por ATI. Si el enlace cae con las protecciones ya canceladas, el cierre es lo primero que se ejecuta al volver el de órdenes, sin esperar los 15 s. Una entrada que se llena después del `LOCKED` se cierra igual.
+**Cierre seguro.** Se pide cancelar las órdenes activas y se espera a que cada una quede en estado terminal; recién ahí se lee la posición de la cuenta y se cierra solo ese lado y cantidad. Con una orden sin estado terminal no se envía el cierre: se vuelve a consultar con la espera creciente de las salidas. La cancelación y el cierre comparten un único presupuesto de reintentos (48 s en total); agotado, la estrategia no envía más órdenes y `state_detail` pide FLATTEN por ATI. A las 15:50 ET, una verificación en curso pasa directo al cierre seguro, sin esperar el resto del plazo. Si el enlace cae con las protecciones ya canceladas, el cierre es lo primero que se ejecuta al volver el de órdenes, sin esperar los 15 s. Una entrada que se llena después del `LOCKED` se cierra igual.
 
-**Vivo.** Retomar el trade queda deshabilitado (cierra + `LOCKED`) hasta comprobar con el bróker real qué pasa con el stop y el target con NT8 desconectado (`docs/adr/0011`, prueba 9).
+**Vivo.** Tras una caída del enlace de órdenes, retomar el trade queda deshabilitado (cierra + `LOCKED`) hasta comprobar con el bróker real qué pasa con el stop y el target con NT8 desconectado (`docs/adr/0011`, prueba 9). Un corte solo de datos, sin caída de órdenes, mantiene el trade.
 
 **Cuándo termina el día:**
-- Las velas no se completan antes de `LastEntryET` ⇒ `DONE` (`WINDOW_CLOSED`, `state_detail` = "Velas del corte sin recuperar"), sin bloqueo.
+- Las velas no se completan antes de `LastEntryET` ⇒ `DONE` (`WINDOW_CLOSED`, `state_detail` = "Velas del corte sin recuperar"), sin bloqueo; con un trade abierto, al quedar plano: hasta entonces sigue `IN_POSITION` con toda la gestión de §6 y RiskGuard.
 - Tercer corte iniciado entre 09:30 y `LastEntryET` del mismo día ET ⇒ `LOCKED` (`DISCONNECTED`); con un trade retomado, al quedar plano. El `CORTE` inicial no cuenta y el contador se pierde si NT8 reinicia.
 - Fuera de esa ventana, un corte sin posición ni órdenes nunca bloquea por su duración.
 
-La recuperación nunca levanta un `LOCKED` ni un `DONE`. Tras un reinicio de NT8 rige §1: el estado sale de `day_state.json` y una posición abierta se cierra. Cada corte deja en el log inicio, fin, signo que lo disparó y resultado.
+La recuperación nunca levanta un `LOCKED` ni un `DONE`. Tras un reinicio de NT8 rigen §1 y §7: el estado sale de `day_state.json` y una posición abierta se cierra. Cada corte deja en el log inicio, fin, signo que lo disparó y resultado.
 
 En un trade retomado, MAE y MFE salen de los ticks recibidos, las velas de 1 min recuperadas y el precio de salida; si las velas no llegaron, se calculan con lo disponible y se avisa en el log. El slippage usa el precio real de ejecución.
 
