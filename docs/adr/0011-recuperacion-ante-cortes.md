@@ -20,7 +20,7 @@ La regla completa está en `docs/02` §7.1 y `docs/03` §4.
 
 Se mantiene `KeepRunning`: `Recalculate` recrea el motor. El estado inicial del enlace es `CORTE`, así que un enlace ya caído al arrancar pausa y verifica en lugar de bloquear.
 
-**Precisión de la decisión 4:** el heartbeat no dice si la estrategia está verificando, así que el plazo de 60 s de la verificación con posición lo aplica la propia estrategia, que cierra y bloquea. El RPA hace FLATTEN si la posición sigue abierta 120 s después de ese bloqueo: la estrategia puede tardar cerca de 80 s en agotar sus reintentos y dos cierres a la vez pueden abrir una inversa. No cambia `bus_schema/`.
+**Precisión de la decisión 4:** el heartbeat no dice si la estrategia está verificando, así que el plazo de 60 s de la verificación con posición lo aplica la propia estrategia, que cierra y bloquea. El RPA hace FLATTEN si la posición sigue abierta 120 s, contados como dice `docs/03` §4: la estrategia puede tardar cerca de 80 s en agotar sus reintentos y dos cierres a la vez pueden abrir una inversa. No cambia `bus_schema/`.
 
 ## Alternativas consideradas
 | Alternativa | Pros | Contras |

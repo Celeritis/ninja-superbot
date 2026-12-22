@@ -88,7 +88,7 @@ El estado del enlace se lleva aparte de la máquina de §8. Solo se envían entr
 
 ```
 CORTE ⇄ VERIFICANDO → OK → CORTE
-             └─ la cuenta contradice al motor, o vence el plazo → LOCKED
+             └─ la cuenta contradice al motor, o vence el plazo con posición o entrada pendiente → LOCKED
 ```
 
 **Entrada en `CORTE`.** Es el estado inicial al pasar a tiempo real. Desde `OK` lo dispara cualquiera de estos signos, evaluados por reloj y otra vez justo antes de enviar cada entrada:
@@ -129,7 +129,7 @@ Los pasos 1 y 2 dependen solo del enlace de **órdenes** y empiezan a los 15 s d
 | Entrada enviada antes del corte sin confirmar | Cancela la orden, cierra si se ejecutó + `LOCKED` (`DISCONNECTED`) |
 | **Cualquier otra combinación**: falta el stop o el target, precio distinto al del motor, órdenes duplicadas, precio válido fuera del bracket, cuenta plana sin ejecución identificada | Cancela las órdenes, cierra lo que haya + `LOCKED` (`DISCONNECTED`) |
 
-**Cierre seguro.** Se pide cancelar las órdenes activas y se espera a que cada una quede en estado terminal; recién ahí se lee la posición de la cuenta y se cierra solo ese lado y cantidad. Con una orden sin estado terminal no se envía el cierre: se vuelve a consultar con la espera creciente de las salidas. La cancelación y el cierre comparten un único presupuesto de reintentos (48 s en total); agotado, la estrategia no envía más órdenes y `state_detail` pide FLATTEN por ATI. A las 15:50 ET, una verificación en curso pasa directo al cierre seguro, sin esperar el resto del plazo. Si el enlace cae con las protecciones ya canceladas, el cierre es lo primero que se ejecuta al volver el de órdenes, sin esperar los 15 s. Una entrada que se llena después del `LOCKED` se cierra igual.
+**Cierre seguro.** Se pide cancelar las órdenes activas y se espera a que cada una quede en estado terminal; recién ahí se lee la posición de la cuenta y se cierra solo ese lado y cantidad. Con una orden sin estado terminal no se envía el cierre: se vuelve a consultar con la espera creciente de las salidas. La cancelación y el cierre comparten un único presupuesto de reintentos (48 s en total, que se pausan sin reiniciarse si cae el enlace); agotado, la estrategia no envía más órdenes y `state_detail` pide FLATTEN por ATI. A las 15:50 ET, una verificación en curso pasa directo al cierre seguro, sin esperar el resto del plazo. Si el enlace cae con las protecciones ya canceladas, el cierre es lo primero que se ejecuta al volver el de órdenes, sin esperar los 15 s. Una entrada que se llena después del `LOCKED` se cierra igual.
 
 **Vivo.** Tras una caída del enlace de órdenes, retomar el trade queda deshabilitado (cierra + `LOCKED`) hasta comprobar con el bróker real qué pasa con el stop y el target con NT8 desconectado (`docs/adr/0011`, prueba 9). Un corte solo de datos, sin caída de órdenes, mantiene el trade.
 
@@ -142,7 +142,7 @@ La recuperación nunca levanta un `LOCKED` ni un `DONE`. Tras un reinicio de NT8
 
 En un trade retomado, MAE y MFE salen de los ticks recibidos, las velas de 1 min recuperadas y el precio de salida; si las velas no llegaron, se calculan con lo disponible y se avisa en el log. El slippage usa el precio real de ejecución.
 
-Constantes provisionales, a calibrar con los cortes que registre F3; cambiarlas requiere aprobación: 90 s, 30 s, 15 s, 10 s, 60 s y 3 cortes.
+Constantes provisionales, a calibrar con los cortes que registre F3; cambiarlas requiere aprobación: 90 s, 30 s, 15 s, 10 s, 60 s y 3 cortes. Los 48 s de reintentos y los 120 s del watchdog (`docs/03` §4) se cambian juntos.
 
 ## 8. Máquina de estados
 ```
