@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Celeritis/ninja-superbot/bus_schema/day_state.schema.json",
+  "version": "1.3.0",
+  "title": "day_state.json",
+  "description": "core → NT. Estado del día y de la semana ET reconstruido desde PostgreSQL, para que un reinicio de NT8 no devuelva el cupo ni borre bloqueos (docs/02 §1, docs/04 §2, docs/adr/0010). Escritura atómica .tmp → rename. No lo escribe el RPA.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ts",
+    "date_et",
+    "complete",
+    "incomplete_reason",
+    "lock_reason",
+    "sim",
+    "live",
+    "version"
+  ],
+  "properties": {
+    "ts": {
+      "description": "Instante UTC (sufijo Z) tomado ANTES de listar el bus y de abrir la lectura de la base: el estado incluye todo lo archivado hasta ts. NT solo acepta un ts posterior al momento en que vio el bus sin lotes pendientes de signals/trades.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+    },
+    "date_et": {
+      "description": "Día ET (America/New_York) al que corresponde el estado. NT rechaza un día distinto del de sesión.",
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "complete": {
+      "description": "false si el core no puede garantizar el estado: lotes de signals o trades pendientes en bus/, o lotes de la semana ET en bus/rejected/. NT no opera con false.",
+      "type": "boolean"
+    },
+    "incomplete_reason": {
+      "description": "Motivo legible si complete = false; null si es true. Sin rutas ni datos de cuenta.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "lock_reason": {
+      "description": "Bloqueo vigente más grave (EQUITY_FLOOR > WEEKLY_LOSS > DAILY_LOSS > ORDER_REJECTED, DISCONNECTED), o null. DAILY_LOSS, ORDER_REJECTED y DISCONNECTED valen para date_et; WEEKLY_LOSS, hasta el lunes ET; EQUITY_FLOOR, hasta un RISK_ACK. null no levanta un bloqueo que NT tenga en memoria. MANUAL_LOCK no figura: NT relee control.json. Vale para sim y live (heartbeat no lleva run_mode).",
+      "enum": [
+        null,
+        "DAILY_LOSS",
+        "WEEKLY_LOSS",
+        "EQUITY_FLOOR",
+        "ORDER_REJECTED",
+        "DISCONNECTED"
+      ]
+    },
+    "sim": {
+      "description": "Estado de las filas con run_mode = sim.",
+      "$ref": "#/$defs/run"
+    },
+    "live": {
+      "description": "Estado de las filas con run_mode = live.",
+      "$ref": "#/$defs/run"
+    },
+    "version": {
+      "description": "Versión semver del contrato con la que se escribió el archivo. El consumidor rechaza un major distinto.",
+      "type": "string",
+      "pattern": "^1\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+    }
+  },
+  "if": {
+    "properties": {
+      "complete": {
+        "const": true
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "incomplete_reason": {
+        "type": "null"
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "incomplete_reason": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "long_taken",
+        "short_taken",
+        "unresolved_today",
+        "winner",
+        "realized_pnl_usd",
+        "week_pnl_before_today_usd"
+      ],
+      "properties": {
+        "long_taken": {
+          "description": "Señales LONG con taken = true en date_et.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "short_taken": {
+          "description": "Señales SHORT con taken = true en date_et.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "unresolved_today": {
+          "description": "Señales con taken = true en date_et sin trade cerrado registrado. No supera long_taken + short_taken (lo valida el consumidor).",
+          "type": "integer",
+          "minimum": 0
+        },
+        "winner": {
+          "description": "true si algún trade de date_et tiene PnL neto > 0 (docs/02 §5).",
+          "type": "boolean"
+        },
+        "realized_pnl_usd": {
+          "description": "PnL neto realizado de date_et en USD. No incluye los trades sin cierre.",
+          "type": "number"
+        },
+        "week_pnl_before_today_usd": {
+          "description": "PnL neto en USD desde el lunes ET hasta el día anterior a date_et. Cada señal tomada sin trade cerrado cuenta como −1R = stop_pts × 5 USD, sin comisiones ni slippage.",
+          "type": "number"
+        }
+      },
+      "description": "Estado de un run_mode. NT lee solo el suyo."
+    }
+  }
+}

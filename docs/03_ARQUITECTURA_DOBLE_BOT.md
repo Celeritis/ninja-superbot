@@ -1,5 +1,7 @@
-# 03 · Arquitectura del doble bot — v0.7
+# 03 · Arquitectura del doble bot — v0.8
 
+> **Cambios v0.8:** contrato v1.3.0: suma `day_state.json` (core → NT), el estado del día y de la semana que NT8 aplica antes de permitir entradas; el heartbeat se escribe también en cada cambio de estado; Playback usa un bus propio (§3). Ver `docs/adr/0010`.
+>
 > **Cambios v0.7:** `control.json` presente pero inválido ⇒ la estrategia aplica `LOCK` (fail-safe, motivo `MANUAL_LOCK`); `RESUME` solo levanta `MANUAL_LOCK` (§4). Sin cambio de contrato. Ver `docs/adr/0008`.
 >
 > **Cambios v0.6:** contrato v1.2.0: suma `bus_schema/api_event.schema.json`, el cuerpo de `POST /api/events` (RPA → core por HTTP, no es un archivo del bus). Token local en Credential Manager (§5). Ver `docs/adr/0007`.
@@ -48,16 +50,19 @@ Escritura atómica: `archivo.tmp` → rename. Todo `ts` en UTC ISO-8601.
 | Archivo | Dirección | Campos |
 |---|---|---|
 | `day_config.json` | RPA → NT | `date_et, mode, instrument, news_block_windows[], daily_loss_usd, weekly_loss_usd, equity_floor_usd, version` |
+| `day_state.json` | core → NT | `ts, date_et, complete, incomplete_reason, lock_reason, sim{}, live{}, version`; cada bloque: `long_taken, short_taken, unresolved_today, winner, realized_pnl_usd, week_pnl_before_today_usd` |
 | `control.json` | RPA → NT | `cmd: LOCK\|RESUME, issued_ts, nonce` |
-| `heartbeat.json` | NT → RPA (10 s) | `ts, state, position, avg_px, daily_pnl, connected, strategy_version, state_reason, state_detail` |
+| `heartbeat.json` | NT → RPA (10 s y cada cambio de `state`/`state_reason`) | `ts, state, position, avg_px, daily_pnl, connected, strategy_version, state_reason, state_detail` |
 | `trades_<ts>.csv` | NT → core | `trade_uuid, signal_id, side, entry_ts, entry_px, exit_ts, exit_px, stop_px, target_px, r_pts, mae, mfe, slippage_ticks, fees, exit_reason, run_mode, strategy_version` |
 | `signals_<ts>.csv` | NT → core | `signal_id, ts, direction, taken, reject_reason, filters_json, run_mode, strategy_version` |
 | `bars_1m_<ts>.csv` | NT → core | `instrument, ts, o, h, l, c, v` |
 
-Los JSON Schemas viven en `/bus_schema` y son la fuente de verdad (contrato **v1.2.0**; `api_event.schema.json` describe `POST /api/events`, `docs/04` §4). Convenciones clave:
+Los JSON Schemas viven en `/bus_schema` y son la fuente de verdad (contrato **v1.3.0**; `api_event.schema.json` describe `POST /api/events`, `docs/04` §4). Convenciones clave:
 - `ts` solo con sufijo `Z` y como máximo milisegundos (`2027-01-12T14:30:00.250Z`). `bars_1m.ts` = **inicio** de la vela (NT8 sella al cierre ⇒ el productor resta 1 min). `signals.ts` = cierre de la vela 5m de la señal.
 - `instrument` = nombre NT8 (`MES 03-27`). `signal_id` y `trade_uuid` = UUID v4. `strategy_version` = semver.
 - `day_config.version` = versión semver del contrato; NT rechaza un major distinto.
+- `day_state.json`: lo escribe solo el core (`docs/04` §2) y lo lee solo NT (`docs/02` §1). `complete = false` ⇒ NT no opera.
+- **Playback usa un `BusDirectory` propio**, distinto del de sim/vivo: sus filas llevan `run_mode = sim` y, en el bus real, se sumarían al cupo y a la semana. El core de sim/vivo no debe ingerir ese directorio.
 - `state_reason`: null salvo `state ∈ {DONE, LOCKED}`; enum en `bus_schema/heartbeat.schema.json`. `state_detail`: texto ≤ 200 caracteres, o null (obligatorio null si `state_reason` es null).
 - `daily_pnl` en USD neto, realizado + no realizado; `mae`/`mfe` en puntos.
 - CSV: UTF-8 sin BOM, `,`, punto decimal, encabezado en el orden de la tabla, vacío = `null`; `filters_json` como JSON entre comillas.
