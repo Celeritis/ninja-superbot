@@ -62,6 +62,9 @@ type Ingester struct {
 	SweepInterval time.Duration
 	Debounce      time.Duration
 	Now           func() time.Time
+	// OnBatch se llama tras archivar o rechazar un lote de signals o trades
+	// (day_state.json, docs/04 §2). No debe bloquear. Puede ser nil.
+	OnBatch func()
 
 	warned  map[string]time.Time // archivos pendientes ya avisados (por modtime)
 	dcHash  [32]byte             // último day_config.json aplicado
@@ -195,6 +198,7 @@ func (in *Ingester) processFile(ctx context.Context, f pendingFile, st *Stats) e
 				return mvErr
 			}
 			st.Archived++
+			in.notifyBatch(f.kind)
 			if res.Updated > 0 && (f.kind == KindTrades || f.kind == KindSignals) {
 				// Reescritura de histórico: queda traza de auditoría.
 				if err := in.Store.RecordEvent(ctx, SystemEvent{
@@ -222,6 +226,12 @@ func (in *Ingester) processFile(ctx context.Context, f pendingFile, st *Stats) e
 	}
 }
 
+func (in *Ingester) notifyBatch(k Kind) {
+	if in.OnBatch != nil && (k == KindSignals || k == KindTrades) {
+		in.OnBatch()
+	}
+}
+
 func (in *Ingester) rejectFile(ctx context.Context, f pendingFile, inv *ErrInvalid, hash [32]byte, st *Stats) error {
 	payload := map[string]any{"file": f.name, "kind": string(f.kind), "errors": inv.Errors}
 	if f.kind == KindDayConfig {
@@ -233,6 +243,7 @@ func (in *Ingester) rejectFile(ctx context.Context, f pendingFile, inv *ErrInval
 			return err
 		}
 		payload["moved_to"] = dst
+		in.notifyBatch(f.kind)
 	}
 	st.Rejected++
 	in.Log.Warn("rechazado", "file", f.name, "err", inv)

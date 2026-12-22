@@ -5,6 +5,7 @@
 //
 //	superbot-core [flags]                 servicio: ingesta + /api/events + /api/live
 //	superbot-core token init|rotate       crea o rota el token de /api/events
+//	superbot-core risk ack [flags]        levanta EQUITY_FLOOR tras la revisión
 package main
 
 import (
@@ -17,9 +18,11 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/Celeritis/ninja-superbot/core/internal/api"
 	"github.com/Celeritis/ninja-superbot/core/internal/config"
+	"github.com/Celeritis/ninja-superbot/core/internal/daystate"
 	"github.com/Celeritis/ninja-superbot/core/internal/db"
 	"github.com/Celeritis/ninja-superbot/core/internal/ingest"
 	"github.com/Celeritis/ninja-superbot/core/internal/live"
@@ -29,9 +32,12 @@ import (
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	var err error
-	if len(os.Args) > 1 && os.Args[1] == "token" {
+	switch {
+	case len(os.Args) > 1 && os.Args[1] == "token":
 		err = tokenCmd(os.Args[2:], token.CredMan{})
-	} else {
+	case len(os.Args) > 1 && os.Args[1] == "risk":
+		err = riskCmd(os.Args[2:])
+	default:
 		err = run(log)
 	}
 	if err != nil {
@@ -69,6 +75,39 @@ func tokenCmd(args []string, store token.Store) error {
 	}
 }
 
+// riskCmd: "risk ack" levanta EQUITY_FLOOR (docs/04 §2). Usa la misma
+// configuración que el servicio.
+func riskCmd(args []string) error {
+	if len(args) == 0 || args[0] != "ack" {
+		return errors.New("uso: superbot-core risk ack [flags]")
+	}
+	cfg, err := config.Load(args[1:], os.Getenv)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	reg, err := ingest.LoadRegistry(cfg.SchemaDir)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	store, err := db.Open(ctx, cfg.PGURL)
+	if err != nil {
+		return fmt.Errorf("postgres: %w", err)
+	}
+	defer store.Close()
+	acked, err := daystate.Ack(ctx, cfg.BusDir, reg, store, time.Now())
+	if err != nil {
+		return err
+	}
+	if acked {
+		fmt.Println("EQUITY_FLOOR levantado (RISK_ACK registrado): ya podés habilitar la estrategia en NT8")
+	} else {
+		fmt.Println("no hay un EQUITY_FLOOR vigente en la base: no se registró nada. Si NT8 lo informó con el core apagado, arrancá el core y repetí el comando")
+	}
+	return nil
+}
+
 func run(log *slog.Logger) error {
 	cfg, err := config.Load(os.Args[1:], os.Getenv)
 	if err != nil {
@@ -99,6 +138,7 @@ func run(log *slog.Logger) error {
 
 	log.Info("superbot-core iniciado", "bus", cfg.BusDir, "schemas", cfg.SchemaDir,
 		"contrato", reg.Version(ingest.KindAPIEvent), "sweep", cfg.SweepInterval.String(), "listen", cfg.Listen)
+	day := daystate.New(cfg.BusDir, reg, store, log.With("component", "core.daystate"))
 	in := &ingest.Ingester{
 		BusDir:        cfg.BusDir,
 		Registry:      reg,
@@ -106,13 +146,16 @@ func run(log *slog.Logger) error {
 		Log:           log.With("component", "core.ingest"),
 		SweepInterval: cfg.SweepInterval,
 		Debounce:      cfg.Debounce,
+		OnBatch:       day.Notify,
 	}
 	mon := &live.Monitor{
 		Path:     filepath.Join(cfg.BusDir, "heartbeat.json"),
 		Registry: reg,
 		Store:    store,
 		Log:      log.With("component", "core.live"),
+		OnReason: day.Notify,
 	}
+	day.Sync = mon.Sync
 	srv := &api.Server{
 		Addr:     cfg.Listen,
 		Verifier: verifier,
@@ -121,7 +164,7 @@ func run(log *slog.Logger) error {
 		Live:     mon,
 		Log:      log.With("component", "core.api"),
 	}
-	return runAll(ctx, in.Run, mon.Run, srv.Run)
+	return runAll(ctx, in.Run, mon.Run, day.Run, srv.Run)
 }
 
 // runAll corre las tareas hasta que ctx termine o una falle; en ese caso
