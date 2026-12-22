@@ -1,5 +1,7 @@
-# 04 · Capa de datos y análisis — v0.7
+# 04 · Capa de datos y análisis — v0.8
 
+> **Cambios v0.8:** el core publica `bus/day_state.json` (contrato v1.3.0, §2) y suma `superbot-core risk ack` para levantar `EQUITY_FLOOR`. Sin migración. Ver `docs/adr/0010`.
+>
 > **Cambios v0.7:** API local (§4): `POST /api/events` con token en Credential Manager, sobre `bus_schema/api_event.schema.json` (contrato v1.2.0) y `DAY_CONFIG` ⇒ `sessions`; `GET /api/live` por SSE sin token; la vuelta a `state_reason = null` reinicia la deduplicación (§2). Ver `docs/adr/0007`.
 >
 > **Cambios v0.6:** el core registra en `system_events` cada cambio de `heartbeat.state_reason` (contrato v1.1.0). Ver `docs/adr/0006`.
@@ -52,6 +54,13 @@ Implementado en `db/migrations/0001_init.up.sql` (fuente de verdad del DDL). Enu
 - `instruments`: alta automática solo para MES (`tick_size` 0.25, `tick_value` 1.25 USD, `expiry` = 3.er viernes del mes del símbolo). Ver `docs/adr/0005`.
 - Backtests del Strategy Analyzer: exportar CSV ⇒ importar con `run_mode='backtest'`.
 - `heartbeat.json` no se persiste fila por fila: cuando `state_reason` cambia a un valor no nulo, Go inserta en `system_events` (`ts = heartbeat.ts`, `component='nt8'`, `code=state_reason`, `message=state_detail` o el código si es null, `payload` = heartbeat completo). `level`: `CRITICAL` para `EQUITY_FLOOR`; `ERROR` para `CONFIG_INVALID`, `ORDER_REJECTED`, `DISCONNECTED`; `WARN` para el resto de `LOCKED`; `INFO` para el resto de `DONE`. Deduplicación: mientras el proceso corre, compara con el último `state_reason` observado en el mismo día ET; la vuelta a `null` observada reinicia la comparación, así `MANUAL_LOCK` → `RESUME` → `MANUAL_LOCK` deja dos filas. Sin estado en memoria para ese día (arranque del core o día ET nuevo), compara con el último evento `component='nt8'` del día ET en la base y no inserta si el `code` es igual (sin duplicados tras reinicios). La vuelta a `null` no genera fila; la registra el RPA por `/api/events`. Un `heartbeat.json` inválido no reemplaza al último válido y deja un único `system_events` (`core.live`, `HEARTBEAT_INVALID`, `ERROR`) por racha de archivos inválidos.
+- **`day_state.json` (core → NT):** se reescribe (tmp → rename) al arrancar, tras cada lote de `signals`/`trades`, ante cada `state_reason` registrado y cada 5 s. `ts` se toma antes de listar `bus/`, después `bus/rejected/` y por último una única lectura consistente de la base; si PostgreSQL no responde no se reescribe y el `ts` envejece.
+  - Por `run_mode` (`sim`, `live`): `long_taken`/`short_taken` = `signals` con `taken` del día ET; `unresolved_today` = las que no tienen fila en `trades`; `winner` y `realized_pnl_usd` salen de `trades.pnl_net`, con el día de `signals.session_date`.
+  - `week_pnl_before_today_usd`: suma de `pnl_net` desde el lunes ET hasta ayer; cada señal tomada sin trade resta 1R = `filters.stop_pts` × `tick_value / tick_size` (5 USD por punto en MES).
+  - `lock_reason`: el más grave de los eventos `component='nt8'` vigentes: `DAILY_LOSS`, `ORDER_REJECTED` y `DISCONNECTED` del día ET; `WEEKLY_LOSS` desde el lunes ET; `EQUITY_FLOOR` posterior al último `RISK_ACK`, sin límite de antigüedad.
+  - `complete = false` si quedan lotes de `signals`/`trades` en `bus/`, o si hay en `bus/rejected/` alguno de la semana ET (por el sello del nombre, también en `<nombre>.1.csv`; sin sello cuenta siempre). Se resuelve corrigiendo y reingestando el lote, o retirándolo a mano de la carpeta tras revisarlo; lo mismo para un trade que queda en `bus/` sin su señal. Un lote de hoy se retira recién terminado el día ET: antes devolvería cupo.
+- `EQUITY_FLOOR` tiene su propia deduplicación, contra la base: una sola fila hasta el próximo `RISK_ACK`, sin importar el día ni los reinicios del core. Así no se renueva a medianoche y un bloqueo posterior al ack siempre queda registrado.
+- `superbot-core risk ack`: exige la estrategia deshabilitada (si hay un heartbeat de menos de 60 s con `EQUITY_FLOOR`, falla y lo dice). Registra `system_events` (`component='core.risk'`, `code='RISK_ACK'`, `WARN`) y levanta `EQUITY_FLOOR`. Es manual, tras la revisión que pide `docs/02` §7. No levanta los demás bloqueos; si el equity sigue bajo el piso, NT8 vuelve a bloquear.
 - Señales rechazadas se guardan siempre (permiten simular filtros alternativos sin NT8).
 
 ## 3. Noticias
