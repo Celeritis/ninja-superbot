@@ -1,4 +1,6 @@
-# 02 · Estrategia ORB + VWAP — Especificación v0.7
+# 02 · Estrategia ORB + VWAP — Especificación v0.8
+
+> **Cambios v0.8:** recuperación ante cortes (§7.1): un corte pausa y se verifica la cuenta, las órdenes y las velas antes de volver a operar, en lugar de bloquear el día; `day_state.json` y un `day_config.json` ausente se esperan hasta `LastEntryET` (§1). Sin cambios de valores en §9; las constantes nuevas de §7.1 son provisionales. Ver `docs/adr/0011`.
 
 > **Cambios v0.7:** en sim/vivo el estado del día y de la semana se recupera de `day_state.json` antes de permitir entradas (§1); posición abierta al arrancar ⇒ cierre y `LOCKED`, y duración de cada bloqueo (§7); una señal que no se pudo escribir no se opera (§5). Sin cambios de valores en §9. Ver `docs/adr/0010`.
 
@@ -18,20 +20,21 @@ Leer `day_config.json`:
 - `mode`: `TRADE` / `NO_TRADE`. FOMC ⇒ `NO_TRADE`.
 - `news_block_windows`: lista de ventanas ET del día, p. ej. `["09:58-10:05"]`. La arma el core a partir de `econ_events` (eventos de impacto alto dentro de 9:45–11:00 ET). Lista vacía = sin bloqueos.
 
-**Configuración inválida ⇒ día sin operar (fail-closed).** Si `day_config.json` existe pero no se puede leer, no es JSON válido, no cumple `bus_schema/day_config.schema.json` trae un major de `version` distinto o un `date_et` distinto del día de sesión ET actual (archivo viejo), o si alguna ventana de noticias (de `day_config` o del parámetro `NewsBlockWindows` cuando se usa) tiene formato inválido, inicio ≥ fin o se solapa con otra, la estrategia pasa a `DONE` desde `PRE_MARKET` y no abre entradas en todo el día. El motivo se publica en `heartbeat.state_reason = CONFIG_INVALID` con el detalle en `state_detail` (contrato v1.1.0) y en el log de NT8. Con `NewsBlockSource = DayConfig` (sim/vivo), un `day_config.json` **ausente** también pasa a `DONE` + `CONFIG_INVALID` (así no se pierde un `NO_TRADE` de FOMC si el RPA no llegó a escribirlo); el directorio del bus inexistente cuenta como configuración inválida. No hay reintento (salvo hasta 3 reintentos de I/O de 50 ms si el archivo está en uso por el rename del RPA, `docs/adr/0008`) ni valor por defecto de reemplazo: una configuración presente pero rota nunca habilita operar.
+**Configuración inválida ⇒ día sin operar (fail-closed).** Si `day_config.json` existe pero no se puede leer, no es JSON válido, no cumple `bus_schema/day_config.schema.json` trae un major de `version` distinto o un `date_et` distinto del día de sesión ET actual (archivo viejo), o si alguna ventana de noticias (de `day_config` o del parámetro `NewsBlockWindows` cuando se usa) tiene formato inválido, inicio ≥ fin o se solapa con otra, la estrategia pasa a `DONE` desde `PRE_MARKET` y no abre entradas en todo el día. El motivo se publica en `heartbeat.state_reason = CONFIG_INVALID` con el detalle en `state_detail` (contrato v1.1.0) y en el log de NT8. Con `NewsBlockSource = DayConfig` (sim/vivo), un `day_config.json` **ausente** a las 09:30 ET no anula el día de inmediato: se vuelve a buscar cada 5 s, sin enviar entradas, hasta `LastEntryET`; si para entonces no apareció ⇒ `DONE` + `CONFIG_INVALID` (así no se pierde un `NO_TRADE` de FOMC si el RPA no llegó a escribirlo); el directorio del bus inexistente cuenta como configuración inválida. Un archivo inválido no se reintenta (salvo hasta 3 reintentos de I/O de 50 ms si el archivo está en uso por el rename del RPA, `docs/adr/0008`) ni valor por defecto de reemplazo: una configuración presente pero rota nunca habilita operar.
 
 **Estado del día (`day_state.json`, solo sim/vivo).** Lo exige el tipo de cuenta, no un parámetro: toda cuenta que no sea backtest ni Playback lee el estado que publica el core al pasar a tiempo real y a las 09:30 ET de cada día. En esas cuentas, `NewsBlockSource = Manual` ⇒ `CONFIG_INVALID`. Hasta aplicar el estado no se envían entradas.
 1. Escribe sus lotes pendientes y espera a que no queden `signals_*.csv` ni `trades_*.csv` en el bus.
 2. Acepta solo un archivo con `ts` posterior a ese momento, `date_et` del día de sesión y `complete = true`. Si falta, está en uso o no cumple alguna de esas condiciones, sigue esperando.
-3. Si pasan 120 s sin lograrlo ⇒ `DONE` + `CONFIG_INVALID`, con el motivo en `state_detail`. El plazo corre desde las 09:30 ET, o desde el arranque si es posterior; antes de las 09:30 solo reintenta. Un archivo que no cumple `bus_schema/day_state.schema.json` o con otro major de `version` pasa a ese estado sin esperar.
+3. Espera hasta `LastEntryET`, sin enviar entradas; mientras tanto el OR, el VWAP y los niveles se siguen calculando y `state` queda en `PRE_MARKET`; al aplicar los archivos se recorren los estados de §8 con el OR ya calculado. Si llega a esa hora sin lograrlo ⇒ `DONE` + `CONFIG_INVALID`, con el motivo en `state_detail`. A los 120 s de espera desde las 09:30 ET (o desde el arranque, si es posterior) deja un aviso en el log de NT8. Un archivo que no cumple `bus_schema/day_state.schema.json` o con otro major de `version` pasa a ese estado sin esperar.
 4. El estado leído **solo endurece** el que haya en memoria: se queda con el bloqueo más grave, el máximo de cada contador y el menor PnL realizado del día; `lock_reason = null` no levanta un `LOCKED` ni un `DONE`. El PnL semanal previo es el del core. Luego aplica la primera condición que se cumpla: `lock_reason` no null ⇒ `LOCKED` con ese motivo; `unresolved_today > 0` sin un trade abierto propio ⇒ `LOCKED` (`ORDER_REJECTED`); `winner` ⇒ `DONE` (`WINNER`); cupo o ambas direcciones usadas ⇒ `DONE` (`MAX_TRADES`). Al final vuelve a evaluar RiskGuard.
+5. Si el estado o `day_config` llegan después de las 09:30 ET, solo valen las velas de 5 min que cierran después de aplicarlos: no se persigue una señal anterior.
 
 El día de sesión cambia por reloj ET (00:00), antes de emitir el heartbeat, y no con la primera vela: un heartbeat del día nuevo nunca lleva un bloqueo vencido del anterior.
 
 Backtest y Playback no leen `day_state.json`: la semana se acumula en el motor. Playback usa un `BusDirectory` propio (`docs/03` §3).
 
 ## 2. Opening Range
-- Velas 5 min de 9:30 a 9:45 ET (3 velas) ⇒ ORH, ORL, ORmid, ORw. El OR se cierra con la vela que cierra 09:45 **antes** de evaluar señal con esa misma vela; la primera señal posible es la de 09:50. Si falta una de las 3 velas ⇒ `DONE` (`FILTER_FAIL`).
+- Velas 5 min de 9:30 a 9:45 ET (3 velas) ⇒ ORH, ORL, ORmid, ORw. El OR se cierra con la vela que cierra 09:45 **antes** de evaluar señal con esa misma vela; la primera señal posible es la de 09:50. Si falta una de las 3 velas ⇒ `DONE` (`FILTER_FAIL`), salvo que falte por un corte: ahí el veredicto espera a la verificación de §7.1.
 
 ## 3. Filtros (todos deben pasar)
 | Filtro | Regla | Parámetro |
@@ -73,12 +76,72 @@ Variante B: trailing por VWAP en lugar de target fijo.
 - Pérdida diaria máx. $50 ⇒ `LOCKED`.
 - Pérdida semanal máx. $100 ⇒ `LOCKED` hasta lunes.
 - Equity < $350 ⇒ `LOCKED` (motivo `EQUITY_FLOOR`), apagado total y revisión.
-- Orden rechazada / desconexión de datos ⇒ flatten + `LOCKED`. El "Conectando" que NT8 informa al activar la estrategia, antes de la primera conexión, no cuenta como desconexión; un enlace caído, sí.
+- Orden rechazada ⇒ flatten + `LOCKED` (`ORDER_REJECTED`). Un corte de conexión o de datos sigue §7.1: solo bloquea (`DISCONNECTED`) si la verificación al volver falla.
 - Un reinicio de NT8 no levanta bloqueos (§1): `DAILY_LOSS`, `ORDER_REJECTED` y `DISCONNECTED` duran el día ET; `WEEKLY_LOSS`, hasta el lunes; `EQUITY_FLOOR`, hasta que René corra `superbot-core risk ack` tras la revisión, con la estrategia deshabilitada, y la vuelva a habilitar; `MANUAL_LOCK`, hasta un `RESUME`.
-- Posición abierta en la cuenta al arrancar ⇒ se cierra a mercado (`StartBehavior = WaitUntilFlatSynchronizeAccount`) y el día queda `LOCKED` (`ORDER_REJECTED`). Alcanza también a una posición manual en el mismo instrumento. Si a los 30 s la cuenta no quedó flat, reintenta con la espera creciente de las salidas; agotados los intentos, `state_detail` pide FLATTEN por ATI. Mientras tanto `heartbeat.position` informa la posición real de la cuenta.
-- Equity no finito o ≤ 0 = **desconocido** (p. ej. antes de conectar la cuenta): no se envían entradas y no se emite `EQUITY_FLOOR`; con posición abierta ⇒ flatten + `LOCKED` (`DISCONNECTED`). El piso se evalúa solo en tiempo real, conectado y con una lectura válida (en backtest, siempre).
+- Posición abierta en la cuenta al arrancar ⇒ se cierra a mercado (`StartBehavior = WaitUntilFlatSynchronizeAccount`) y el día queda `LOCKED` (`ORDER_REJECTED`). Alcanza también a una posición manual en el mismo instrumento. Si a los 30 s con el enlace de órdenes conectado la cuenta no quedó flat, reintenta con la espera creciente de las salidas; agotados los intentos, `state_detail` pide FLATTEN por ATI. Mientras tanto `heartbeat.position` informa la posición real de la cuenta.
+- Equity no finito o ≤ 0 = **desconocido** (p. ej. antes de conectar la cuenta): no se envían entradas y no se emite `EQUITY_FLOOR`; con posición abierta y el enlace en `OK` ⇒ flatten + `LOCKED` (`DISCONNECTED`). Durante un corte y su verificación esta regla queda suspendida (§7.1). El piso se evalúa solo en tiempo real, conectado y con una lectura válida (en backtest, siempre).
 - PnL semanal en sim/vivo = `week_pnl_before_today_usd` + PnL del día. Un trade sin cierre registrado cuenta como −1R.
 - `day_config` solo puede endurecer estos límites: pérdida diaria efectiva = `min(DailyLossUSD, daily_loss_usd)`, semanal = `min(WeeklyLossUSD, weekly_loss_usd)`, piso = `max(EquityFloorUSD, equity_floor_usd)`. Un monto más laxo que el parámetro se ignora.
+
+### 7.1 Cortes y recuperación (sim/vivo)
+El estado del enlace se lleva aparte de la máquina de §8. Solo se envían entradas con el enlace en `OK`. Se vuelve a operar por **evidencia**, no por la duración del corte. No aplica a backtest.
+
+```
+CORTE ⇄ VERIFICANDO → OK → CORTE
+             └─ la cuenta contradice al motor, o vence el plazo → LOCKED
+```
+
+**Entrada en `CORTE`.** Es el estado inicial al pasar a tiempo real. Desde `OK` lo dispara cualquiera de estos signos, evaluados por reloj y otra vez justo antes de enviar cada entrada:
+- órdenes o precios con un estado distinto de `Connected`;
+- feed mudo: más de 90 s sin una vela de 1 min entre 09:30 y 16:00 ET, según el calendario de la plantilla de sesión (el contador se reinicia al volver a `OK`);
+- más de 30 s sin que corra el temporizador de la estrategia (proceso o VM congelados), o una entrada por enviar con la hora real más de 30 s después del cierre de su vela de señal: esa entrada no se envía.
+
+**Durante el corte.** Con el enlace de órdenes caído no se envía ninguna orden. Una salida pedida en ese lapso (`LOCK`, 15:50, time stop) queda anotada y se ejecuta al terminar la comprobación de cuenta y órdenes. RiskGuard no se evalúa sin precio o equity válidos; se evalúa en la primera lectura válida.
+
+**Comprobaciones (`VERIFICANDO`)**, consultando la cuenta y no esperando eventos:
+1. **Cuenta:** la posición real de la cuenta en el instrumento coincide con el motor en lado y cantidad.
+2. **Órdenes:** sin posición, ninguna orden activa en el instrumento; con posición, exactamente un stop y un target activos, con el precio que tiene el motor.
+3. **Velas:** las de 1 min se vuelven a pedir al proveedor y **reemplazan** a las del corte, incluidas la primera y la última, que pueden estar incompletas. Desde las 09:30 ET no falta ningún minuto y el OR tiene sus 3 velas; de noche, la respuesta trae velas dentro del tramo cortado. Si faltan, se vuelven a pedir cada 10 s.
+
+Los pasos 1 y 2 dependen solo del enlace de **órdenes** y empiezan a los 15 s de que esté estable, aunque no haya precios. Volver a `OK` exige los tres pasos y 15 s seguidos con órdenes y precios `Connected`, el temporizador corriendo y, entre 09:30 y 16:00 ET, al menos un tick posterior al inicio del corte. Una excepción: con un trade retomado, la gestión del trade no espera a las velas, que solo condicionan nuevas entradas.
+
+**Plazo de los pasos 1 y 2:** 60 s, haya o no posición, contados desde la primera vez que vuelve el enlace de órdenes. No se reinicia si vuelve a caer: pasar de `VERIFICANDO` a `CORTE` es el mismo corte. Vencido ⇒ `LOCKED` (`DISCONNECTED`) aunque no haya enlace, y se cierra lo que haya en la cuenta en cuanto vuelva el de órdenes.
+
+**Corte solo de datos** (precios caídos o feed mudo, con el enlace de órdenes conectado) **y posición abierta:** los pasos 1 y 2 se repiten en cada ciclo del temporizador. Si coinciden, se mantiene el trade; si no, rige la tabla de abajo. El time stop a los `TimeStopMin` (sin precio, el PnL es desconocido ⇒ salir) y el cierre de `FlatET` corren por reloj.
+
+**Recuperación de velas, sin look-ahead:**
+- Del pedido solo se usan velas con cierre ET ≤ la hora ET del pedido. El minuto en curso se vuelve a pedir una vez cerrado, y `OK` exige que el último minuto cerrado esté recuperado. Cada minuto entra una sola vez al VWAP.
+- Con las velas recuperadas se recalculan OR, VWAP, sus valores de 5 min para la pendiente, niveles y filtros de §3. Toda vela de 5 min con minutos del corte se arma con sus 5 velas de 1 min; no se usa la de la serie primaria. Si falta alguna, esa vela no genera señal.
+- Solo generan señal las velas de 5 min que cierran después del rearme: una señal ocurrida durante el corte no se persigue ni se registra.
+- Si un filtro de día falla con los datos corregidos ⇒ `DONE` (`FILTER_FAIL`); con un trade abierto, al quedar plano. El recálculo no cambia stop, target ni R de un trade abierto, ni el cupo, ni revierte un `DONE`.
+- Las velas corregidas se reenvían a `bars_1m` en un lote nuevo.
+
+**Al terminar los pasos 1 y 2:**
+
+| Motor / cuenta | Acción |
+|---|---|
+| Planos, sin órdenes activas | Sigue con las velas y rearma |
+| Misma posición, con stop y target activos en su precio, y precio dentro del bracket | Evalúa RiskGuard; si supera un límite, cierra + `LOCKED` con ese motivo. Si no, **retoma el trade**: aplica break-even, time stop y `FlatET` con el precio actual |
+| Había posición y la cuenta está plana, con la ejecución del stop o del target identificada | Registra el trade, cancela la orden sobrante y sigue con las reglas de §5 |
+| Posición inversa, de otra cantidad, o posición con el motor plano | Cancela las órdenes, cierra lo que haya en la cuenta + `LOCKED` (`ORDER_REJECTED`) |
+| Planos, con órdenes activas | Las cancela + `LOCKED` (`ORDER_REJECTED`) |
+| Entrada enviada antes del corte sin confirmar | Cancela la orden, cierra si se ejecutó + `LOCKED` (`DISCONNECTED`) |
+| **Cualquier otra combinación**: falta el stop o el target, precio distinto al del motor, órdenes duplicadas, precio fuera del bracket, cuenta plana sin ejecución identificada | Cancela las órdenes, cierra lo que haya + `LOCKED` (`DISCONNECTED`) |
+
+**Cierre seguro.** Se pide cancelar las órdenes activas y se espera a que cada una quede en estado terminal; recién ahí se lee la posición de la cuenta y se cierra solo ese lado y cantidad. Con una orden sin estado terminal no se envía el cierre: se vuelve a consultar con la espera creciente de las salidas y, agotada, `state_detail` pide FLATTEN por ATI. Si el enlace cae con las protecciones ya canceladas, el cierre es lo primero que se ejecuta al volver el de órdenes, sin esperar los 15 s. Una entrada que se llena después del `LOCKED` se cierra igual.
+
+**Vivo.** Retomar el trade queda deshabilitado (cierra + `LOCKED`) hasta comprobar con el bróker real qué pasa con el stop y el target con NT8 desconectado (`docs/adr/0011`, prueba 9).
+
+**Cuándo termina el día:**
+- Las velas no se completan antes de `LastEntryET` ⇒ `DONE` (`WINDOW_CLOSED`, `state_detail` = "Velas del corte sin recuperar"), sin bloqueo.
+- Tercer corte iniciado entre 09:30 y `LastEntryET` del mismo día ET ⇒ `LOCKED` (`DISCONNECTED`); con un trade retomado, al quedar plano. El `CORTE` inicial no cuenta y el contador se pierde si NT8 reinicia.
+- Fuera de esa ventana, un corte sin posición ni órdenes nunca bloquea por su duración.
+
+La recuperación nunca levanta un `LOCKED` ni un `DONE`. Tras un reinicio de NT8 rige §1: el estado sale de `day_state.json` y una posición abierta se cierra. Cada corte deja en el log inicio, fin, signo que lo disparó y resultado.
+
+En un trade retomado, MAE y MFE salen de los ticks recibidos, las velas de 1 min recuperadas y el precio de salida; si las velas no llegaron, se calculan con lo disponible y se avisa en el log. El slippage usa el precio real de ejecución.
+
+Constantes provisionales, a calibrar con los cortes que registre F3; cambiarlas requiere aprobación: 90 s, 30 s, 15 s, 10 s, 60 s y 3 cortes.
 
 ## 8. Máquina de estados
 ```
@@ -86,11 +149,12 @@ PRE_MARKET → BUILDING_OR → FILTER_CHECK ─falla→ DONE
                                 └─ok→ ARMED ⇄ IN_POSITION → DONE
 * → LOCKED
 ```
+El estado del enlace (§7.1) es independiente: durante un corte la máquina conserva su estado y `heartbeat.connected` informa si órdenes y precios figuran `Connected` en NT8 (`docs/03` §4).
 
 ## 9. Parámetros (`[NinjaScriptProperty]`)
 `ORMinutes=15, ORwMin=4, ORwMax=14, StopFactor=0.5, StopMin=3, StopMax=6, TargetR=1.8, BEatR=1.0, TimeStopMin=60, LastEntryET=11:00, FlatET=15:50, MaxTradesDay=2, DailyLossUSD=50, WeeklyLossUSD=100, EquityFloorUSD=350, EntryMode={CloseConfirm,StopOrder}, ExitMode={FixedTarget,VwapTrail}, NewsBlockWindows="09:58-10:05", NewsBlockSource={DayConfig,Manual}`.
 
-- `NewsBlockWindows`: string `HH:mm-HH:mm[;HH:mm-HH:mm…]` en ET. Valor usado solo si `NewsBlockSource = Manual` (backtest/Playback). Con `DayConfig`, si `day_config.json` no existe el día no se opera (§1). Ventanas semiabiertas `[inicio, fin)` sobre la hora ET de ejecución, sin espacios. Valor inválido ⇒ día sin operar (§1).
+- `NewsBlockWindows`: string `HH:mm-HH:mm[;HH:mm-HH:mm…]` en ET. Valor usado solo si `NewsBlockSource = Manual` (backtest/Playback). Con `DayConfig`, si `day_config.json` no aparece antes de `LastEntryET` el día no se opera (§1). Ventanas semiabiertas `[inicio, fin)` sobre la hora ET de ejecución, sin espacios. Valor inválido ⇒ día sin operar (§1).
 - `NewsBlockSource = DayConfig` (vivo/sim): se usan las ventanas de `day_config.news_block_windows`.
 - En backtest, las ventanas por día se cargan desde un CSV exportado de `econ_events` para no sesgar el resultado.
 
