@@ -14,7 +14,7 @@ La regla completa está en `docs/02` §7.1 y `docs/03` §4.
 |---|---|---|
 | 1 | Sin posición | Se rearma por evidencia (cuenta, órdenes y velas), sin límite de duración |
 | 2 | Con posición y todo coincidente | Se retoma el trade; en vivo, solo tras aprobar la prueba 9. Ante cualquier duda, cierre + `LOCKED` |
-| 3 | `day_state.json` incompleto o ausente, o `day_config.json` ausente | Se espera sin operar hasta `LastEntryET`. Reemplaza los 120 s del ADR 0010 y el rechazo inmediato del ADR 0008. Un archivo inválido sigue anulando el día |
+| 3 | `day_state.json` incompleto o ausente, o `day_config.json` ausente o de un día anterior | Se espera sin operar hasta `LastEntryET`. Reemplaza los 120 s del ADR 0010, el rechazo inmediato del ADR 0008 y el del archivo viejo del ADR 0006 (este último, aprobado por René el 22/12/2026 después del diseño: si el RPA cae, lo normal es que quede el archivo de ayer). Un archivo inválido sigue anulando el día |
 | 4 | Watchdog del RPA | Con heartbeat vivo y enlace caído, solo avisa |
 | 5 | Aviso sin internet | Vigía externo, a elegir en F1b |
 
