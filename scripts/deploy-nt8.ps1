@@ -30,8 +30,6 @@ if (Get-Process -Name 'NinjaTrader' -ErrorAction SilentlyContinue) {
 
 function Copy-Module([string]$From, [string]$To, [string]$BackupName) {
   if (Test-Path -LiteralPath $To) {
-    # Un enlace podría llevar el borrado a otra carpeta, por ejemplo el repo.
-    if ((Get-Item -LiteralPath $To -Force).LinkType) { throw "Es un enlace, no una carpeta: $To" }
     # Fuera de bin\Custom: NT8 compila todo .cs de ese árbol y el backup duplicaría clases.
     $backupRoot = Join-Path (Split-Path (Split-Path $custom -Parent) -Parent) 'SuperBot_backups'
     New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
@@ -53,7 +51,12 @@ function Copy-Module([string]$From, [string]$To, [string]$BackupName) {
 
 # El complemento usa los módulos de Strategies: van siempre juntos.
 $addOns = Join-Path (Split-Path $Source -Parent) 'AddOns'
+$addOnsTarget = Join-Path $custom 'AddOns\SuperBot'
+# Un enlace podría llevar el borrado a otra carpeta, por ejemplo el repo. Se comprueban todas antes de tocar alguna.
+foreach ($dir in @((Split-Path $Target -Parent), $Target, (Split-Path $addOnsTarget -Parent), $addOnsTarget)) {
+  if ((Test-Path -LiteralPath $dir) -and (Get-Item -LiteralPath $dir -Force).LinkType) { throw "Es un enlace, no una carpeta: $dir" }
+}
 Copy-Module $Source $Target 'SuperBot'
 if (Test-Path $addOns) {
-  Copy-Module $addOns (Join-Path $custom 'AddOns\SuperBot') 'SuperBot_AddOns'
+  Copy-Module $addOns $addOnsTarget 'SuperBot_AddOns'
 }
