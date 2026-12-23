@@ -10,3 +10,6 @@ func Exists(target string) (bool, error) { return false, ErrUnsupported }
 
 // Write no está disponible fuera de Windows.
 func Write(target, user, secret, comment string) error { return ErrUnsupported }
+
+// Delete no está disponible fuera de Windows.
+func Delete(target string) error { return ErrUnsupported }

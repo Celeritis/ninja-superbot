@@ -12,13 +12,14 @@ type fakeStore struct {
 	err error
 }
 
-func (f fakeStore) Load(role string) (string, error) {
-	if role != "ingest" {
-		return "", errors.New("rol inesperado: " + role)
+func (f fakeStore) Load(target, role string) (string, error) {
+	if target != Target || role != "ingest" {
+		return "", errors.New("credencial inesperada: " + target + " " + role)
 	}
 	return f.pw, f.err
 }
-func (f fakeStore) Save(string, string) error { return nil }
+func (f fakeStore) Save(string, string, string) error { return nil }
+func (f fakeStore) Delete(string) error               { return nil }
 
 func TestResolve(t *testing.T) {
 	const dsn = "postgres://ingest@127.0.0.1:5432/superbot"

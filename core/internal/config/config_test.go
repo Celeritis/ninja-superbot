@@ -1,6 +1,8 @@
 package config
 
 import (
+	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -107,5 +109,25 @@ func TestListenDefaultAndLoopbackOnly(t *testing.T) {
 		if _, err := Load([]string{"-listen", bad}, envMap(base)); err == nil || !strings.Contains(err.Error(), "listen") {
 			t.Errorf("%q: se esperaba rechazo, llegó %v", bad, err)
 		}
+	}
+}
+
+// La ayuda de las flags no puede mostrar la DSN del entorno.
+func TestHelpDoesNotPrintDSN(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := os.Stderr
+	os.Stderr = w
+	_, loadErr := Load([]string{"-no-existe"}, envMap(map[string]string{"SUPERBOT_PG_URL": "postgres://ingest:secreto@127.0.0.1/superbot"}))
+	os.Stderr = stderr
+	w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loadErr == nil || len(out) == 0 || strings.Contains(string(out), "secreto") {
+		t.Fatalf("err = %v, ayuda = %q", loadErr, out)
 	}
 }

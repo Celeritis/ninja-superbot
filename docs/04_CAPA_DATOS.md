@@ -110,8 +110,9 @@ Reglas comunes (ver `docs/adr/0007`):
   - `ingest`: SELECT/INSERT/UPDATE (sin DELETE) + `EXECUTE refresh_daily_metrics()` (SECURITY DEFINER, porque el REFRESH exige ser dueño).
   - `app_ro`: SELECT.
 - **Contraseña de `ingest`:** credencial genérica de Windows Credential Manager `superbot/postgres` (usuario `ingest`), de la cuenta de Windows que corre el core. En Windows, sin esa credencial el core no arranca.
-  - `superbot-core db rotate` genera 32 bytes al azar, cambia la contraseña del rol y la guarda; el cambio en la base se confirma solo si la credencial quedó escrita. Al servidor le llega el verificador SCRAM, no la contraseña. Hay que reiniciar el core.
+  - `superbot-core db rotate` genera 32 bytes al azar, los guarda en `superbot/postgres.next`, cambia la contraseña del rol, comprueba que la nueva entra y recién ahí reemplaza `superbot/postgres`. Si se interrumpe, volver a ejecutarlo lo resuelve. Al servidor le llega el verificador SCRAM, no la contraseña. Hay que reiniciar el core.
   - La primera vez entra con `PGPASSWORD` o `pgpass.conf`; después hay que borrar esa contraseña provisoria.
+  - Recuperación, si PostgreSQL rechaza la contraseña guardada: como superusuario, `\password ingest` con una provisoria; `cmdkey /delete:superbot/postgres`; `superbot-core db rotate` con la provisoria en `PGPASSWORD`.
   - Fuera de Windows (desarrollo y CI), pgx usa `PGPASSWORD` o `pgpass`.
 - La migración 0001 se ejecuta como superusuario (crea roles y hace `SET ROLE admin`). Su `down` elimina también los roles, que son globales del clúster.
 - Backup nocturno `pg_dump -Fc` en ventana 17–18 ET, cifrado y copiado fuera; restauración de prueba mensual.

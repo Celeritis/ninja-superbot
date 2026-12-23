@@ -50,3 +50,15 @@ func Write(target, user, secret, comment string) error {
 	}
 	return nil
 }
+
+// Delete borra la credencial; no es un error que no exista.
+func Delete(target string) error {
+	c, err := wincred.GetGenericCredential(target)
+	if err == nil {
+		err = c.Delete()
+	}
+	if err != nil && !errors.Is(err, wincred.ErrElementNotFound) {
+		return fmt.Errorf("credencial %s: %w", target, err)
+	}
+	return nil
+}
