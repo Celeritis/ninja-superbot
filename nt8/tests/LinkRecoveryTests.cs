@@ -48,6 +48,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             public ExitFill Fill;
             public bool NtReportsFill = true; // con el enlace arriba, NT8 pone al día la posición de la Strategy
             private bool _ntPending;
+            public bool DeferExit;            // la salida queda activa hasta ExitFills o ExitVanishes
+            public int CloseOrders;
             public EngineCommand Entry;
             public int BarRequests;
             private readonly SortedDictionary<DateTime, EtBar> _market = new SortedDictionary<DateTime, EtBar>();
@@ -162,6 +164,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
                     }
                     else if (c.Kind == EngineCommandKind.Exit)
                     {
+                        if (DeferExit)
+                        {
+                            CloseOrders++;
+                            continue;
+                        }
                         Flat();
                         Apply(E.OnExitFilled(Px, Now, Utc(Now), 0.94, ExitSource.Engine));
                     }
@@ -176,6 +183,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
                 Working.Add(new ActiveOrder(ProtectionKind.Target, Px + sign * Entry.TargetTicks * 0.25));
                 Apply(E.OnEntryFilled(Entry.TradeUuid, Entry.Side, Px, Now, Utc(Now), 0.94));
             }
+
+            /// <summary>La salida figura llena, pero la posición y el evento llegan con <see cref="ExitSettles"/>.</summary>
+            public void ExitFills()
+            {
+                CloseOrders = 0;
+                Fill = new ExitFill { ExecutionId = "e1", Price = Px, TimeUtc = Utc(Now), CommissionUsd = 0.94, Source = ExitSource.Engine };
+            }
+
+            public void ExitSettles() { Flat(); }
 
             private void Flat()
             {
@@ -222,7 +238,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
                 return new AccountReading
                 {
                     Position = Position, StrategyPosition = StrategyPosition, Orders = Working.ToList(),
-                    Settled = Settled
+                    Settled = Settled, CloseOrders = CloseOrders
                 };
             }
             public ExitFill FindExitFill(Guid uuid) { return Fill; }
@@ -670,6 +686,65 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             w.To(w.Now.AddSeconds(10));
             Assert.Equal(0, w.E.Position);
             Assert.Equal(BotState.Locked, w.E.State);
+        }
+
+        // ------------------------------------------------------------------ salida propia en curso durante un corte
+
+        private static World TimeStopSent()
+        {
+            var w = new World().InTrade();
+            w.Prices = LinkState.Down;
+            w.DeferExit = true;
+            w.To(Et(10, 50, 2));
+            while (w.CloseOrders == 0) w.To(w.Now.AddSeconds(1));
+            w.To(w.Now.AddSeconds(2));
+            Assert.Equal(TradeLink.Held, w.E.TradeLink);
+            return w;
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Salida_llena_con_la_posicion_atrasada_no_se_reenvia(bool pricesBack)
+        {
+            World w = TimeStopSent();
+            if (pricesBack) w.Prices = LinkState.Connected;
+            w.ExitFills();
+            w.To(w.Now.AddSeconds(4));
+            w.ExitSettles();
+            w.To(w.Now.AddSeconds(3));
+            Assert.Equal(new[] { "Enter", "Exit:TimeStop" }, w.Sent);
+            Assert.Equal(ExitReason.TimeStop, w.Bus.Trades.Single().ExitReason);
+            Assert.NotEqual(BotState.Locked, w.E.State);
+        }
+
+        [Fact]
+        public void Salida_que_desaparece_sin_llenarse_se_reenvia_una_vez_tras_dos_lecturas()
+        {
+            World w = TimeStopSent();
+            w.CloseOrders = 0;
+            w.To(w.Now.AddSeconds(1));
+            Assert.Equal(1, w.Sent.Count(x => x == "Exit:TimeStop"));
+            w.To(w.Now.AddSeconds(3));
+            Assert.Equal(2, w.Sent.Count(x => x == "Exit:TimeStop"));
+            Assert.Equal(1, w.CloseOrders);
+        }
+
+        [Fact]
+        public void Orden_sin_asentar_antes_de_caer_las_ordenes_no_consume_el_plazo()
+        {
+            var w = new World().InTrade();
+            w.Prices = LinkState.Down;
+            w.Settled = false;
+            w.To(w.Now.AddSeconds(2));
+            w.Orders = LinkState.Down;
+            w.To(w.Now.AddSeconds(90));
+            Assert.Equal(BotState.InPosition, w.E.State);
+            w.Settled = true;
+            w.Orders = w.Prices = LinkState.Connected;
+            w.To(w.Now.AddSeconds(20));
+            Assert.Equal(TradeLink.Live, w.E.TradeLink);
+            Assert.Equal(new[] { "Enter" }, w.Sent);
         }
 
         // ------------------------------------------------------------------ cuenta que deja de coincidir tras comprobarla

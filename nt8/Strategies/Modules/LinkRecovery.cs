@@ -68,7 +68,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public const int MismatchReads = 2;
         /// <summary>Lecturas a la espera de la ejecución de salida con la cuenta ya plana.</summary>
         public const int FillReads = 5;
-        /// <summary>Cierres seguros por día: si la posición reaparece más veces, algo externo la abre.</summary>
+        /// <summary>Cierres seguros con órdenes enviadas por día: si la posición reaparece más veces, algo externo la abre.</summary>
         public const int MaxClosesPerDay = 3;
         /// <summary>Segundos tras cerrar un minuto antes de pedirlo: el proveedor puede tardar en publicarlo.</summary>
         public const int BarSettleSec = 2;
@@ -103,6 +103,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private int _closesToday;
         private DateTime? _phantomSince; // cuenta y motor planos, posición interna de NT8 distinta de cero
         private bool _phantomLocked;
+        private int _lostExitReads;     // lecturas seguidas sin rastro de una salida pedida
+        private bool _closeCounted;
         private DateTime? _priceMismatchTick;
         private bool _watch;            // hubo un cierre seguro: una entrada tardía se cierra igual
         private DateTime _dayEt = DateTime.MinValue;
@@ -273,12 +275,17 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 StartClose(nowUtc, ExitReason.FlatEod);
                 return;
             }
-            bool late = _guard.AccountDeadlineExpired ||
-                        (_unsettledSince.HasValue && nowUtc - _unsettledSince.Value >= LinkLimits.AccountDeadline);
-            if (exposed && late)
+            if (exposed && _guard.AccountDeadlineExpired)
             {
                 LockAndClose(nowUtc, StateReason.Disconnected, "Cuenta sin comprobar en 60 s con posición o entrada pendiente.");
                 return;
+            }
+            if (_host.OrdersLink != LinkState.Connected)
+            {
+                // Esperas que dependen de la cuenta: sin enlace no corren, y la cancelación se vuelve a pedir.
+                _unsettledSince = null;
+                _leftoverSince = null;
+                _lostExitReads = 0;
             }
             if (!exposed) _resumed = false; // el trade retomado se cerró: se comprueba la cuenta plana hasta volver a OK
             if (_host.OrdersLink != LinkState.Connected || !_guard.CanCheckAccount || _resumed) return;
@@ -291,11 +298,27 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (a == null || !a.Settled || a.CloseOrders > 0)
             {
                 Unsettled(nowUtc);
+                _lostExitReads = 0;
                 bool flat = _engine.Position == 0 && !_engine.HasPendingEntry;
                 if (flat && a != null && (a.Position != 0 || a.Orders.Count > 0 || a.CloseOrders > 0) &&
                     nowUtc - _unsettledSince.Value >= LinkLimits.AccountDeadline)
                     LockAndClose(nowUtc, StateReason.OrderRejected, "Posición u órdenes sin asentar en 60 s con el motor plano.");
                 return;
+            }
+            // Una salida propia puede figurar llena antes de que la posición lo refleje: reenviarla abriría una inversa.
+            if (_engine.ExitRequested && a.Position != 0)
+            {
+                bool filled = _host.FindExitFill(_engine.TradeUuid.Value) != null;
+                _lostExitReads = filled ? 0 : _lostExitReads + 1;
+                if (_lostExitReads < MismatchReads)
+                {
+                    Unsettled(nowUtc);
+                    return;
+                }
+            }
+            else
+            {
+                _lostExitReads = 0;
             }
             // El trade se cerró durante el corte y quedó viva la otra pata del bracket (OCO local).
             bool leftover = _engine.Position == 0 && !_engine.HasPendingEntry && a.Position == 0 && _tradeInCut.HasValue &&
@@ -421,9 +444,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _flatReads = 0;
             _fillReads = 0;
             _closeAttempts = 0;
+            _closeCounted = false;
             _watch = true;
             _engine.OnSafeCloseStarted(reason);
-            if (++_closesToday > MaxClosesPerDay)
+            if (_closesToday >= MaxClosesPerDay)
             {
                 _closeFailed = true;
                 _engine.OnSafeCloseFailed();
@@ -454,6 +478,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                     case SafeCloseActionKind.ClosePosition:
                         _host.ClosePosition(act.Position, a.StrategyPosition == act.Position && _closeAttempts < ManagedCloseAttempts);
                         _closeAttempts++;
+                        if (!_closeCounted) _closesToday++;
+                        _closeCounted = true;
                         return;
                     case SafeCloseActionKind.Exhausted:
                         _close = null;

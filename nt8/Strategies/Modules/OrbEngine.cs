@@ -279,6 +279,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public double StopPx { get { return _trade == null ? 0 : _trade.StopPx; } }
         public double TargetPx { get { return _trade == null ? 0 : _trade.TargetPx; } }
 
+        /// <summary>Hay una salida pedida cuya ejecución todavía no llegó.</summary>
+        public bool ExitRequested { get { return _exitRequested; } }
+
         public bool HasPendingEntry { get { return _pendingEntry != null; } }
         /// <summary>LOCK manual vigente (hasta un RESUME), aunque el motivo visible sea uno de riesgo más grave.</summary>
         public bool ManualLockActive { get { return _manualLock; } }
@@ -633,6 +636,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// </summary>
         public void OnSafeCloseDone()
         {
+            if (_closeFailed && _state == BotState.Locked)
+                SetState(BotState.Locked, _reason, "Cuenta plana después de agotar el cierre seguro: revisar.");
             _closeFailed = false;
             _pendingEntry = null;
             if (_trade != null)
