@@ -29,6 +29,9 @@
     <Compile Include="..\Strategies\Modules\RiskGuard.cs" Link="Modules\RiskGuard.cs" />
     <Compile Include="..\Strategies\Modules\TradeManager.cs" Link="Modules\TradeManager.cs" />
     <Compile Include="..\Strategies\Modules\OrbEngine.cs" Link="Modules\OrbEngine.cs" />
+    <Compile Include="..\Strategies\Modules\BarRecovery.cs" Link="Modules\BarRecovery.cs" />
+    <Compile Include="..\Strategies\Modules\AccountReconciler.cs" Link="Modules\AccountReconciler.cs" />
+    <Compile Include="..\Strategies\Modules\LinkGuard.cs" Link="Modules\LinkGuard.cs" />
   </ItemGroup>
 
   <ItemGroup>

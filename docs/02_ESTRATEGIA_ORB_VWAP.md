@@ -1,6 +1,8 @@
-# 02 · Estrategia ORB + VWAP — Especificación v0.8.2
+# 02 · Estrategia ORB + VWAP — Especificación v0.8.3
 
-> **Cambios v0.8.2:** precisión de §1 al implementarla: un arranque posterior a `LastEntryET` termina en `WINDOW_CLOSED`, no en `CONFIG_INVALID`. Sin cambios de valores.
+> **Cambios v0.8.3:** precisión de §1 al implementarla: un arranque posterior a `LastEntryET` termina en `WINDOW_CLOSED`, no en `CONFIG_INVALID`. Sin cambios de valores.
+
+> **Cambios v0.8.2:** de noche, la exigencia de velas dentro del corte rige solo con 5 minutos o más de mercado abierto (§7.1): el mantenimiento diario y los minutos sin operaciones no tienen velas y dejaban el día en pausa.
 
 > **Cambios v0.8.1:** un `day_config.json` válido de un día anterior cuenta como ausente y se espera el de hoy, en lugar de anular el día (§1). Ver `docs/adr/0011`.
 
@@ -105,7 +107,7 @@ CORTE ⇄ VERIFICANDO → OK → CORTE
 **Comprobaciones (`VERIFICANDO`)**, consultando la cuenta y no esperando eventos:
 1. **Cuenta:** la posición real de la cuenta en el instrumento coincide con el motor en lado y cantidad.
 2. **Órdenes:** sin posición, ninguna orden activa en el instrumento; con posición, exactamente un stop y un target activos, con el precio que tiene el motor.
-3. **Velas:** las de 1 min se vuelven a pedir al proveedor y **reemplazan** a las del corte, incluidas la primera y la última, que pueden estar incompletas. Desde las 09:30 ET no falta ningún minuto y el OR tiene sus 3 velas; de noche, la respuesta trae velas dentro del tramo cortado. Si faltan, se vuelven a pedir cada 10 s.
+3. **Velas:** las de 1 min se vuelven a pedir al proveedor y **reemplazan** a las del corte, incluidas la primera y la última, que pueden estar incompletas. Desde las 09:30 ET no falta ningún minuto y el OR tiene sus 3 velas; de noche, si el tramo cortado abarca 5 minutos o más de mercado abierto (sin contar mantenimiento, fines de semana ni feriados), la respuesta trae al menos una vela de ese tramo. Si faltan, se vuelven a pedir cada 10 s.
 
 Los pasos 1 y 2 dependen solo del enlace de **órdenes** y empiezan a los 15 s de que esté estable, aunque no haya precios. Volver a `OK` exige los tres pasos y 15 s seguidos con órdenes y precios `Connected`, el temporizador corriendo y, entre 09:30 y 16:00 ET, al menos un tick posterior al inicio del corte. Una excepción: con un trade retomado, la gestión del trade no espera a las velas, que solo condicionan nuevas entradas.
 
