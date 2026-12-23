@@ -1,6 +1,6 @@
 # 0010 · Estado del día y PnL semanal: `day_state.json`
 
-**Estado:** Aceptado · **Fecha:** 2026-12-22
+**Estado:** Aceptado; el ADR 0011 cambia la decisión 4 (la espera llega hasta `LastEntryET`, no 120 s) y la consecuencia sobre desconexiones fuera de horario · **Fecha:** 2026-12-22
 
 ## Contexto
 `OrbEngine` guarda en memoria el cupo, las direcciones usadas, el PnL y los `LOCKED` (ADR 0009, abiertos). Un reinicio de NT8 a media sesión devuelve el cupo completo y borra los bloqueos, y el PnL semanal en vivo solo cuenta lo que procesó ese proceso.

@@ -1,6 +1,6 @@
 # 0008 · BusIO: productor y lectores del bus en nt8
 
-**Estado:** Aceptado · **Fecha:** 2026-12-21
+**Estado:** Aceptado; el ADR 0011 cambia la decisión 6 (un `day_config` ausente se espera hasta `LastEntryET`) · **Fecha:** 2026-12-21
 
 ## Contexto
 F1a necesita el lado NT8 del bus (`docs/03` §3, contrato 1.2.0): escribir `bars_1m`, `signals` y `trades` como lotes I1 (ADR 0005), escribir `heartbeat.json` y leer `day_config.json` con la política fail-closed de ADR 0006. La estrategia `OrbVwapMes` se desarrolla en paralelo contra esta interfaz, así que tiene que ser estable. Quedaban sin definir: con qué se parsea JSON dentro de NT8, qué pasa si el disco falla, qué hace la estrategia con una fila inválida, y quién lee `control.json`.
