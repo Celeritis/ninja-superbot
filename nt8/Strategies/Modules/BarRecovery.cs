@@ -63,12 +63,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (isTradingMinute == null) throw new ArgumentNullException("isTradingMinute");
             if (cutEndEt < cutStartEt) throw new ArgumentException("cutEndEt anterior a cutStartEt.", "cutEndEt");
 
-            var byClose = new SortedDictionary<DateTime, EtBar>();
-            foreach (EtBar b in requested)
-            {
-                if (b.CloseEt > requestEt || !IsValid(b)) continue; // minuto en formación o vela rota
-                byClose[b.CloseEt] = b;
-            }
+            SortedDictionary<DateTime, EtBar> byClose = Closed(requested, requestEt);
             var bars = new List<EtBar>(byClose.Values);
 
             DateTime day = requestEt.Date;
@@ -107,6 +102,18 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (night >= NightMinutesNeedingBar && !any) return NightMissing(bars, night);
 
             return new BarRecoveryResult(bars, null);
+        }
+
+        /// <summary>Velas válidas ya cerradas a la hora del pedido, por cierre: sin la que está en formación ni repetidas.</summary>
+        public static SortedDictionary<DateTime, EtBar> Closed(IEnumerable<EtBar> requested, DateTime requestEt)
+        {
+            var byClose = new SortedDictionary<DateTime, EtBar>();
+            foreach (EtBar b in requested)
+            {
+                if (b.CloseEt > requestEt || !IsValid(b)) continue; // minuto en formación o vela rota
+                byClose[b.CloseEt] = b;
+            }
+            return byClose;
         }
 
         /// <summary>

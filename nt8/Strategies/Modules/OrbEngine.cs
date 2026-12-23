@@ -175,7 +175,6 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private bool _phantom;             // NT8 cree tener una posición que la cuenta no tiene: tampoco vence
         private readonly List<EtBar> _heldBars = new List<EtBar>();
         private DateTime _recoveredToEt = DateTime.MinValue;
-        private bool _resendOnStart;       // falta reenviar a bars_1m la sesión en curso y la anterior
         private string _filterFailAtFlat;  // un filtro del día falló al recalcular con un trade abierto
         private bool _barsLostAtFlat;      // LastEntryET sin recuperar las velas, con un trade abierto
 
@@ -308,12 +307,6 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             }
         }
 
-        /// <summary>
-        /// Las próximas velas recuperadas son las primeras desde el arranque: se reenvían todas las recibidas, que deben
-        /// abarcar la sesión en curso y la anterior (docs/02 §7.1).
-        /// </summary>
-        public bool ResendOnStart { get { return _resendOnStart; } }
-
         // ------------------------------------------------------------------ reloj (sim/vivo)
 
         /// <summary>
@@ -329,7 +322,6 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (!_s.RequireDayState) return;
             EnsureSession(nowEt, new List<EngineCommand>()); // todavía no hay trade propio: no genera comandos
             _startRead = true;
-            _resendOnStart = true;
             // Arranque después de la última entrada: hoy no hay nada que esperar ni archivo que falte.
             if (nowEt.TimeOfDay >= _p.LastEntryEt)
                 DayVerdict(StateReason.WindowClosed, "Arranque después de LastEntryET.");
@@ -702,22 +694,25 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (gapStartEt.TimeOfDay >= _p.LastEntryEt) _barsLostAtFlat = false;
             _recoveredToEt = requestEt;
 
-            // Tras arrancar, el core puede tener huecos de cuando la estrategia no corría: va todo en un lote. Solo lo que
-            // devolvió el proveedor: el histórico del gráfico puede traer velas del contrato anterior.
-            var send = new SortedDictionary<DateTime, EtBar>();
-            if (_resendOnStart)
-                foreach (EtBar b in bars) if (b.CloseEt <= requestEt) send[b.CloseEt] = b;
-            _resendOnStart = false;
-            for (int i = 0; i < fresh.Count; i++) send[fresh[i].CloseEt] = fresh[i];
-            foreach (EtBar b in send.Values)
-                EmitBar(SessionFilter.EtToUtc(b.CloseEt), b.Open, b.High, b.Low, b.Close, b.Volume);
             for (int i = 0; i < fresh.Count; i++)
             {
                 EtBar b = fresh[i];
+                EmitBar(SessionFilter.EtToUtc(b.CloseEt), b.Open, b.High, b.Low, b.Close, b.Volume);
                 // La vela que contiene la entrada incluye precios anteriores a ella.
                 if (_trade != null && b.CloseEt.AddMinutes(-1) >= _trade.EntryEt) _trade.ObserveRange(b.High, b.Low);
             }
             Rebuild();
+            if (EmitRows) Report(_bus.Flush());
+        }
+
+        /// <summary>
+        /// Velas cerradas para completar <c>bars_1m</c> tras un arranque (docs/02 §7.1). Solo van al bus: no cambian OR, VWAP,
+        /// niveles ni señales.
+        /// </summary>
+        public void ResendBars(IList<EtBar> bars)
+        {
+            for (int i = 0; i < bars.Count; i++)
+                EmitBar(SessionFilter.EtToUtc(bars[i].CloseEt), bars[i].Open, bars[i].High, bars[i].Low, bars[i].Close, bars[i].Volume);
             if (EmitRows) Report(_bus.Flush());
         }
 

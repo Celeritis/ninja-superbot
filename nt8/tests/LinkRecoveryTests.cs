@@ -53,7 +53,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             public bool ExitLeavesNoTrace;
             public EngineCommand Entry;
             public int BarRequests;
-            public DateTime LastRequestFrom;
+            public int HistoryRequests;
+            public DateTime HistoryFrom;
+            public bool AnswerHistory = true;
+            private DateTime _historyUtc;
             public Func<DateTime, bool> Closed = t => false; // feriados y fines de semana
             private readonly SortedDictionary<DateTime, EtBar> _market = new SortedDictionary<DateTime, EtBar>();
             private EtBar _forming;
@@ -275,11 +278,23 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             public void RequestBars(DateTime fromEt, DateTime requestUtc)
             {
                 BarRequests++;
-                LastRequestFrom = fromEt;
                 if (!FeedAnswers) { R.OnBars(requestUtc, null, "sin datos"); return; }
                 var bars = _market.Values.Where(b => b.CloseEt > fromEt).ToList();
                 if (_hasForming && Now.Second != 0) bars.Add(_forming); // el proveedor incluye la vela en formación
                 R.OnBars(requestUtc, bars, null);
+            }
+            public void RequestHistory(DateTime fromEt, DateTime requestUtc)
+            {
+                HistoryRequests++;
+                HistoryFrom = fromEt;
+                _historyUtc = requestUtc;
+                if (AnswerHistory) ReplyHistory();
+            }
+            public void ReplyHistory()
+            {
+                var bars = _market.Values.Where(b => b.CloseEt > HistoryFrom).ToList();
+                if (_hasForming) bars.Add(_forming);
+                R.OnHistory(_historyUtc, bars);
             }
             public void Log(string m) { Logs.Add(m); }
         }
@@ -396,26 +411,56 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         [Fact]
         public void Al_arrancar_se_reenvian_la_sesion_en_curso_y_la_anterior_una_sola_vez()
         {
-            var w = new World();
-            Assert.True(w.E.ResendOnStart);
-            w.To(Et(9, 46));
-            Assert.False(w.E.ResendOnStart);
-            Assert.Equal(Day.AddDays(-2).AddHours(18), w.LastRequestFrom); // sesión del lunes
-            Assert.Single(w.Logs, m => m.Contains("velas RTH de la sesión anterior"));
-            DateTime[] sent = w.Bus.Bars.Select(b => b.StartUtc).ToArray();
-            Assert.Equal(sent.Distinct().Count(), sent.Length);
-            Assert.Equal(sent.OrderBy(t => t), sent);
-            Assert.Equal(World.Utc(Day.AddDays(-1).AddHours(9).AddMinutes(59)), sent[0]); // sesión anterior
-            Assert.Contains(World.Utc(Day.AddDays(-1).AddHours(18)), sent);                // noche de la sesión en curso
-            Assert.Contains(World.Utc(Et(8, 59)), sent);
-            Assert.Empty(w.Bus.Signals);
-
+            var w = new World { AnswerHistory = false };
+            w.To(Et(9, 33));
+            Assert.Equal(LinkPhase.Ok, w.R.Phase);               // el rearme no espera esas velas
+            Assert.True(w.HistoryRequests > 1);                  // sin respuesta, se repite cada 60 s
+            Assert.Equal(Day.AddDays(-2).AddHours(18), w.HistoryFrom); // sesión del lunes
+            w.AnswerHistory = true;
             int before = w.Bus.Bars.Count;
+            w.To(Et(9, 34, 30));
+            DateTime[] sent = w.Bus.Bars.Skip(before).Select(b => b.StartUtc).ToArray();
+            Assert.Equal(World.Utc(Day.AddDays(-1).AddHours(9).AddMinutes(59)), sent.Min());
+            Assert.Contains(World.Utc(Day.AddDays(-1).AddHours(18)), sent); // noche de la sesión en curso
+            Assert.Contains(World.Utc(Et(9, 30)), sent);
+            Assert.True(sent.Max() < World.Utc(w.Now)); // ninguna en formación
+            Assert.Single(w.Logs, m => m.Contains("Velas del arranque") && m.Contains("faltan"));
+            Assert.Empty(w.Bus.Signals);
+            w.Armed();
+
+            int requests = w.HistoryRequests;
             w.Prices = LinkState.Down;
-            w.To(Et(9, 47, 10));
+            w.To(Et(9, 48, 10));
             w.Prices = LinkState.Connected;
-            w.To(Et(9, 50, 30));
-            Assert.All(w.Bus.Bars.Skip(before), b => Assert.True(b.StartUtc >= World.Utc(Et(9, 45)))); // solo el corte
+            w.To(Et(9, 52));
+            Assert.Equal(requests, w.HistoryRequests);
+        }
+
+        [Fact]
+        public void Velas_del_arranque_que_llegan_durante_un_corte_se_vuelven_a_pedir()
+        {
+            var w = new World { AnswerHistory = false };
+            w.To(Et(9, 31, 30));
+            Assert.Equal(LinkPhase.Ok, w.R.Phase);
+            w.Prices = LinkState.Down;
+            w.To(Et(9, 31, 40));
+            int before = w.Bus.Bars.Count;
+            w.ReplyHistory();
+            Assert.Equal(before, w.Bus.Bars.Count);
+            w.Prices = LinkState.Connected;
+            w.AnswerHistory = true;
+            w.To(Et(9, 35));
+            Assert.Contains(w.Bus.Bars, b => b.StartUtc < World.Utc(Day)); // las de ayer llegaron después
+        }
+
+        [Fact]
+        public void Sin_respuesta_el_pedido_de_arranque_se_abandona_con_aviso_y_no_bloquea()
+        {
+            var w = new World { AnswerHistory = false }.Armed();
+            w.To(Et(9, 58));
+            Assert.Equal(LinkRecovery.MaxHistoryAttempts, w.HistoryRequests);
+            Assert.Single(w.Logs, m => m.Contains("sin respuesta útil"));
+            Assert.NotEqual(BotState.Locked, w.E.State);
         }
 
         [Fact]
@@ -425,36 +470,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             // El martes 12, como si domingo y lunes hubieran sido feriado: la sesión anterior es la del viernes 8.
             w.Closed = t => t > Day.AddDays(-4).AddHours(17) && t <= Day.AddDays(-1).AddHours(18);
             w.To(Et(9, 46));
-            Assert.Equal(new DateTime(2027, 1, 7, 18, 0, 0), w.LastRequestFrom);
-            w.Prices = LinkState.Down;
-            w.To(Et(9, 47));
-            w.Prices = LinkState.Connected;
-            w.To(Et(9, 50));
-            Assert.Equal(Et(9, 30), w.LastRequestFrom); // los cortes siguientes piden solo el día
-        }
-
-        [Fact]
-        public void El_reenvio_de_arranque_usa_solo_lo_que_devuelve_el_proveedor()
-        {
-            // El histórico del gráfico puede traer el contrato anterior cerca del vencimiento.
-            var bus = new FakeBus();
-            var s = new EngineSettings { RequireDayState = true, RunMode = RunMode.Sim };
-            var e = new OrbEngine(s, bus, d => DayConfigReader.Parse("{}", d), new ReadyState(), m => { })
-                { EmitRows = false, AllowEntries = false };
-            DateTime yesterday = Day.AddDays(-1).AddHours(10);
-            e.OnBar1m(yesterday, World.Utc(yesterday), 5000, 5001, 4999, 5000, 10, 500);
-            e.OnBar1m(yesterday.AddMinutes(1), World.Utc(yesterday.AddMinutes(1)), 5000, 5001, 4999, 5000, 10, 500);
-            e.OnRealtime(Et(8, 0), false);
-            e.OnLinkCut();
-            e.SuspendBars();
-            var bars = new[]
-            {
-                new EtBar(yesterday, 5050, 5051, 5049, 5050, 3), new EtBar(Et(8, 1), 5050, 5051, 5049, 5050, 3),
-                new EtBar(Et(8, 2), 5050, 5051, 5049, 5050, 3) // en formación
-            };
-            e.OnBarsRecovered(bars, Et(8, 0), Et(8, 0), Et(8, 1, 5));
-            Assert.Equal(new[] { World.Utc(yesterday.AddMinutes(-1)), World.Utc(Et(8, 0)) }, bus.Bars.Select(b => b.StartUtc));
-            Assert.Equal(5050, bus.Bars[0].C);
+            Assert.Equal(new DateTime(2027, 1, 7, 18, 0, 0), w.HistoryFrom);
         }
 
         [Fact]

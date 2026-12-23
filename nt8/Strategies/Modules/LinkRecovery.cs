@@ -54,6 +54,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         void ClosePosition(int position, bool managed);
         /// <summary>Pide velas 1m desde <paramref name="fromEt"/>. La respuesta vuelve por <see cref="LinkRecovery.OnBars"/>.</summary>
         void RequestBars(DateTime fromEt, DateTime requestUtc);
+        /// <summary>
+        /// Igual que <see cref="RequestBars"/>, en un pedido independiente. La respuesta vuelve por
+        /// <see cref="LinkRecovery.OnHistory"/>.
+        /// </summary>
+        void RequestHistory(DateTime fromEt, DateTime requestUtc);
         void Log(string message);
     }
 
@@ -76,6 +81,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public const int BarSettleSec = 2;
         /// <summary>Intentos de cierre con la salida de la Strategy; los siguientes van por la cuenta.</summary>
         public const int ManagedCloseAttempts = 2;
+
+        /// <summary>Plazo de cada pedido de velas del arranque. No condiciona la operación.</summary>
+        public static readonly TimeSpan HistoryRetry = TimeSpan.FromSeconds(60);
+        public const int MaxHistoryAttempts = 10;
 
         private readonly OrbEngine _engine;
         private readonly IRecoveryHost _host;
@@ -117,6 +126,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         private DateTime _nextBarsUtc = DateTime.MinValue;
         private string _missing;
+
+        private bool _historyPending = true;
+        private int _historyAttempts;
+        private DateTime _nextHistoryUtc = DateTime.MinValue;
+        private DateTime _historyRequestUtc;
 
         /// <param name="utcNow">Reloj UTC para la comprobación previa a cada entrada.</param>
         public LinkRecovery(OrbEngine engine, IRecoveryHost host, OrbParams p, RunMode mode, Func<DateTime> utcNow)
@@ -193,6 +207,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 _engine.OnLinkLock(StateReason.Disconnected, "Tercer corte en la ventana de entrada.");
             }
             StepBars(nowUtc);
+            StepHistory(nowUtc);
             return cmds;
         }
 
@@ -601,13 +616,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _nextBarsUtc = nowUtc + LinkLimits.BarsRetry;
             DateTime gapEt = SessionFilter.UtcToEt(_guard.GapStartUtc);
             DateTime openEt = SessionFilter.UtcToEt(nowUtc).Date + SessionFilter.RthOpenEt;
-            DateTime fromEt = FloorMinute(gapEt < openEt ? gapEt : openEt);
-            if (_engine.ResendOnStart)
-            {
-                DateTime startEt = PreviousSessionStart(SessionFilter.UtcToEt(nowUtc));
-                if (startEt < fromEt) fromEt = startEt;
-            }
-            _host.RequestBars(fromEt, nowUtc);
+            _host.RequestBars(FloorMinute(gapEt < openEt ? gapEt : openEt), nowUtc);
         }
 
         /// <summary>
@@ -622,19 +631,50 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             return day.AddHours(-6);
         }
 
-        /// <summary>De la sesión anterior no se exige nada para operar, pero un hueco en la base no puede pasar en silencio.</summary>
-        private void LogMissingBefore(IList<EtBar> bars, DateTime requestEt)
+        // ------------------------------------------------------------------ velas del arranque
+
+        /// <summary>
+        /// Una vez por arranque, ya con el enlace en OK, pide la sesión en curso y la anterior para completar
+        /// <c>bars_1m</c>. Va aparte del paso 3 para no demorar el rearme.
+        /// </summary>
+        private void StepHistory(DateTime nowUtc)
         {
-            var have = new HashSet<DateTime>();
-            foreach (EtBar b in bars) have.Add(b.CloseEt);
+            if (!_historyPending || _guard.Phase != LinkPhase.Ok) return;
+            if (_nextHistoryUtc > nowUtc + HistoryRetry) _nextHistoryUtc = nowUtc; // reloj corregido hacia atrás
+            if (nowUtc < _nextHistoryUtc || nowUtc.Second < BarSettleSec) return;
+            if (++_historyAttempts > MaxHistoryAttempts)
+            {
+                _historyPending = false;
+                _host.Log("Velas del arranque: sin respuesta útil del proveedor; pueden faltar velas en la base.");
+                return;
+            }
+            _nextHistoryUtc = nowUtc + HistoryRetry;
+            _historyRequestUtc = nowUtc;
+            _host.RequestHistory(PreviousSessionStart(SessionFilter.UtcToEt(nowUtc)), nowUtc);
+        }
+
+        /// <summary>Respuesta de <see cref="IRecoveryHost.RequestHistory"/>; <paramref name="bars"/> null si falló.</summary>
+        public void OnHistory(DateTime requestUtc, IList<EtBar> bars)
+        {
+            // Con el enlace cortado la respuesta puede estar trunca: se vuelve a pedir al recuperarse.
+            if (!_historyPending || requestUtc != _historyRequestUtc || bars == null || _guard.Phase != LinkPhase.Ok) return;
+            DateTime requestEt = SessionFilter.UtcToEt(requestUtc);
+            DateTime startEt = PreviousSessionStart(requestEt);
+            SortedDictionary<DateTime, EtBar> closed = BarRecovery.Closed(bars, requestEt);
+            var send = new List<EtBar>();
+            foreach (EtBar b in closed.Values) if (b.CloseEt > startEt) send.Add(b);
+            if (send.Count == 0) return;
+            _historyPending = false;
+            _engine.ResendBars(send);
+
             int missing = 0;
-            for (DateTime day = PreviousSessionStart(requestEt).AddHours(6); day < requestEt.Date; day = day.AddDays(1))
+            for (DateTime day = startEt.AddHours(6); day <= requestEt.Date; day = day.AddDays(1))
                 for (DateTime t = day + SessionFilter.RthOpenEt; t < day + PreMarketLevels.RthCloseEt; )
                 {
                     t = t.AddMinutes(1);
-                    if (!have.Contains(t) && _host.IsTradingMinute(t)) missing++;
+                    if (t <= requestEt && !closed.ContainsKey(t) && _host.IsTradingMinute(t)) missing++;
                 }
-            if (missing > 0) _host.Log("Enlace: faltan " + missing + " velas RTH de la sesión anterior en el reenvío de arranque.");
+            _host.Log("Velas del arranque: " + send.Count + " enviadas" + (missing > 0 ? "; faltan " + missing + " de RTH." : "."));
         }
 
         /// <summary>Respuesta de <see cref="IRecoveryHost.RequestBars"/>; <paramref name="bars"/> null si falló.</summary>
@@ -657,7 +697,6 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 return;
             }
             if (!_guard.BarsPassed(requestUtc)) return;
-            if (_engine.ResendOnStart) LogMissingBefore(r.Bars, requestEt);
             _engine.OnBarsRecovered(r.Bars, gapEt, backEt, requestEt);
             _host.Log("Enlace: velas recuperadas hasta las " + requestEt.ToString("HH:mm") + " ET.");
         }

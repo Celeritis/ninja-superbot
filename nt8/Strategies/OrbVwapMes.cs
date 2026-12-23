@@ -69,6 +69,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private LinkState _pricesLink = LinkState.Down;
         private SessionIterator _sessions;
         private BarsRequest _barsRequest;
+        private BarsRequest _historyRequest; // velas del arranque, para la base
         private readonly HashSet<string> _seenExecutions = new HashSet<string>();
         // Cierres enviados por el cierre seguro para la posición de un trade del motor.
         private readonly Dictionary<Order, Guid> _tradeCloses = new Dictionary<Order, Guid>();
@@ -163,6 +164,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 {
                     _barsRequest.Dispose();
                     _barsRequest = null;
+                }
+                if (_historyRequest != null)
+                {
+                    _historyRequest.Dispose();
+                    _historyRequest = null;
                 }
                 if (_bus != null)
                 {
@@ -590,7 +596,16 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                     _s._tradeCloses[_s._closeOrder] = _s._engine.TradeUuid.Value;
             }
 
-            public void RequestBars(DateTime fromEt, DateTime requestUtc) { _s.RequestBars(fromEt, requestUtc); }
+            public void RequestBars(DateTime fromEt, DateTime requestUtc)
+            {
+                _s.RequestBars(ref _s._barsRequest, fromEt, requestUtc,
+                               (r, bars, error) => r.OnBars(requestUtc, bars, error));
+            }
+
+            public void RequestHistory(DateTime fromEt, DateTime requestUtc)
+            {
+                _s.RequestBars(ref _s._historyRequest, fromEt, requestUtc, (r, bars, error) => r.OnHistory(requestUtc, bars));
+            }
 
             public void Log(string message) { OrbVwapMes.Log("OrbVwapMes: " + message, LogLevel.Warning); }
         }
@@ -604,17 +619,18 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// <summary>
         /// Velas 1m del proveedor. Por cantidad y no por fechas: NT8 redondea las fechas a días de sesión completos.
         /// </summary>
-        private void RequestBars(DateTime fromEt, DateTime requestUtc)
+        private void RequestBars(ref BarsRequest slot, DateTime fromEt, DateTime requestUtc,
+                                 Action<LinkRecovery, List<EtBar>, string> onBars)
         {
             int minutes = (int)Math.Ceiling((requestUtc - SessionFilter.EtToUtc(fromEt)).TotalMinutes) + 5;
-            if (_barsRequest != null) _barsRequest.Dispose();
-            _barsRequest = new BarsRequest(Instrument, Math.Max(10, minutes))
+            if (slot != null) slot.Dispose();
+            slot = new BarsRequest(Instrument, Math.Max(10, minutes))
             {
                 BarsPeriod = new BarsPeriod { BarsPeriodType = BarsPeriodType.Minute, Value = 1 },
                 TradingHours = BarsArray[1].TradingHours,
                 MergePolicy = MergePolicy.DoNotMerge // van a bars_1m con el nombre de este contrato
             };
-            _barsRequest.Request((req, code, message) =>
+            slot.Request((req, code, message) =>
             {
                 // Hilo del proveedor: se copia todo acá y se procesa en el de la estrategia.
                 List<EtBar> bars = null;
@@ -630,12 +646,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                     }
                     TriggerCustomEvent(o =>
                     {
-                        if (_recovery != null && State == State.Realtime) _recovery.OnBars(requestUtc, bars, error);
+                        if (_recovery != null && State == State.Realtime) onBars(_recovery, bars, error);
                     }, null);
                 }
                 catch (Exception ex)
                 {
-                    // Una excepción sin capturar en este hilo cierra NinjaTrader. Se vuelve a pedir a los 10 s.
+                    // Una excepción sin capturar en este hilo cierra NinjaTrader. Se vuelve a pedir.
                     Log("OrbVwapMes: velas: " + ex.GetType().Name, LogLevel.Warning);
                 }
             });
