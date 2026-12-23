@@ -16,6 +16,14 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         public BusResult Enqueue(BarRow row) { Bars.Add(row); return BusResult.Success; }
         public BusResult Enqueue(SignalRow row) { Signals.Add(row); return BusResult.Success; }
         public BusResult Enqueue(TradeRow row) { Trades.Add(row); return BusResult.Success; }
+        public bool FailSignals;
+        public BusResult WriteNow(SignalRow row)
+        {
+            if (FailSignals) return BusResult.Failure("signals: prueba.");
+            Signals.Add(row);
+            return BusResult.Success;
+        }
+        public bool HasPendingTradingRows { get { return false; } }
         public BusResult Flush() { Flushes++; return BusResult.Success; }
         public BusResult WriteHeartbeat(Heartbeat hb) { return BusResult.Success; }
         public int PendingRows { get { return 0; } }
@@ -43,7 +51,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         {
             var s = new EngineSettings { NewsFromDayConfig = false, RunMode = RunMode.Backtest };
             if (tweak != null) tweak(s);
-            E = new OrbEngine(s, Bus, d => Config, m => Log.Add(m));
+            E = new OrbEngine(s, Bus, d => Config, null, m => Log.Add(m));
         }
 
         public static DateTime Et(DateTime day, int h, int m) { return day.Date.AddHours(h).AddMinutes(m); }
@@ -733,13 +741,33 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
-        public void Equity_no_disponible_bloquea_con_detalle()
+        public void Equity_desconocido_sin_posicion_no_bloquea_pero_impide_la_entrada()
         {
-            var s = new Sim();
-            s.Equity = double.NaN;
-            s.History(Day);
-            Assert.Equal(StateReason.EquityFloor, s.E.Reason);
-            Assert.Contains("no disponible", s.E.Detail);
+            foreach (double unknown in new[] { double.NaN, 0.0, -1.0 })
+            {
+                var s = new Sim { Equity = unknown };
+                s.UpToOr(Day);
+                Assert.Equal(BotState.Armed, s.E.State);
+                s.Ramp(Et(9, 45), Et(9, 50), 5009, 5010);
+                Assert.Null(s.Last(EngineCommandKind.Enter));
+                Assert.Empty(s.Bus.Signals);
+                Assert.Equal(0, s.E.TradesToday);
+                Assert.Equal(EntryImpediments.EquityUnknown, s.E.Impediments);
+                s.Equity = 500;                               // vuelve la lectura: la próxima señal sí entra
+                s.Ramp(Et(9, 50), Et(9, 55), 5010.5, 5011);
+                Assert.NotNull(s.Last(EngineCommandKind.Enter));
+            }
+        }
+
+        [Fact]
+        public void Equity_desconocido_con_posicion_cierra_y_bloquea_DISCONNECTED()
+        {
+            Sim s = LongSignalAt0950();
+            EngineCommand e = s.Last(EngineCommandKind.Enter);
+            s.E.OnEntryFilled(e.TradeUuid, e.Side, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
+            List<EngineCommand> cmds = s.E.OnTick(5010.25, Et(9, 51), 0);
+            Assert.Equal(EngineCommandKind.Exit, Assert.Single(cmds).Kind);
+            Assert.Equal(StateReason.Disconnected, s.E.Reason);
         }
 
         [Fact]

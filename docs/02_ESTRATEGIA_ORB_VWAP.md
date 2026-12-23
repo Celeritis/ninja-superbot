@@ -1,4 +1,6 @@
-# 02 · Estrategia ORB + VWAP — Especificación v0.8.2
+# 02 · Estrategia ORB + VWAP — Especificación v0.8.3
+
+> **Cambios v0.8.3:** precisión de §1 al implementarla: un arranque posterior a `LastEntryET` termina en `WINDOW_CLOSED`, no en `CONFIG_INVALID`. Sin cambios de valores.
 
 > **Cambios v0.8.2:** de noche, la exigencia de velas dentro del corte rige solo con 5 minutos o más de mercado abierto (§7.1): el mantenimiento diario y los minutos sin operaciones no tienen velas y dejaban el día en pausa.
 
@@ -29,7 +31,7 @@ Leer `day_config.json`:
 **Estado del día (`day_state.json`, solo sim/vivo).** Lo exige el tipo de cuenta, no un parámetro: toda cuenta que no sea backtest ni Playback lee el estado que publica el core al pasar a tiempo real y a las 09:30 ET de cada día. En esas cuentas, `NewsBlockSource = Manual` ⇒ `CONFIG_INVALID`. Hasta aplicar el estado no se envían entradas.
 1. Escribe sus lotes pendientes y espera a que no queden `signals_*.csv` ni `trades_*.csv` en el bus.
 2. Acepta solo un archivo con `ts` posterior a ese momento, `date_et` del día de sesión y `complete = true`. Si falta, está en uso o no cumple alguna de esas condiciones, sigue esperando.
-3. Espera hasta `LastEntryET`, sin enviar entradas; mientras tanto el OR, el VWAP y los niveles se siguen calculando y `state` queda en `PRE_MARKET`; al aplicar los archivos se recorren los estados de §8 con el OR ya calculado. Si llega a esa hora sin lograrlo ⇒ `DONE` + `CONFIG_INVALID`, con el motivo en `state_detail`. A los 120 s de espera desde las 09:30 ET (o desde el arranque, si es posterior) deja un aviso en el log de NT8. Un archivo que no cumple `bus_schema/day_state.schema.json` o con otro major de `version` pasa a ese estado sin esperar.
+3. Espera hasta `LastEntryET`, sin enviar entradas; mientras tanto el OR, el VWAP y los niveles se siguen calculando y `state` queda en `PRE_MARKET`; al aplicar los archivos se recorren los estados de §8 con el OR ya calculado. Si llega a esa hora sin lograrlo ⇒ `DONE` + `CONFIG_INVALID`, con el motivo en `state_detail`. Si la estrategia arranca después de `LastEntryET`, el día queda en `DONE` (`WINDOW_CLOSED`): no faltó ningún archivo. El estado se sigue leyendo, porque puede traer un bloqueo. A los 120 s de espera desde las 09:30 ET (o desde el arranque, si es posterior) deja un aviso en el log de NT8. Un archivo que no cumple `bus_schema/day_state.schema.json` o con otro major de `version` pasa a ese estado sin esperar.
 4. El estado leído **solo endurece** el que haya en memoria: se queda con el bloqueo más grave, el máximo de cada contador y el menor PnL realizado del día; `lock_reason = null` no levanta un `LOCKED` ni un `DONE`. El PnL semanal previo es el del core. Luego aplica la primera condición que se cumpla: `lock_reason` no null ⇒ `LOCKED` con ese motivo; `unresolved_today > 0` sin un trade abierto propio ⇒ `LOCKED` (`ORDER_REJECTED`); `winner` ⇒ `DONE` (`WINNER`); cupo o ambas direcciones usadas ⇒ `DONE` (`MAX_TRADES`). Al final vuelve a evaluar RiskGuard.
 5. Si el estado o `day_config` llegan después de las 09:30 ET, solo valen las velas de 5 min que cierran después de aplicarlos: no se persigue una señal anterior.
 

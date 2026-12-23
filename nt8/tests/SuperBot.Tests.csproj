@@ -20,6 +20,8 @@
     <Compile Include="..\Strategies\Modules\BusJson.cs" Link="Modules\BusJson.cs" />
     <Compile Include="..\Strategies\Modules\BusIO.cs" Link="Modules\BusIO.cs" />
     <Compile Include="..\Strategies\Modules\DayConfigReader.cs" Link="Modules\DayConfigReader.cs" />
+    <Compile Include="..\Strategies\Modules\DayStateReader.cs" Link="Modules\DayStateReader.cs" />
+    <Compile Include="..\Strategies\Modules\SafeClose.cs" Link="Modules\SafeClose.cs" />
     <Compile Include="..\Strategies\Modules\ControlReader.cs" Link="Modules\ControlReader.cs" />
     <Compile Include="..\Strategies\Modules\VwapCalc.cs" Link="Modules\VwapCalc.cs" />
     <Compile Include="..\Strategies\Modules\PreMarketLevels.cs" Link="Modules\PreMarketLevels.cs" />
