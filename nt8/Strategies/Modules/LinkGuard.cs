@@ -254,7 +254,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (_phase == LinkPhase.Ok || !_linkBackUtc.HasValue) return false;
             long min = TimeSpan.TicksPerMinute;
             long backMinuteClose = (_linkBackUtc.Value.Ticks / min + 1) * min;
-            if (requestUtc.Ticks < backMinuteClose) return false;
+            if (requestUtc.Ticks < backMinuteClose || requestUtc > _lastUtc) return false; // futuro = reloj corregido
             _barsOk = true;
             return true;
         }

@@ -178,6 +178,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Assert.False(s.G.BarsPassed(s.Now)); // :51, el minuto sigue abierto
             s.Run(9);
             Assert.Equal(0, s.Now.Second);
+            Assert.False(s.G.BarsPassed(s.Now.AddMinutes(5))); // pedido anterior a un salto de reloj
             Assert.True(s.G.BarsPassed(s.Now));
         }
 
