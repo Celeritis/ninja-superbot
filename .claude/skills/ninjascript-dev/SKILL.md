@@ -33,7 +33,7 @@ description: Desarrollar la estrategia OrbVwapMes y sus módulos en NinjaScript 
 7. `BusIO`: escritura atómica (`.tmp` + `File.Replace`/`File.Move`), `try/catch` sin romper la estrategia; en historical no escribir heartbeat.
 8. `RiskGuard` consulta PnL realizado + no realizado del día; al violar ⇒ `ExitLong/ExitShort`, estado `LOCKED`.
 9. Toda transición a `DONE` o `LOCKED` fija `state_reason` (y `state_detail` si aporta) en el heartbeat (contrato v1.1.0); configuración inválida ⇒ `DONE` + `CONFIG_INVALID` (docs/02 §1).
-10. Ante `OrderState.Rejected` o `ConnectionStatus` distinto de conectado ⇒ flatten + `LOCKED` + evento al bus. Excepción: el `Connecting` inicial al activar la estrategia (`ConnectionGate`, docs/02 §7).
+10. Ante `OrderState.Rejected` ⇒ flatten + `LOCKED` + evento al bus. Un corte de conexión o de datos en sim/vivo sigue docs/02 §7.1 (`LinkRecovery`): pausa, verifica y rearma; con el enlace de órdenes caído no se envía ninguna orden. En Playback rige `ConnectionGate`.
 11. Logging: `Print` solo en debug; eventos relevantes al bus.
 
 ## Entrega

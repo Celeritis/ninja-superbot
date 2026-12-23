@@ -72,6 +72,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private bool _barsOk;
         private DateTime _countDateEt = DateTime.MinValue;
         private int _cuts;
+        private int _cutId;
 
         /// <param name="lastEntryEt">LastEntryET (§9): fin de la ventana en la que se cuentan los cortes.</param>
         public LinkGuard(TimeSpan lastEntryEt)
@@ -81,6 +82,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         public LinkPhase Phase { get { return _phase; } }
         public CutCause Cause { get { return _cause; } }
+        /// <summary>Cambia con cada corte nuevo, también si empieza antes de volver a OK.</summary>
+        public int CutId { get { return _cutId; } }
         /// <summary>Inicio (UTC) del corte en curso o del último.</summary>
         public DateTime CutStartUtc { get { return _cutStartUtc; } }
         /// <summary>Último rearme (UTC). Una señal cerrada antes o en ese instante no se opera.</summary>
@@ -244,6 +247,17 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         }
 
         /// <summary>
+        /// Una lectura posterior ya no confirma la cuenta (docs/02 §7.1: los pasos 1 y 2 se repiten en cada ciclo). No se
+        /// vuelve a OK hasta comprobarla otra vez, con un plazo nuevo: el anterior se había cumplido.
+        /// </summary>
+        public void AccountRevoked()
+        {
+            if (_phase == LinkPhase.Ok || !_accountOk) return;
+            _accountOk = false;
+            _ordersBackUtc = _lastUtc;
+        }
+
+        /// <summary>
         /// Las velas están completas hasta el último minuto cerrado a la hora del pedido (paso 3). Se ignora si el pedido
         /// es anterior al cierre del minuto en que volvieron los datos: esa vela llegó incompleta y hay que volver a
         /// pedirla una vez cerrada.
@@ -310,6 +324,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private void BeginCut(DateTime nowUtc, CutCause cause, DateTime gapStartUtc)
         {
             _phase = LinkPhase.Cut;
+            _cutId++;
             _cause = cause;
             _cutStartUtc = nowUtc;
             _tickFloorUtc = nowUtc;
