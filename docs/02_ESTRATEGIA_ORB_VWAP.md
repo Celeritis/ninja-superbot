@@ -1,4 +1,6 @@
-# 02 · Estrategia ORB + VWAP — Especificación v0.8.3
+# 02 · Estrategia ORB + VWAP — Especificación v0.9
+
+> **Cambios v0.9:** el ancho del OR se mide contra el ATR(14) diario, no en puntos (§1, §3); el stop es medio rango, sin mínimo ni tope en puntos (§6); una entrada solo se envía si la pérdida posible con costos cabe en lo que resta del límite diario (§7.2); no se opera si el costo supera 0,15R (§3). Cambia parámetros de §9. Aprobado por René el 22/12/2026; **pendiente de implementar** en `nt8/`: hasta entonces el código usa los valores de v0.8. Ver `docs/adr/0012`.
 
 > **Cambios v0.8.3:** precisión de §1 al implementarla: un arranque posterior a `LastEntryET` termina en `WINDOW_CLOSED`, no en `CONFIG_INVALID`. Sin cambios de valores.
 
@@ -22,6 +24,9 @@
 
 ## 1. Pre-market (automático)
 Calcular antes de 9:30 ET: PDH, PDL, PDC (RTH previa), ONH, ONL (18:00–9:30 ET), gap = open − PDC, ATR(14) diario.
+
+**ATR(14) diario:** media simple del rango verdadero de las 14 RTH previas (09:30–16:00 ET), con datos hasta la RTH anterior, nunca de la de hoy. Rango verdadero = `max(H, C previo) − min(L, C previo)`, con el cierre de la RTH anterior; hacen falta 15 RTH previas. Las ruedas acortadas cuentan como una más. En un cambio de contrato, el cierre previo es el del mismo contrato o el de una serie ajustada: un salto de roll no es volatilidad. Si faltan RTH ⇒ `DONE` (`FILTER_FAIL`, `state_detail` con el motivo): sin ATR no se puede verificar el ancho.
+
 Leer `day_config.json`:
 - `mode`: `TRADE` / `NO_TRADE`. FOMC ⇒ `NO_TRADE`.
 - `news_block_windows`: lista de ventanas ET del día, p. ej. `["09:58-10:05"]`. La arma el core a partir de `econ_events` (eventos de impacto alto dentro de 9:45–11:00 ET). Lista vacía = sin bloqueos.
@@ -45,10 +50,14 @@ Backtest y Playback no leen `day_state.json`: la semana se acumula en el motor. 
 ## 3. Filtros (todos deben pasar)
 | Filtro | Regla | Parámetro |
 |---|---|---|
-| Ancho | `ORwMin ≤ ORw ≤ ORwMax` | 4 / 14 pts |
+| Ancho | `ORw ≤ ORwMaxAtr × ATR(14)`; con `ORwMaxAtr = 0` no hay máximo, pero el ATR se exige igual | `ORwMaxAtr = 0,30` (provisional, ver §9) |
+| Costo | `CostRtUSD ≤ MaxCostR × R`, con R en USD (stop × valor del punto) | `MaxCostR = 0,15`, `CostRtUSD = 4,40` ⇒ stop ≥ 6 pts |
+| Presupuesto | la pérdida posible con costos cabe en el límite diario (§7.2) | `DailyLossUSD` |
 | Modo | `day_config.mode == TRADE` | — |
 | Espacio | distancia del cierre de la vela de señal al nivel más cercano (PDH/PDL/ONH/ONL) en la dirección del trade ≥ 1R (R = stop en puntos); sin nivel en esa dirección = sin límite. Se evalúa por señal (`reject_reason = ROOM`); sin niveles previos disponibles ⇒ `DONE` (`FILTER_FAIL`) | `RoomMinR = 1.0` |
 | Noticias | la hora ET de **ejecución** de la entrada no cae dentro de ninguna ventana de `NewsBlockWindows` | `["09:58-10:05"]` cuando hay dato de 10:00 |
+
+Ancho, costo y presupuesto dependen solo del OR y de los límites del día: se evalúan al cerrar el OR y, si fallan ⇒ `DONE` (`FILTER_FAIL`, con los valores en `state_detail`), sin señales. El mínimo de ancho en puntos deja de existir: lo reemplaza el filtro de costo.
 
 El filtro de noticias se evalúa en cada señal (no descarta el día): una señal bloqueada se registra con `reject_reason = NEWS_BLOCK` y la estrategia sigue `ARMED` para señales posteriores.
 
@@ -69,7 +78,7 @@ Pendiente: `VWAP[0] − VWAP[3 barras 5m]`.
 ## 6. Salidas
 | Regla | Valor |
 |---|---|
-| Stop inicial | `clamp(0.5 × ORw, 3, 6)` pts ($15–30), redondeado hacia arriba al tick y reacotado a `StopMax` |
+| Stop inicial | `StopFactor × ORw` (0,5), redondeado hacia arriba al tick. Sin tope: si el riesgo no cabe, no se opera (§7.2); nunca se achica el stop |
 | Target | 1,8R (`TargetR`), en ticks: `floor(1,8 × stopTicks)` |
 | Break-even | a +1R ⇒ stop a entrada + 1 tick |
 | Time stop | a los 60 min del fill, si el PnL actual es < +0,5R ⇒ salir (se evalúa en cada tick desde ese momento) |
@@ -80,6 +89,7 @@ Variante B: trailing por VWAP en lugar de target fijo.
 ## 7. RiskGuard (cuenta $500)
 - 1 contrato.
 - Pérdida diaria máx. $50 ⇒ `LOCKED`.
+- Presupuesto previo a la entrada: §7.2.
 - Pérdida semanal máx. $100 ⇒ `LOCKED` hasta lunes.
 - Equity < $350 ⇒ `LOCKED` (motivo `EQUITY_FLOOR`), apagado total y revisión.
 - Orden rechazada ⇒ flatten + `LOCKED` (`ORDER_REJECTED`). Un corte de conexión o de datos sigue §7.1: solo bloquea (`DISCONNECTED`) si la verificación al volver falla.
@@ -150,6 +160,25 @@ En un trade retomado, MAE y MFE salen de los ticks recibidos, las velas de 1 min
 
 Constantes provisionales, a calibrar con los cortes que registre F3; cambiarlas requiere aprobación: 90 s, 30 s, 15 s, 10 s, 60 s y 3 cortes. Los 48 s de reintentos y los 120 s del watchdog (`docs/03` §4) se cambian juntos.
 
+### 7.2 Presupuesto de riesgo antes de entrar
+
+```
+pérdida posible = stop (pts) × valor del punto + CostRtUSD
+resta del día   = pérdida diaria efectiva + PnL neto realizado del día
+```
+
+Con pérdida posible > resta del día no se envía la entrada. R sale del OR, así que el control se hace al cerrarlo o recalcularlo (§7.1), al aplicar `day_state` o `day_config`, al cerrar cada trade y otra vez justo antes de enviar cada entrada; si no cabe ⇒ `DONE` (`FILTER_FAIL`, `state_detail` con ambos montos). Sin OR todavía, queda para `FILTER_CHECK`. Precedencia: `LOCKED`, `WINNER`, `MAX_TRADES` y, por último, este control. La pérdida diaria efectiva es la de §7, ya endurecida por `day_config`. El control no reemplaza a RiskGuard, que sigue evaluando cada tick.
+
+Con `DailyLossUSD = 50` y `CostRtUSD = 4,40`, el stop máximo operable es de 9 pts (OR de hasta 18), y tras un stop completo no hay segundo trade.
+
+El control cubre solo el límite diario. Cerca del límite semanal o del piso de equity, una entrada permitida puede terminar cortada por RiskGuard antes de su stop.
+
+Valores no finitos, `CostRtUSD ≤ 0`, `MaxCostR ≤ 0`, `StopFactor ≤ 0` u `ORwMaxAtr < 0` ⇒ `CONFIG_INVALID`. En sim/vivo, también un `DailyLossUSD` mayor a 50, un `WeeklyLossUSD` mayor a 100 o un `EquityFloorUSD` menor a 350: los valores de backtest no pueden llegar a una cuenta.
+
+Un fill de entrada desconocido se cierra y bloquea como hasta ahora; su R se registra con el stop del OR vigente y, sin OR, con 6 pts.
+
+**Backtest de edge (E1–E8 de `docs/05`):** se corre en R, sin límites en USD: `DailyLossUSD`, `WeeklyLossUSD` y `EquityFloorUSD` se fijan en valores que no actúan y quedan registrados en los `params` de la corrida. Si actuaran, el resultado mediría el capital y no la estrategia. El informe de F2 suma, sin ser gate, los mismos resultados solo con los trades que pasan este control con los límites de vivo: es la muestra que de verdad se operaría.
+
 ## 8. Máquina de estados
 ```
 PRE_MARKET → BUILDING_OR → FILTER_CHECK ─falla→ DONE
@@ -159,8 +188,10 @@ PRE_MARKET → BUILDING_OR → FILTER_CHECK ─falla→ DONE
 El estado del enlace (§7.1) es independiente: durante un corte la máquina conserva su estado y `heartbeat.connected` informa si órdenes y precios figuran `Connected` en NT8 (`docs/03` §4).
 
 ## 9. Parámetros (`[NinjaScriptProperty]`)
-`ORMinutes=15, ORwMin=4, ORwMax=14, StopFactor=0.5, StopMin=3, StopMax=6, TargetR=1.8, BEatR=1.0, TimeStopMin=60, LastEntryET=11:00, FlatET=15:50, MaxTradesDay=2, DailyLossUSD=50, WeeklyLossUSD=100, EquityFloorUSD=350, EntryMode={CloseConfirm,StopOrder}, ExitMode={FixedTarget,VwapTrail}, NewsBlockWindows="09:58-10:05", NewsBlockSource={DayConfig,Manual}`.
+`ORMinutes=15, AtrDays=14, ORwMaxAtr=0.30, StopFactor=0.5, MaxCostR=0.15, CostRtUSD=4.40, TargetR=1.8, BEatR=1.0, TimeStopMin=60, LastEntryET=11:00, FlatET=15:50, MaxTradesDay=2, DailyLossUSD=50, WeeklyLossUSD=100, EquityFloorUSD=350, EntryMode={CloseConfirm,StopOrder}, ExitMode={FixedTarget,VwapTrail}, NewsBlockWindows="09:58-10:05", NewsBlockSource={DayConfig,Manual}`.
 
+- `ORwMaxAtr`: 0,30 es provisional, el más restrictivo de los tres candidatos. F2 compara **0,30, 0,45 y sin máximo** (`0` = sin máximo), fijados antes de mirar resultados; cada uno suma a N (`docs/05` §5). No pasa a vivo un valor que no haya pasado F2.
+- `CostRtUSD`: costo ida y vuelta por contrato. 4,40 = 1,90 de comisión, compensación, bolsa y NFA + 1 tick de slippage por lado. Es una estimación: confirmar con el plan vigente y con F3. Se usa solo para filtrar; el PnL sigue usando los costos reales.
 - `NewsBlockWindows`: string `HH:mm-HH:mm[;HH:mm-HH:mm…]` en ET. Valor usado solo si `NewsBlockSource = Manual` (backtest/Playback). Con `DayConfig`, si el `day_config.json` de hoy no aparece antes de `LastEntryET` el día no se opera (§1). Ventanas semiabiertas `[inicio, fin)` sobre la hora ET de ejecución, sin espacios. Valor inválido ⇒ día sin operar (§1).
 - `NewsBlockSource = DayConfig` (vivo/sim): se usan las ventanas de `day_config.news_block_windows`.
 - En backtest, las ventanas por día se cargan desde un CSV exportado de `econ_events` para no sesgar el resultado.
@@ -170,6 +201,7 @@ El estado del enlace (§7.1) es independiente: durante un corte la máquina cons
 OnBarClose(5m):
   if state==ARMED && etTime in [LastORbar, LastEntryET]:
     if InNewsBlock(etExecTime): LogSignal(reject=NEWS_BLOCK); return
+    if stopPts*PointValue+CostRtUSD > dailyLossEff+realizedToday: state=DONE(FILTER_FAIL); return
     if Close>ORH && Close>VWAP && vwapSlope>=0 && !longDone && roomLong>=R:
        EnterLong(1); SetStop(entry-stopPts); SetTarget(entry+TargetR*stopPts)
     elif Close<ORL && Close<VWAP && vwapSlope<=0 && !shortDone && roomShort>=R:
@@ -177,5 +209,5 @@ OnBarClose(5m):
 OnEachTick (en posición):
   if pnlPts >= BEatR*stopPts → mover stop a BE+1tick
   if minutesInTrade>=TimeStopMin && pnlPts<0.5*stopPts → Exit
-  if dailyPnL <= -DailyLossUSD → Flatten; state=LOCKED
+  if dailyPnL <= -dailyLossEff → Flatten; state=LOCKED
 ```
