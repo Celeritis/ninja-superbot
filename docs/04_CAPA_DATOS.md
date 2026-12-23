@@ -33,7 +33,7 @@ Implementado en `db/migrations/0001_init.up.sql` (fuente de verdad del DDL). Enu
 | Tabla | Columnas clave |
 |---|---|
 | `strategy_versions` | `version PK (semver), git_sha, params jsonb, created_at` — Go da de alta la fila al ver una versión nueva en el bus; `git_sha` y `params` pueden ser null |
-| `backtest_runs` | `id PK, strategy_version FK, params jsonb, data_from, data_to, n_trades, expectancy_r, t_stat, dsr, passed, created_at` — un intento por fila, incluidos los descartados (`docs/05` §5); N = intentos sobre el mismo rango de datos |
+| `backtest_runs` | `id PK, strategy_version FK, params jsonb, data_from, data_to, n_trades, expectancy_r, t_stat, dsr, passed, created_at` — un intento por fila, incluidos los descartados (`docs/05` §5); N = configuraciones distintas evaluadas sobre los mismos datos, sin contar las filas con `"role": "neighbor"` en `params` (`docs/05` §2.1 y §5) |
 | `instruments` | `symbol PK (nombre NT8 "MES MM-YY"), root, expiry, tick_size, tick_value` — Go hace upsert al verlo por primera vez |
 | `sessions` | `session_date, instrument (PK compuesta), pdh, pdl, pdc, onh, onl, gap, atr14, orh, orl, orw, mode, skip_reason` |
 | `signals` | `signal_id uuid PK, ts, session_date (ET), instrument FK, direction, taken, reject_reason, filters jsonb, run_mode, strategy_version FK` — `taken` ⇔ `reject_reason` null; `instrument` lo completa Go desde el `day_config` del día |
