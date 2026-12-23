@@ -1,4 +1,6 @@
-# 05 · Roadmap y gates — v0.2.3
+# 05 · Roadmap y gates — v0.2.4
+
+> **Cambios v0.2.4 (22/12/2026):** gate nuevo E9: los 12 meses reservados no pueden dar pérdida. Los demás umbrales no cambian. Ver `docs/adr/0013`.
 
 > **Cambios v0.2.3 (22/12/2026):** plan de pruebas de F2 cerrado de antemano, con 8 configuraciones (§2.1), e histórico desde 2019; sin cambios en umbrales. Precisa cómo se elige la configuración y cómo se evalúan E4 y E8. Ver `docs/adr/0013`.
 
@@ -16,7 +18,7 @@
 | F1a | Estrategia + BusIO en Playback | Heartbeat cada 10 s y lectura de `day_config` |
 | F1b | RPA básico: scheduler, watchdog, ATI, Telegram | FLATTEN por ATI en sim ante heartbeat caído |
 | F1d | Dashboard vistas 1–3 | Playback visible de punta a punta |
-| F2 | Backtest (MES desde 2019 si hay ticks) + validación | **Todos** los gates E1–E8 de §2 |
+| F2 | Backtest (MES desde 2019 si hay ticks) + validación | **Todos** los gates E1–E9 de §2 |
 | F2-K | Viabilidad de capital | Gates K1–K2 de §3 con el capital disponible |
 | F3 | Stack completo 24/7 en sim, 4 semanas | Gates O1–O4 de §4 |
 | F4 | Vivo, 1 MES, $500 | 20 días respetando RiskGuard |
@@ -42,6 +44,7 @@ Precondiciones del backtest (si no se cumplen, el resultado no es evaluable):
 | E6 | Concentración | Top 5 trades ≤ 50% del neto |
 | E7 | Consistencia temporal | Ningún año calendario con expectativa neta < −0,05R; el resultado no depende de un solo año |
 | E8 | Estabilidad de parámetros | El elegido está en una meseta: vecinos inmediatos con expectativa ≥ 50% de la del elegido |
+| E9 | Reserva: últimos 12 meses, no vistos al elegir (§2.1) | Expectativa neta por trade (R) ≥ 0; con menos de 20 trades, no concluyente |
 
 Referencia de potencia (σ ≈ 1,2R por trade): para detectar 0,10R con t ≥ 2 hacen falta ~575 trades; con t ≥ 2,73, ~1075. Con 200 trades y t ≥ 2, la expectativa observada tiene que ser ≥ ~0,17R. Si la muestra no alcanza, el resultado es **no concluyente**, no "pasa".
 
@@ -61,8 +64,8 @@ Son 8 configuraciones, cerradas antes de ver resultados: **N = 8, t\_min = 2,73*
 | 8 | 0,30 | `FixedTarget` | sí | **no** |
 
 - Las pruebas 7 y 8 parten de la base y no de la mejor de las otras: elegir después de mirar sumaría configuraciones ocultas a N.
-- **Elección:** se elige una sola configuración, la de mayor t de la expectativa neta en R sobre toda la muestra salvo los últimos 12 meses. Con diferencias menores a 0,1, la de número más bajo. Esa configuración fija pasa por E1–E8 sobre toda la muestra; si falla, no hay suplente.
-- **Reserva:** los últimos 12 meses no se miran antes de elegir y se informan aparte. Son el único tramo que la elección no vio: el OOS de E5 incluye períodos usados para elegir. La reserva no tiene umbral propio; si lleva uno, lo define René antes de la primera corrida.
+- **Elección:** se elige una sola configuración, la de mayor t de la expectativa neta en R sobre toda la muestra salvo los últimos 12 meses. Con diferencias menores a 0,1, la de número más bajo. Esa configuración fija pasa por E1–E8 sobre toda la muestra y por E9 sobre la reserva; si falla, no hay suplente.
+- **Reserva:** los últimos 12 meses no se miran antes de elegir y se informan aparte. Son el único tramo que la elección no vio: el OOS de E5 incluye períodos usados para elegir. Por eso llevan un gate propio, E9. Es un mínimo, no una prueba de edge: con tan pocos trades, no perder puede ser azar. Se evalúa una sola vez; si falla, no se elige otra configuración ni se cambia el tramo reservado.
 - **E4 con `VwapTrail`:** la dirección al azar usa el mismo stop y las mismas reglas de salida; la salida por VWAP se activa con el primer cierre del lado favorable (`docs/02` §6).
 - **E8:** los vecinos se corren después de elegir (`ORwMaxAtr` ± 0,10, y 0,60 como vecino de "sin máximo"; `StopFactor` ± 0,1, `TargetR` ± 0,3, donde apliquen). Solo pueden descartar la elegida, nunca reemplazarla; por eso se registran en `backtest_runs` con `"role": "neighbor"` en `params`, pero no suman a N, como excepción a §5.
 - Las pruebas 7 y 8 pueden resultar elegidas, pero llevarlas a sim o vivo requiere aprobación de René.
