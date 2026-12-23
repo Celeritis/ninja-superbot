@@ -604,7 +604,16 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
             public void RequestHistory(DateTime fromEt, DateTime requestUtc)
             {
-                _s.RequestBars(ref _s._historyRequest, fromEt, requestUtc, (r, bars, error) => r.OnHistory(requestUtc, bars));
+                try
+                {
+                    _s.RequestBars(ref _s._historyRequest, fromEt, requestUtc,
+                                   (r, bars, error) => r.OnHistory(requestUtc, bars));
+                }
+                catch (Exception ex)
+                {
+                    // Solo completa la base: no puede interrumpir el reloj, quizá con una posición abierta.
+                    Log("velas del arranque: " + ex.GetType().Name);
+                }
             }
 
             public void Log(string message) { OrbVwapMes.Log("OrbVwapMes: " + message, LogLevel.Warning); }
