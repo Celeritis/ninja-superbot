@@ -14,9 +14,20 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
     /// <summary>Motivo que NT8 informa con un cambio de conexión.</summary>
     public enum LinkSignal { None, Panic, LoginExpired, UserAbort }
 
+    /// <summary>Estado de la conexión de la cuenta en un momento.</summary>
+    public struct LinkReading
+    {
+        public LinkState Orders;
+        public LinkState Prices;
+        /// <summary>
+        /// NT8 cerró la conexión (Disconnected) o no existe. ConnectionLost no cuenta: ahí todavía reintenta NT8.
+        /// </summary>
+        public bool Closed;
+    }
+
     /// <summary>
     /// Decide cuándo reconectar después de que NT8 se rinde (<c>Panic</c>) y lleva los datos de <c>link.json</c>. No conecta
-    /// ni lee la cuenta: lo hace el complemento SuperBotLink. No es thread-safe: el llamador serializa.
+    /// ni lee la cuenta: lo hace el complemento SuperBotLink. No es thread-safe: se usa desde un solo hilo.
     /// </summary>
     public sealed class LinkSupervisor
     {
@@ -26,15 +37,23 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// <summary>Un heartbeat posterior al Panic en más de esto es de una estrategia reactivada.</summary>
         public static readonly TimeSpan AliveAfter = TimeSpan.FromSeconds(5);
         public static readonly TimeSpan HeartbeatMaxAge = TimeSpan.FromSeconds(60);
+        /// <summary>
+        /// Un Connecting en este plazo desde el Connect propio es de ese intento, aunque NT8 haya informado un cierre en el
+        /// medio: tomarlo por manual pararía la serie para siempre.
+        /// </summary>
+        public static readonly TimeSpan OwnAttemptWindow = TimeSpan.FromSeconds(30);
 
-        private LinkState _orders = LinkState.Down;
-        private LinkState _prices = LinkState.Down;
+        private LinkReading _link = new LinkReading { Orders = LinkState.Down, Prices = LinkState.Down, Closed = true };
         private bool _cycle;             // reintentando desde un Panic
         private bool _own;               // hay un Connect propio sin resolver
         private bool _ownSeen;           // y NT8 ya informó Connecting
-        private bool _expired;
+        private bool _expired;           // hasta volver a conectar después de haber caído
+        private bool _expiredDown;
+        private bool _aborted;           // desconexión manual: un Panic del mismo cierre no abre una serie
+        private DateTime _ownUtc;
         private DateTime _panicUtc;
         private DateTime _nextUtc;
+        private DateTime? _ordersSinceUtc;
 
         /// <param name="gaveUpUtc">El guardado en disco: sobrevive a un reinicio de NT8.</param>
         public LinkSupervisor(DateTime startUtc, DateTime? gaveUpUtc)
@@ -47,8 +66,14 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// <summary>Primer Panic desde que la estrategia estuvo viva.</summary>
         public DateTime? GaveUpUtc { get; private set; }
         public int Attempts { get; private set; }
-        public bool OrdersConnected { get { return _orders == LinkState.Connected; } }
-        public bool PricesConnected { get { return _prices == LinkState.Connected; } }
+        /// <summary>Cambia al empezar y al terminar cada serie: un Connect pedido en otra serie ya no vale.</summary>
+        public int CycleId { get; private set; }
+        public bool OrdersConnected { get { return _link.Orders == LinkState.Connected; } }
+        public bool PricesConnected { get { return _link.Prices == LinkState.Connected; } }
+        /// <summary>
+        /// Órdenes conectadas hace 15 s o más: recién reconectada, la cuenta puede figurar plana sin estarlo.
+        /// </summary>
+        public bool AccountReadable { get; private set; }
 
         public LinkFileStatus Status
         {
@@ -62,100 +87,119 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         }
 
         /// <summary>Cambio de conexión informado por NT8. El Panic llega antes de Disconnected, que ya viene sin error.</summary>
-        public void OnConnectionEvent(DateTime nowUtc, LinkState orders, LinkState prices, LinkSignal signal)
+        public void OnConnectionEvent(DateTime nowUtc, LinkReading link, LinkSignal signal)
         {
             if (signal == LinkSignal.Panic)
             {
                 if (!GaveUpUtc.HasValue) GaveUpUtc = nowUtc;
-                if (_cycle && _own)
+                if (_cycle)
                 {
                     _own = false; // falló el intento propio: sigue la misma serie
                 }
-                else if (!_cycle)
+                else if (!_expired && !_aborted)
                 {
                     _cycle = true;
+                    CycleId++;
                     _panicUtc = nowUtc;
+                    _ownUtc = DateTime.MinValue;
                     Attempts = 0;
                     _nextUtc = nowUtc.AddSeconds(FirstRetriesSec[0]);
                 }
-                _expired = false;
             }
             else if (signal == LinkSignal.LoginExpired)
             {
                 EndCycle();
                 _expired = true;
+                _expiredDown = false;
             }
             else if (signal == LinkSignal.UserAbort)
             {
                 EndCycle();
+                _aborted = true;
             }
-            SetLink(nowUtc, orders, prices);
+            SetLink(nowUtc, link);
         }
 
         /// <summary>Ciclo de ~1 s con el estado leído en la conexión.</summary>
         /// <param name="heartbeatUtc"><c>ts</c> del último heartbeat de la estrategia, o null.</param>
         /// <returns>true si el llamador tiene que llamar a Connect ahora.</returns>
-        public bool Tick(DateTime nowUtc, LinkState orders, LinkState prices, DateTime? heartbeatUtc)
+        public bool Tick(DateTime nowUtc, LinkReading link, DateTime? heartbeatUtc)
         {
-            SetLink(nowUtc, orders, prices);
+            SetLink(nowUtc, link);
             if (GaveUpUtc.HasValue && heartbeatUtc.HasValue && heartbeatUtc.Value > GaveUpUtc.Value + AliveAfter &&
                 heartbeatUtc.Value <= nowUtc && nowUtc - heartbeatUtc.Value < HeartbeatMaxAge)
                 GaveUpUtc = null;
 
-            if (!_cycle || orders != LinkState.Down) return false;
+            if (!_cycle || !link.Closed) return false;
             if (_nextUtc > nowUtc + RetryEvery) _nextUtc = nowUtc + RetryEvery; // reloj corregido hacia atrás
             if (nowUtc < _nextUtc) return false;
             _own = true;
             _ownSeen = false;
+            _ownUtc = nowUtc;
             Attempts++;
             _nextUtc = Attempts < FirstRetriesSec.Length ? _panicUtc.AddSeconds(FirstRetriesSec[Attempts]) : nowUtc + RetryEvery;
             if (_nextUtc <= nowUtc) _nextUtc = nowUtc + RetryEvery; // PC suspendida: sin intentos seguidos
             return true;
         }
 
-        private void SetLink(DateTime nowUtc, LinkState orders, LinkState prices)
+        private void SetLink(DateTime nowUtc, LinkReading link)
         {
-            _orders = orders;
-            _prices = prices;
-            if (orders == LinkState.Connected)
+            _link = link;
+            if (link.Orders == LinkState.Connected)
             {
                 EndCycle(); // por el intento propio o a mano; si vuelve a caer, reintenta NT8 hasta otro Panic
-                _expired = false;
+                if (_expiredDown) _expired = false;
+                _aborted = false;
+                if (!_ordersSinceUtc.HasValue || _ordersSinceUtc.Value > nowUtc) _ordersSinceUtc = nowUtc;
             }
-            else if (_cycle && orders == LinkState.Connecting)
+            else
             {
-                if (_own) _ownSeen = true;
-                else EndCycle(); // la inició René
+                _ordersSinceUtc = null;
+                _expiredDown = _expired;
+                if (link.Orders == LinkState.Connecting) OnConnecting(nowUtc);
+                else if (_own && link.Closed && (_ownSeen || nowUtc - _ownUtc >= OwnAttemptWindow)) _own = false; // no conectó
             }
-            else if (_own && _ownSeen)
-            {
-                _own = false; // el intento terminó sin conectar
-            }
+            AccountReadable = _ordersSinceUtc.HasValue && nowUtc - _ordersSinceUtc.Value >= LinkLimits.Stable;
 
             if (OrdersConnected && PricesConnected)
             {
                 DownSinceUtc = null;
                 Attempts = 0;
             }
-            else if (!DownSinceUtc.HasValue)
+            else if (!DownSinceUtc.HasValue || DownSinceUtc.Value > nowUtc) // o reloj corregido hacia atrás
             {
                 DownSinceUtc = nowUtc;
             }
-            else if (DownSinceUtc.Value > nowUtc)
+        }
+
+        private void OnConnecting(DateTime nowUtc)
+        {
+            if (!_cycle)
             {
-                DownSinceUtc = nowUtc; // reloj corregido hacia atrás
+                _aborted = false;
+                return;
+            }
+            if (_own || (nowUtc >= _ownUtc && nowUtc - _ownUtc < OwnAttemptWindow))
+            {
+                _own = true;
+                _ownSeen = true;
+            }
+            else
+            {
+                EndCycle(); // la inició René
             }
         }
 
         private void EndCycle()
         {
+            if (_cycle) CycleId++;
             _cycle = false;
             _own = false;
             _ownSeen = false;
         }
 
         /// <summary>Contenido de <c>link.json</c>, o null con <paramref name="error"/> si no cumpliría el esquema.</summary>
-        /// <param name="accountPosition">null sin lectura válida; se ignora sin enlace de órdenes.</param>
+        /// <param name="accountPosition">null sin lectura válida; se ignora mientras <see cref="AccountReadable"/> sea false.</param>
         /// <param name="activeOrders">Igual que <paramref name="accountPosition"/>.</param>
         public string ToJson(DateTime nowUtc, string instrument, int? accountPosition, int? activeOrders, out string error)
         {
@@ -177,8 +221,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
               .Append(",\"gave_up_ts\":").Append(Ts(GaveUpUtc))
               .Append(",\"attempts\":").Append(Attempts.ToString(CultureInfo.InvariantCulture))
               .Append(",\"instrument\":\"").Append(instrument).Append('"')
-              .Append(",\"account_position\":").Append(Int(OrdersConnected ? accountPosition : null))
-              .Append(",\"active_orders\":").Append(Int(OrdersConnected ? activeOrders : null))
+              .Append(",\"account_position\":").Append(Int(AccountReadable ? accountPosition : null))
+              .Append(",\"active_orders\":").Append(Int(AccountReadable ? activeOrders : null))
               .Append(",\"version\":\"").Append(LinkFiles.ContractVersion).Append("\"}");
             return sb.ToString();
         }
@@ -289,7 +333,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 string text, error;
                 bool notFound;
                 object root;
-                if (!BusJson.TryReadSmallFile(path, "link", MaxBytes, 0, 0, out text, out notFound, out error)) return null;
+                if (!BusJson.TryReadSmallFile(path, "link", MaxBytes, DayConfigReader.IoRetries, DayConfigReader.IoRetryDelayMs,
+                                               out text, out notFound, out error)) return null;
                 return BusJson.TryParse(text, out root, out error) ? root as Dictionary<string, object> : null;
             }
             catch (Exception ex)

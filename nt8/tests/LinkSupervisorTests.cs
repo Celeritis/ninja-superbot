@@ -12,10 +12,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         private static readonly DateTime T0 = new DateTime(2027, 1, 12, 15, 0, 0, DateTimeKind.Utc);
         private const LinkState Up = LinkState.Connected, Down = LinkState.Down, Wait = LinkState.Connecting;
 
+        private static LinkReading R(LinkState orders, LinkState prices, bool closed = false)
+        {
+            return new LinkReading { Orders = orders, Prices = prices, Closed = closed };
+        }
+
         private sealed class World
         {
             public DateTime Now = T0;
-            public LinkState Orders = Up, Prices = Up;
+            public LinkReading Link = R(Up, Up);
             public DateTime? Heartbeat;
             public readonly LinkSupervisor L;
             public readonly List<int> Connects = new List<int>(); // segundos desde el último Panic
@@ -24,7 +29,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             public World(DateTime? gaveUp = null)
             {
                 L = new LinkSupervisor(T0, gaveUp);
-                L.Tick(Now, Orders, Prices, null);
+                L.Tick(Now, Link, null);
             }
 
             public void Run(int seconds)
@@ -32,16 +37,17 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
                 for (int i = 0; i < seconds; i++)
                 {
                     Now = Now.AddSeconds(1);
-                    if (L.Tick(Now, Orders, Prices, Heartbeat)) Connects.Add((int)(Now - _panic).TotalSeconds);
+                    if (L.Tick(Now, Link, Heartbeat)) Connects.Add((int)(Now - _panic).TotalSeconds);
                 }
             }
 
-            public void Event(LinkState orders, LinkState prices, LinkSignal s = LinkSignal.None)
+            public void Event(LinkState orders, LinkState prices, LinkSignal s = LinkSignal.None, bool closed = false)
             {
-                Orders = orders;
-                Prices = prices;
-                L.OnConnectionEvent(Now, orders, prices, s);
+                Link = R(orders, prices, closed);
+                L.OnConnectionEvent(Now, Link, s);
             }
+
+            public void Closed(LinkSignal s = LinkSignal.None) { Event(Down, Down, s, true); }
 
             /// <summary>Secuencia medida el 23/12/2026: caída, ~105 s, Panic y Disconnected sin error.</summary>
             public World Panic()
@@ -53,7 +59,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
                 Assert.Equal(LinkFileStatus.Lost, L.Status);
                 _panic = Now;
                 Event(Down, Down, LinkSignal.Panic);
-                Event(Down, Down);
+                Closed();
                 return this;
             }
         }
@@ -92,6 +98,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Assert.Equal(new[] { 10 }, w.Connects); // NT8 está conectando
             DateTime? gaveUp = w.L.GaveUpUtc;
             w.Event(Down, Down, LinkSignal.Panic);  // el intento propio falló
+            w.Closed();
             Assert.Equal(LinkFileStatus.GaveUp, w.L.Status);
             Assert.Equal(gaveUp, w.L.GaveUpUtc);
             w.Run(1);
@@ -133,7 +140,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             World w = new World().Panic();
             w.Run(5);
             if (signal == LinkSignal.None) w.Event(Wait, Wait); // conectó René antes del primer intento
-            w.Event(Down, Down, signal);
+            w.Closed(signal);
             w.Run(600);
             Assert.Empty(w.Connects);
             Assert.Equal(LinkFileStatus.Lost, w.L.Status);
@@ -144,13 +151,92 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         {
             World w = new World().Panic();
             w.Run(10);
-            w.Event(Down, Down, LinkSignal.LoginExpired);
+            w.Closed(LinkSignal.LoginExpired);
+            w.Closed(LinkSignal.Panic); // del mismo cierre: no abre otra serie
             w.Run(600);
             Assert.Single(w.Connects);
             Assert.Equal(LinkFileStatus.SessionExpired, w.L.Status);
             w.Event(Up, Up);
             w.Event(Down, Down);
             Assert.Equal(LinkFileStatus.Lost, w.L.Status);
+        }
+
+        [Fact]
+        public void Sesion_vencida_informada_antes_de_caer_no_se_pierde()
+        {
+            var w = new World();
+            w.Event(Up, Up, LinkSignal.LoginExpired);
+            w.Run(1);
+            w.Closed();
+            Assert.Equal(LinkFileStatus.SessionExpired, w.L.Status);
+        }
+
+        [Fact]
+        public void Panic_tras_una_desconexion_manual_no_reconecta()
+        {
+            var w = new World();
+            w.Event(Down, Down, LinkSignal.UserAbort);
+            w.Event(Down, Down, LinkSignal.Panic);
+            w.Closed();
+            w.Run(600);
+            Assert.Empty(w.Connects);
+        }
+
+        [Theory]
+        [InlineData(false)] // ConnectionLost: NT8 sigue con el mismo intento
+        [InlineData(true)]  // la conexión nueva todavía no figura
+        public void Una_lectura_caida_en_medio_del_intento_propio_no_para_la_serie(bool closed)
+        {
+            World w = new World().Panic();
+            w.Run(10);
+            w.Event(Wait, Wait);
+            w.Event(Down, Down, LinkSignal.None, closed);
+            w.Run(1);
+            w.Event(Wait, Wait);
+            Assert.Equal(LinkFileStatus.Reconnecting, w.L.Status);
+            w.Run(5);
+            w.Closed();
+            w.Run(30);
+            Assert.Equal(new[] { 10, 20, 40 }, w.Connects);
+        }
+
+        [Fact]
+        public void Con_connection_lost_espera_a_que_nt8_termine()
+        {
+            World w = new World().Panic();
+            w.Event(Down, Down);
+            w.Run(300);
+            Assert.Empty(w.Connects);
+            w.Closed();
+            w.Run(1);
+            Assert.Single(w.Connects);
+        }
+
+        [Fact]
+        public void Conexion_manual_entre_intentos_termina_la_serie_y_cambia_su_numero()
+        {
+            World w = new World().Panic();
+            int cycle = w.L.CycleId;
+            w.Run(95); // 55 s después del tercer intento
+            w.Event(Wait, Wait);
+            Assert.NotEqual(cycle, w.L.CycleId);
+            w.Closed();
+            w.Run(600);
+            Assert.Equal(new[] { 10, 20, 40 }, w.Connects);
+        }
+
+        [Fact]
+        public void La_cuenta_se_informa_recien_a_los_15s_de_ordenes_conectadas()
+        {
+            var w = new World();
+            w.Run(14);
+            Assert.False(w.L.AccountReadable);
+            Assert.Contains("\"account_position\":null,\"active_orders\":null", w.L.Body(Mes, 0, 0));
+            w.Run(1);
+            Assert.Contains("\"account_position\":0,\"active_orders\":0", w.L.Body(Mes, 0, 0));
+            w.Event(Down, Down);
+            w.Event(Up, Up);
+            Assert.False(w.L.AccountReadable);
         }
 
         [Fact]
@@ -205,15 +291,17 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         public void Json_igual_a_los_ejemplos_del_contrato()
         {
             var w = new World();
+            w.Run(15);
             Check("conectado.json", w.L, new DateTime(2027, 1, 12, 14, 30, 0, 250, DateTimeKind.Utc), 0, 0);
 
             var l = new LinkSupervisor(T0.AddHours(-1), null);
-            l.Tick(T0.AddHours(-1), Up, Up, null);
-            l.OnConnectionEvent(new DateTime(2027, 1, 12, 14, 30, 12, 100, DateTimeKind.Utc), Down, Down, LinkSignal.None);
+            l.Tick(T0.AddHours(-1), R(Up, Up), null);
+            l.OnConnectionEvent(new DateTime(2027, 1, 12, 14, 30, 12, 100, DateTimeKind.Utc), R(Down, Down), LinkSignal.None);
             Check("corte_breve.json", l, new DateTime(2027, 1, 12, 14, 30, 20, DateTimeKind.Utc), 1, 2); // sin enlace ⇒ null
-            l.OnConnectionEvent(new DateTime(2027, 1, 12, 14, 31, 57, 400, DateTimeKind.Utc), Down, Down, LinkSignal.Panic);
+            l.OnConnectionEvent(new DateTime(2027, 1, 12, 14, 31, 57, 400, DateTimeKind.Utc), R(Down, Down), LinkSignal.Panic);
             Check("nt8_dejo_de_reintentar.json", l, new DateTime(2027, 1, 12, 14, 32, 0, DateTimeKind.Utc), null, null);
-            l.OnConnectionEvent(new DateTime(2027, 1, 12, 14, 34, 0, DateTimeKind.Utc), Up, Up, LinkSignal.None);
+            l.OnConnectionEvent(new DateTime(2027, 1, 12, 14, 33, 50, DateTimeKind.Utc), R(Up, Up), LinkSignal.None);
+            l.Tick(new DateTime(2027, 1, 12, 14, 34, 10, DateTimeKind.Utc), R(Up, Up), null);
             Check("reconectado_sin_estrategia.json", l, new DateTime(2027, 1, 12, 14, 34, 10, DateTimeKind.Utc), 1, 2);
         }
 

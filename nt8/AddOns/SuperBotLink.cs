@@ -1,6 +1,6 @@
 #region Using declarations
 using System;
-using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Threading;
 using System.Windows;
@@ -20,7 +20,8 @@ namespace NinjaTrader.NinjaScript.AddOns
     {
         private const int WriteSeconds = 10;
 
-        private readonly object _sync = new object();
+        private readonly ConcurrentQueue<LinkEvent> _events = new ConcurrentQueue<LinkEvent>();
+        private volatile int _cycleNow; // lo lee el hilo de la interfaz antes de conectar
         private Timer _timer;
         private int _ticking;
         private string _localDir;
@@ -59,24 +60,28 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
+        /// <summary>
+        /// Hilo de NT8, quizá con locks suyos tomados: solo encola. Lo procesa el reloj, en orden, sin bloquear a NT8.
+        /// </summary>
         private void OnConnectionStatus(object sender, ConnectionStatusEventArgs e)
         {
-            try
+            if (e == null || e.Connection == null) return;
+            ConnectOptions o = e.Connection.Options;
+            _events.Enqueue(new LinkEvent
             {
-                lock (_sync)
-                {
-                    if (_target == null || e.Connection == null) return;
-                    Account account = FindAccount();
-                    bool mine = account != null && ReferenceEquals(account.Connection, e.Connection);
-                    if (!mine && (_options == null || e.Connection.Options == null || e.Connection.Options.Name != _options.Name))
-                        return;
-                    _link.OnConnectionEvent(DateTime.UtcNow, ToLink(e.Status), ToLink(e.PriceStatus), ToSignal(e.Error));
-                }
-            }
-            catch (Exception ex)
-            {
-                LogOnce("conexión: " + ex.GetType().Name); // hilo de NT8: no puede salir una excepción
-            }
+                Utc = DateTime.UtcNow, Connection = e.Connection, Name = o == null ? null : o.Name, Status = e.Status,
+                PriceStatus = e.PriceStatus, Error = e.Error
+            });
+        }
+
+        private sealed class LinkEvent
+        {
+            public DateTime Utc;
+            public Connection Connection;
+            public string Name;
+            public ConnectionStatus Status;
+            public ConnectionStatus PriceStatus;
+            public ErrorCode Error;
         }
 
         private void OnTimer()
@@ -84,7 +89,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (Interlocked.Exchange(ref _ticking, 1) == 1) return;
             try
             {
-                lock (_sync) Step(DateTime.UtcNow);
+                Step(DateTime.UtcNow);
             }
             catch (Exception ex)
             {
@@ -108,16 +113,34 @@ namespace NinjaTrader.NinjaScript.AddOns
                     _target = t;
                 }
             }
-            if (_target == null) return; // la estrategia nunca corrió en sim/vivo en esta PC
+            if (_target == null) // la estrategia nunca corrió en sim/vivo en esta PC
+            {
+                LinkEvent drop;
+                while (_events.TryDequeue(out drop)) { }
+                return;
+            }
 
             Account account = FindAccount();
-            Connection c = account == null ? null : account.Connection;
-            LinkState orders = c == null ? LinkState.Down : ToLink(c.Status);
-            LinkState prices = c == null ? LinkState.Down : ToLink(c.PriceStatus);
-            if (orders == LinkState.Connected && c.Options != null) _options = c.Options;
+            Connection own = account == null ? null : account.Connection;
+            if (own != null && own.Status == ConnectionStatus.Connected && own.Options != null) _options = own.Options;
 
+            LinkEvent e;
+            while (_events.TryDequeue(out e))
+            {
+                if (!ReferenceEquals(e.Connection, own) && (_options == null || e.Name != _options.Name)) continue;
+                if (e.Error != ErrorCode.NoError)
+                    Log("SuperBotLink: NT8 informa " + e.Error + " con la conexión en " + e.Status + ".", LogLevel.Warning);
+                _link.OnConnectionEvent(e.Utc, Reading(e.Status, e.PriceStatus), ToSignal(e.Error));
+            }
+
+            Connection c = CurrentConnection(own);
+            LinkReading now = c == null
+                ? Reading(ConnectionStatus.Disconnected, ConnectionStatus.Disconnected)
+                : Reading(c.Status, c.PriceStatus);
             DateTime? heartbeat = _link.GaveUpUtc.HasValue ? LinkFiles.ReadHeartbeatTs(_target.BusDirectory) : null;
-            if (_link.Tick(nowUtc, orders, prices, heartbeat)) Reconnect();
+            bool connect = _link.Tick(nowUtc, now, heartbeat);
+            _cycleNow = _link.CycleId;
+            if (connect) Reconnect();
 
             if (_link.GaveUpUtc != _savedGaveUp)
             {
@@ -131,7 +154,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private void Write(DateTime nowUtc, Account account)
         {
             int? position = null, active = null;
-            if (_link.OrdersConnected && account != null) ReadAccount(account, out position, out active);
+            if (_link.AccountReadable && account != null) ReadAccount(account, out position, out active);
             if (_loggedStatus != _link.Status)
             {
                 _loggedStatus = _link.Status;
@@ -159,6 +182,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             ConnectOptions options = _options;
             int attempt = _link.Attempts;
+            int cycle = _link.CycleId;
             if (options == null)
             {
                 LogOnce("no se conoce la conexión de la cuenta: hay que conectarla a mano.");
@@ -172,6 +196,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             {
                 try
                 {
+                    if (_cycleNow != cycle) return; // la serie terminó mientras la interfaz estaba ocupada
                     lock (Connection.Connections)
                     {
                         foreach (Connection c in Connection.Connections)
@@ -185,6 +210,23 @@ namespace NinjaTrader.NinjaScript.AddOns
                     LogOnce("Connect: " + ex.GetType().Name);
                 }
             }));
+        }
+
+        /// <summary>
+        /// La conexión vigente con el nombre de la de la cuenta: tras reconectar, Account.Connection puede ser la vieja hasta
+        /// que NT8 termina de iniciar sesión.
+        /// </summary>
+        private Connection CurrentConnection(Connection own)
+        {
+            if (_options == null) return own;
+            Connection last = null;
+            lock (Connection.Connections)
+            {
+                foreach (Connection c in Connection.Connections)
+                    if (c.Options != null && c.Options.Name == _options.Name &&
+                        (last == null || last.Status == ConnectionStatus.Disconnected)) last = c;
+            }
+            return last ?? own;
         }
 
         private Account FindAccount()
@@ -217,6 +259,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             position = net;
             active = orders;
+        }
+
+        private static LinkReading Reading(ConnectionStatus orders, ConnectionStatus prices)
+        {
+            return new LinkReading
+            {
+                Orders = ToLink(orders), Prices = ToLink(prices), Closed = orders == ConnectionStatus.Disconnected
+            };
         }
 
         private static LinkState ToLink(ConnectionStatus s)
