@@ -58,6 +58,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             public bool AnswerHistory = true;
             private DateTime _historyUtc;
             public Func<DateTime, bool> Closed = t => false; // feriados y fines de semana
+            private SessionLookup _sessions;
             private readonly SortedDictionary<DateTime, EtBar> _market = new SortedDictionary<DateTime, EtBar>();
             private EtBar _forming;
             private bool _hasForming;
@@ -255,8 +256,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             public void OnExitFillUsed(string id) { Fill = null; }
             public bool IsTradingMinute(DateTime closeEt)
             {
-                TimeSpan t = closeEt.TimeOfDay;
-                return !Closed(closeEt) && (t <= new TimeSpan(17, 0, 0) || t > new TimeSpan(18, 0, 0));
+                if (_sessions == null)
+                {
+                    var it = new ForwardOnlySessions(t => Closed(t)); // como NT8: solo avanza
+                    _sessions = new SessionLookup(it.IsInSession, it.Reset);
+                }
+                return _sessions.IsInSession(closeEt);
             }
             public void CancelOrders()
             {
@@ -471,6 +476,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             w.Closed = t => t > Day.AddDays(-4).AddHours(17) && t <= Day.AddDays(-1).AddHours(18);
             w.To(Et(9, 46));
             Assert.Equal(new DateTime(2027, 1, 7, 18, 0, 0), w.HistoryFrom);
+        }
+
+        [Fact]
+        public void El_aviso_de_velas_faltantes_cuenta_la_sesion_anterior()
+        {
+            var w = new World();
+            w.To(Et(9, 46));
+            // Del lunes, el mercado simulado trae una sola vela de RTH: faltan 389 de 390.
+            Assert.Single(w.Logs, m => m.Contains("arranque: 4 enviadas; faltan 389 de RTH"));
         }
 
         [Fact]

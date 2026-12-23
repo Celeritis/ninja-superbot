@@ -25,6 +25,7 @@ nt8/
 │     ├─ BusJson.cs            # puro (parser JSON estricto, sin DLL)
 │     ├─ DayConfigReader.cs    # puro (day_config fail-closed, ADR 0006/0008)
 │     ├─ DayStateReader.cs     # puro (day_state.json: protocolo de lectura y schema, ADR 0010/0011)
+│     ├─ SessionLookup.cs      # puro (horario de mercado en cualquier orden: SessionIterator de NT8 solo avanza)
 │     ├─ SafeClose.cs          # puro (cierre seguro con presupuesto de 48 s; posición abierta al arrancar)
 │     ├─ ControlReader.cs      # puro (control.json, anti-replay de nonce)
 │     └─ (órdenes y grabación de velas viven en OrbVwapMes.cs; separar si crecen)

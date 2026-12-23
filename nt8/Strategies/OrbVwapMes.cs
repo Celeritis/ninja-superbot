@@ -67,7 +67,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private LinkRecovery _recovery; // solo sim/vivo; null en backtest y Playback
         private LinkState _ordersLink = LinkState.Down;
         private LinkState _pricesLink = LinkState.Down;
-        private SessionIterator _sessions;
+        private SessionLookup _sessions;
         private BarsRequest _barsRequest;
         private BarsRequest _historyRequest; // velas del arranque, para la base
         private readonly HashSet<string> _seenExecutions = new HashSet<string>();
@@ -136,7 +136,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 // En sim/vivo el histórico solo reconstruye el estado del día: sin filas al bus hasta Realtime.
                 _engine.EmitRows = _runMode == RunMode.Backtest;
                 _engine.AllowEntries = _runMode == RunMode.Backtest;
-                if (_requireDayState) _sessions = new SessionIterator(BarsArray[1]);
+                if (_requireDayState)
+                {
+                    var iterator = new SessionIterator(BarsArray[1]);
+                    _sessions = new SessionLookup(t => iterator.IsInSession(t, true, true), iterator.Reset);
+                }
                 NoteStartupPosition();
             }
             else if (State == State.Transition)
@@ -569,7 +573,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             {
                 if (SessionFilter.Eastern.IsInvalidTime(closeEt)) return false; // hora que no existe: salto de primavera
                 DateTime nt = TimeZoneInfo.ConvertTimeFromUtc(SessionFilter.EtToUtc(closeEt), _s._ntZone);
-                return _s._sessions.IsInSession(nt, true, true);
+                return _s._sessions.IsInSession(nt);
             }
 
             public void CancelOrders()
