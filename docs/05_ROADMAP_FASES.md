@@ -16,7 +16,7 @@
 | F1a | Estrategia + BusIO en Playback | Heartbeat cada 10 s y lectura de `day_config` |
 | F1b | RPA básico: scheduler, watchdog, ATI, Telegram | FLATTEN por ATI en sim ante heartbeat caído |
 | F1d | Dashboard vistas 1–3 | Playback visible de punta a punta |
-| F2 | Backtest 2–3 años + validación | **Todos** los gates E1–E8 de §2 |
+| F2 | Backtest (MES desde 2019 si hay ticks) + validación | **Todos** los gates E1–E8 de §2 |
 | F2-K | Viabilidad de capital | Gates K1–K2 de §3 con el capital disponible |
 | F3 | Stack completo 24/7 en sim, 4 semanas | Gates O1–O4 de §4 |
 | F4 | Vivo, 1 MES, $500 | 20 días respetando RiskGuard |
@@ -61,12 +61,13 @@ Son 8 configuraciones, cerradas antes de ver resultados: **N = 8, t\_min = 2,73*
 | 8 | 0,30 | `FixedTarget` | sí | **no** |
 
 - Las pruebas 7 y 8 parten de la base y no de la mejor de las otras: elegir después de mirar sumaría configuraciones ocultas a N.
-- **Elección:** se elige una sola configuración, la de mayor t de la expectativa neta en R sobre toda la muestra salvo los últimos 12 meses. Con diferencias menores a 0,1, la de número más bajo. Esa configuración fija pasa por E1–E8; si falla, no hay suplente.
+- **Elección:** se elige una sola configuración, la de mayor t de la expectativa neta en R sobre toda la muestra salvo los últimos 12 meses. Con diferencias menores a 0,1, la de número más bajo. Esa configuración fija pasa por E1–E8 sobre toda la muestra; si falla, no hay suplente.
+- **Reserva:** los últimos 12 meses no se miran antes de elegir y se informan aparte. Son el único tramo que la elección no vio: el OOS de E5 incluye períodos usados para elegir. La reserva no tiene umbral propio; si lleva uno, lo define René antes de la primera corrida.
 - **E4 con `VwapTrail`:** la dirección al azar usa el mismo stop y las mismas reglas de salida; la salida por VWAP se activa con el primer cierre del lado favorable (`docs/02` §6).
-- **E8:** los vecinos se corren después de elegir (`ORwMaxAtr` ± 0,10, `StopFactor` ± 0,1, `TargetR` ± 0,3, donde apliquen). Solo pueden descartar la elegida, nunca reemplazarla; por eso se registran en `backtest_runs` pero no suman a N, como excepción a §5.
+- **E8:** los vecinos se corren después de elegir (`ORwMaxAtr` ± 0,10, y 0,60 como vecino de "sin máximo"; `StopFactor` ± 0,1, `TargetR` ± 0,3, donde apliquen). Solo pueden descartar la elegida, nunca reemplazarla; por eso se registran en `backtest_runs` con `"role": "neighbor"` en `params`, pero no suman a N, como excepción a §5.
 - Las pruebas 7 y 8 pueden resultar elegidas, pero llevarlas a sim o vivo requiere aprobación de René.
-- Cada configuración lleva su propia `strategy_version`.
-- Antes de correr se cuentan, por año y configuración, los días que pasan los filtros, sin mirar PnL. Con menos de 200 trades posibles en la muestra, o un año con menos de 20, se avisa a René antes de seguir: E7 sobre un año casi vacío no informa.
+- Cada configuración, vecinos incluidos, lleva su propia `strategy_version`.
+- Antes de correr se cuentan, por año y configuración, los días que pasan los filtros, sin mirar PnL. Con menos de 200 trades posibles en la muestra, o un año con menos de 20, se avisa a René antes de seguir. Para E7, un año con menos de 20 trades se evalúa junto con el siguiente (el último, con el anterior).
 - El informe separa los resultados por nivel de volatilidad (terciles del ATR(14) en % del precio). Es descriptivo: convertirlo en filtro sería otra configuración.
 - Cualquier configuración extra suma a N y cambia t\_min.
 
@@ -98,7 +99,7 @@ El PnL de 4 semanas (~24 trades) **no** es gate: no tiene potencia estadística.
 
 ## 5. Multiple testing y registro de intentos
 
-Cada corrida de backtest (variante, combinación de parámetros, filtro nuevo) cuenta como un intento y se registra en `backtest_runs` (una fila por intento, con `params`, rango de datos y resultado; ver `docs/04` §1), **incluidas las descartadas**. N = cantidad de configuraciones distintas evaluadas sobre los mismos datos (cada celda de una grilla de optimización cuenta como una).
+Cada corrida de backtest (variante, combinación de parámetros, filtro nuevo) cuenta como un intento y se registra en `backtest_runs` (una fila por intento, con `params`, rango de datos y resultado; ver `docs/04` §1), **incluidas las descartadas**. N = cantidad de configuraciones distintas evaluadas sobre los mismos datos (cada celda de una grilla de optimización cuenta como una; los vecinos de E8 no cuentan, §2.1).
 
 t\_min(N) por Bonferroni, unilateral, α = 0,025 (N = 1 se redondea a 2,00):
 

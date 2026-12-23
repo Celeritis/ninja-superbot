@@ -229,7 +229,7 @@ OnBarClose(5m):
     elif Close<ORL && Close<VWAP && vwapSlope<=0 && !shortDone && roomShort>=R:
        EnterShort(1); ...
 OnEachTick (en posición):
-  if pnlPts >= BEatR*stopPts → mover stop a BE+1tick
-  if minutesInTrade>=TimeStopMin && pnlPts<0.5*stopPts → Exit
+  if BreakEvenOn && pnlPts >= BEatR*stopPts → mover stop a BE+1tick
+  if TimeStopOn && minutesInTrade>=TimeStopMin && pnlPts<0.5*stopPts → Exit
   if dailyPnL <= -dailyLossEff → Flatten; state=LOCKED
 ```

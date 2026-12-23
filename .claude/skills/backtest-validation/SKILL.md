@@ -8,13 +8,13 @@ description: Protocolo para backtest, walk-forward, Monte Carlo y gates de acept
 > **Los umbrales viven solo en `docs/05_ROADMAP_FASES.md` (§2 edge E1–E8, §3 capital K1–K2, §4 operativos O1–O4, §5 multiple testing).** Esta skill define el procedimiento; si algo acá contradice a `docs/05`, manda `docs/05`.
 
 ## Datos
-- MES, 2–3 años, velas de 1 min (serie principal 5 min construida sobre ellas), contratos con roll correcto (merge policy de NT8 por fecha de roll).
+- MES desde 2019 si hay ticks (`docs/05` §2), velas de 1 min (serie principal 5 min construida sobre ellas), contratos con roll correcto (merge policy de NT8 por fecha de roll).
 - **Tick Replay activado o serie secundaria de 1 tick** para resolver stop, target, break-even y time stop. Sin esto el resultado no es evaluable (fills optimistas cuando stop y target caen en la misma vela).
-- Costos reales: comisión + fees del plan vigente; slippage 1 tick por lado en entradas a mercado y stops.
+- Costos reales: comisión + fees del plan vigente; slippage 1 tick en toda orden a mercado y en stops.
 - Excluir días `NO_TRADE` igual que en vivo (FOMC). Ventanas de noticias por día desde el CSV histórico de `econ_events`.
 
 ## Procedimiento
-1. **Registro previo.** Antes de cada corrida, alta en `strategy_versions` (`version`, `git_sha`, `params`). Toda corrida suma a N, también las descartadas.
+1. **Registro previo.** Antes de cada corrida, alta en `strategy_versions` (`version`, `git_sha`, `params`). Toda corrida suma a N, también las descartadas; excepción: los vecinos de E8 (`docs/05` §2.1).
 2. **Baseline** con parámetros de la spec, sin optimizar.
 3. **Baseline aleatorio**: misma hora de entrada y mismo bracket, dirección al azar, cantidad de simulaciones según `docs/05` E4 ⇒ distribución de expectativa del azar (gate E4).
 4. **Optimización acotada**: como máximo 3 parámetros a la vez (`ORwMaxAtr`, `TargetR`, `StopFactor`), rangos gruesos. Buscar mesetas, no picos (gate E8). Cada celda de la grilla suma a N.
