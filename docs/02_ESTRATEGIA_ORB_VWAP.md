@@ -1,4 +1,6 @@
-# 02 · Estrategia ORB + VWAP — Especificación v0.9
+# 02 · Estrategia ORB + VWAP — Especificación v0.9.1
+
+> **Cambios v0.9.1:** se define la salida `VwapTrail` (§6) y se agregan `BreakEvenOn` y `TimeStopOn` (§9) para las pruebas de F2 (`docs/05` §2.1). Los valores para sim/vivo no cambian. Ver `docs/adr/0013`.
 
 > **Cambios v0.9:** el ancho del OR se mide contra el ATR(14) diario, no en puntos (§1, §3); el stop es medio rango, sin mínimo ni tope en puntos (§6); una entrada solo se envía si la pérdida posible con costos cabe en lo que resta del límite diario, del semanal y hasta el piso de equity (§7.2); no se opera si el costo supera 0,15R (§3). Cambia parámetros de §9. Aprobado por René el 22/12/2026; **pendiente de implementar** en `nt8/`: hasta entonces el código usa los valores de v0.8. Ver `docs/adr/0012`.
 
@@ -86,7 +88,7 @@ Pendiente: `VWAP[0] − VWAP[3 barras 5m]`.
 | Time stop | a los 60 min del fill, si el PnL actual es < +0,5R ⇒ salir (se evalúa en cada tick desde ese momento) |
 | Flat forzado | 15:50 ET |
 
-Variante B: trailing por VWAP en lugar de target fijo.
+**Variante `ExitMode = VwapTrail`:** no hay target. Con cada vela de 5 min cerrada después del fill, si el cierre queda del lado contrario del VWAP (long: Close < VWAP; short: Close > VWAP) se sale a mercado en la apertura siguiente (`exit_reason = VWAP_TRAIL`). El VWAP incluye solo minutos cerrados hasta esa vela. La regla se activa con el primer cierre del lado favorable del VWAP; la vela de señal cuenta, así que en la estrategia rige desde el fill. El stop inicial, el break-even, el time stop y el flat de 15:50 rigen igual; si coinciden, el orden es stop, flat, time stop y VWAP. `target_px` va vacío. Solo para backtest y Playback: §7.1 exige un target activo, así que en sim/vivo ⇒ `CONFIG_INVALID` hasta adaptarla.
 
 ## 7. RiskGuard (cuenta $500)
 - 1 contrato.
@@ -207,9 +209,10 @@ PRE_MARKET → BUILDING_OR → FILTER_CHECK ─falla→ DONE
 El estado del enlace (§7.1) es independiente: durante un corte la máquina conserva su estado y `heartbeat.connected` informa si órdenes y precios figuran `Connected` en NT8 (`docs/03` §4).
 
 ## 9. Parámetros (`[NinjaScriptProperty]`)
-`ORMinutes=15, AtrDays=14, ORwMaxAtr=0.30, StopFactor=0.5, MaxCostR=0.15, CostRtUSD=4.40, TargetR=1.8, BEatR=1.0, TimeStopMin=60, LastEntryET=11:00, FlatET=15:50, MaxTradesDay=2, DailyLossUSD=50, WeeklyLossUSD=100, EquityFloorUSD=350, EntryMode={CloseConfirm,StopOrder}, ExitMode={FixedTarget,VwapTrail}, NewsBlockWindows="09:58-10:05", NewsBlockSource={DayConfig,Manual}`.
+`ORMinutes=15, AtrDays=14, ORwMaxAtr=0.30, StopFactor=0.5, MaxCostR=0.15, CostRtUSD=4.40, TargetR=1.8, BEatR=1.0, BreakEvenOn=true, TimeStopMin=60, TimeStopOn=true, LastEntryET=11:00, FlatET=15:50, MaxTradesDay=2, DailyLossUSD=50, WeeklyLossUSD=100, EquityFloorUSD=350, EntryMode={CloseConfirm,StopOrder}, ExitMode={FixedTarget,VwapTrail}, NewsBlockWindows="09:58-10:05", NewsBlockSource={DayConfig,Manual}`.
 
 - `ORwMaxAtr`: 0,30 es provisional, el más restrictivo de los tres candidatos. F2 compara **0,30, 0,45 y sin máximo** (`0` = sin máximo), fijados antes de mirar resultados; cada uno suma a N (`docs/05` §5). No pasa a vivo un valor que no haya pasado F2.
+- `BreakEvenOn` y `TimeStopOn`: apagarlos es solo para backtest; en cualquier otra cuenta, Playback incluido ⇒ `CONFIG_INVALID`. Usarlos apagados en vivo requiere aprobación de René.
 - `CostRtUSD`: costo ida y vuelta por contrato. 4,40 = 1,90 de comisión, compensación, bolsa y NFA + 1 tick de slippage por lado. Es una estimación: confirmar con el plan vigente y con F3. Se usa solo para filtrar; el PnL sigue usando los costos reales.
 - `NewsBlockWindows`: string `HH:mm-HH:mm[;HH:mm-HH:mm…]` en ET. Valor usado solo si `NewsBlockSource = Manual` (backtest/Playback). Con `DayConfig`, si el `day_config.json` de hoy no aparece antes de `LastEntryET` el día no se opera (§1). Ventanas semiabiertas `[inicio, fin)` sobre la hora ET de ejecución, sin espacios. Valor inválido ⇒ día sin operar (§1).
 - `NewsBlockSource = DayConfig` (vivo/sim): se usan las ventanas de `day_config.news_block_windows`.
@@ -218,15 +221,16 @@ El estado del enlace (§7.1) es independiente: durante un corte la máquina cons
 ## 10. Pseudocódigo
 ```
 OnBarClose(5m):
+  if state==IN_POSITION && ExitMode==VwapTrail && (long ? Close<VWAP : Close>VWAP): Exit(VWAP_TRAIL); return
   if state==ARMED && etTime in [LastORbar, LastEntryET]:
     if InNewsBlock(etExecTime): LogSignal(reject=NEWS_BLOCK); return
     if stopPts*PointValue+CostRtUSD > min(dailyLossEff+realizedToday, weeklyLossEff+realizedWeek, equity-floorEff): state=DONE(FILTER_FAIL); return
     if Close>ORH && Close>VWAP && vwapSlope>=0 && !longDone && roomLong>=R:
-       EnterLong(1); SetStop(entry-stopPts); SetTarget(entry+TargetR*stopPts)
+       EnterLong(1); SetStop(entry-stopPts); if ExitMode==FixedTarget: SetTarget(entry+TargetR*stopPts)
     elif Close<ORL && Close<VWAP && vwapSlope<=0 && !shortDone && roomShort>=R:
        EnterShort(1); ...
 OnEachTick (en posición):
-  if pnlPts >= BEatR*stopPts → mover stop a BE+1tick
-  if minutesInTrade>=TimeStopMin && pnlPts<0.5*stopPts → Exit
+  if BreakEvenOn && pnlPts >= BEatR*stopPts → mover stop a BE+1tick
+  if TimeStopOn && minutesInTrade>=TimeStopMin && pnlPts<0.5*stopPts → Exit
   if dailyPnL <= -dailyLossEff → Flatten; state=LOCKED
 ```
