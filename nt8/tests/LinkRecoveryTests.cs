@@ -753,6 +753,66 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Assert.Equal(BotState.Locked, w.E.State);
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Reenvio_perdido_con_precio_termina_en_cierre_seguro(bool barsArrive)
+        {
+            var w = new World().InTrade();
+            w.FeedAnswers = barsArrive;
+            w.DeferExit = true;
+            w.Apply(w.E.OnControl(ControlCommand.Lock)); // salida enviada justo antes del corte
+            w.Orders = w.Prices = LinkState.Down;
+            w.CloseOrders = 0;
+            w.ExitLeavesNoTrace = true;
+            w.To(w.Now.AddSeconds(5));
+            w.Orders = w.Prices = LinkState.Connected;
+            w.To(w.Now.AddSeconds(18));
+            Assert.Equal(TradeLink.Live, w.E.TradeLink);
+            Assert.Equal(2, w.Sent.Count(x => x == "Exit:Manual"));
+            w.To(w.Now.AddSeconds(30));
+            Assert.Equal(2, w.Sent.Count(x => x == "Exit:Manual"));
+            Assert.Equal(0, w.Position);
+            Assert.Equal(0, w.E.Position);
+        }
+
+        [Fact]
+        public void Salida_perdida_con_el_enlace_en_OK_termina_en_cierre_seguro()
+        {
+            var w = new World().InTrade();
+            Assert.Equal(LinkPhase.Ok, w.R.Phase);
+            w.DeferExit = w.ExitLeavesNoTrace = true;
+            w.Apply(w.E.OnControl(ControlCommand.Lock));
+            w.To(w.Now.AddSeconds(3));
+            Assert.Equal(1, w.Position);
+            w.To(w.Now.AddSeconds(20));
+            Assert.Equal(0, w.Position);
+            Assert.Equal(1, w.Sent.Count(x => x == "Exit:Manual"));
+        }
+
+        [Fact]
+        public void Pata_sobrante_tras_una_orden_sin_asentar_y_un_corte_largo_no_bloquea()
+        {
+            var w = new World().InTrade();
+            w.Prices = LinkState.Down;
+            w.Settled = false;
+            w.To(w.Now.AddSeconds(2));
+            w.Orders = LinkState.Down;
+            w.Price = t => 5005;
+            w.To(w.Now.AddSeconds(90));
+            w.BrokerFill(ExitSource.StopLoss, true);
+            w.CancelWorks = false;
+            w.Settled = true;
+            w.Orders = LinkState.Connected;
+            while (!w.Sent.Contains("Cancel")) w.To(w.Now.AddSeconds(1));
+            w.Settled = false; // cancelándose
+            w.To(w.Now.AddSeconds(5));
+            w.Settled = true;
+            w.Working.Clear();
+            w.To(w.Now.AddSeconds(5));
+            Assert.Equal(BotState.Armed, w.E.State);
+        }
+
         [Fact]
         public void Salida_llena_con_la_cuenta_inversa_cierra_sin_esperar_el_plazo()
         {

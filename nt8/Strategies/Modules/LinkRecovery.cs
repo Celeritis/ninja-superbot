@@ -274,6 +274,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (_guard.Phase == LinkPhase.Ok)
             {
                 if (!exposed) WatchFlat(nowUtc);
+                else WatchExit(nowUtc);
                 return;
             }
             // 15:50 con la verificación en curso: directo al cierre seguro.
@@ -295,7 +296,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 _lostExitReads = 0;
             }
             if (!exposed) _resumed = false; // el trade retomado se cerró: se comprueba la cuenta plana hasta volver a OK
-            if (_host.OrdersLink != LinkState.Connected || !_guard.CanCheckAccount || _resumed) return;
+            if (exposed) _unsettledSince = null; // con trade o entrada rige el plazo de LinkGuard
+            if (_host.OrdersLink != LinkState.Connected || !_guard.CanCheckAccount) return;
+            if (_resumed)
+            {
+                WatchExit(nowUtc);
+                return;
+            }
             Reconcile(nowUtc, nowEt, equityUsd, cmds);
         }
 
@@ -325,13 +332,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                     Unsettled(nowUtc);
                     return;
                 }
-                _lostExitReads = 0;
                 if (_resentExit == _engine.TradeUuid)
                 {
                     LockAndClose(nowUtc, StateReason.Disconnected, "La salida se perdió dos veces: cierre seguro.");
                     return;
                 }
-                _resentExit = _engine.TradeUuid; // se libera más abajo; con otra contradicción, manda la tabla
                 _guard.AccountRevoked();
                 _engine.HoldTrade();
             }
@@ -388,6 +393,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             }
             _unsettledSince = null;
             _leftoverSince = null;
+            if (_lostExitReads > 0) _resentExit = _engine.TradeUuid; // recién acá se libera la salida perdida
+            _lostExitReads = 0;
             _guard.AccountPassed();
             if (r.Action == ReconcileAction.Hold)
             {
@@ -543,6 +550,29 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (_guard.Phase == LinkPhase.Ok) return;
             // La cuenta se vuelve a comprobar con el motor ya plano.
             _tradeInCut = null;
+        }
+
+        /// <summary>
+        /// Con el motor gestionando, una salida pedida que no figura activa ni ejecutada dejaría al trade sin time stop,
+        /// 15:50, RiskGuard ni LOCK: cierre seguro. Se confirma con más lecturas porque acá los eventos sí llegan.
+        /// </summary>
+        private void WatchExit(DateTime nowUtc)
+        {
+            if (!_engine.ExitRequested || !_engine.TradeUuid.HasValue || _host.OrdersLink != LinkState.Connected)
+            {
+                _lostExitReads = 0;
+                return;
+            }
+            AccountReading a = _host.ReadAccount(_engine.TradeUuid);
+            if (a == null || !a.Settled || a.CloseOrders > 0 || a.Position != _engine.Position ||
+                _host.FindExitFill(_engine.TradeUuid.Value) != null)
+            {
+                _lostExitReads = 0;
+                return;
+            }
+            if (++_lostExitReads < FillReads) return;
+            _lostExitReads = 0;
+            LockAndClose(nowUtc, StateReason.Disconnected, "Salida pedida sin rastro en la cuenta: cierre seguro.");
         }
 
         /// <summary>Una entrada que se llena después del cierre y del LOCKED se cierra igual (docs/02 §7.1).</summary>
