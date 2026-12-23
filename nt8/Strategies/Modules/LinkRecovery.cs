@@ -70,6 +70,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public const int FillReads = 5;
         /// <summary>Cierres seguros con órdenes enviadas por día: si la posición reaparece más veces, algo externo la abre.</summary>
         public const int MaxClosesPerDay = 3;
+        /// <summary>Cierres seguros iniciados por día, también los que solo cancelan: algo externo repone la orden.</summary>
+        public const int MaxCloseStartsPerDay = 10;
         /// <summary>Segundos tras cerrar un minuto antes de pedirlo: el proveedor puede tardar en publicarlo.</summary>
         public const int BarSettleSec = 2;
         /// <summary>Intentos de cierre con la salida de la Strategy; los siguientes van por la cuenta.</summary>
@@ -101,9 +103,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private int _fillReads;
         private int _closeAttempts;
         private int _closesToday;
+        private int _closeStartsToday;
         private DateTime? _phantomSince; // cuenta y motor planos, posición interna de NT8 distinta de cero
         private bool _phantomLocked;
         private int _lostExitReads;     // lecturas seguidas sin rastro de una salida pedida
+        private Guid? _resentExit;      // trade cuya salida perdida ya se reenvió una vez
+        private bool _unsettledPosition; // la última lectura sin asentar tenía posición
         private bool _closeCounted;
         private DateTime? _priceMismatchTick;
         private bool _watch;            // hubo un cierre seguro: una entrada tardía se cierra igual
@@ -178,6 +183,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             {
                 _dayEt = nowEt.Date;
                 _closesToday = 0;
+                _closeStartsToday = 0;
                 _limitLocked = false;
             }
             if (!startupActive) StepAccount(nowUtc, nowEt, equityUsd, cmds);
@@ -224,6 +230,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 _unsettledSince = null;
                 _leftoverSince = null;
                 _priceMismatchTick = null;
+                _lostExitReads = 0;
                 _tradeInCut = null;
                 _missing = null;
                 _nextBarsUtc = DateTime.MinValue;
@@ -283,7 +290,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (_host.OrdersLink != LinkState.Connected)
             {
                 // Esperas que dependen de la cuenta: sin enlace no corren, y la cancelación se vuelve a pedir.
-                _unsettledSince = null;
+                if (!_unsettledPosition) _unsettledSince = null;
                 _leftoverSince = null;
                 _lostExitReads = 0;
             }
@@ -299,14 +306,17 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             {
                 Unsettled(nowUtc);
                 _lostExitReads = 0;
+                if (a != null) _unsettledPosition = a.Position != 0;
                 bool flat = _engine.Position == 0 && !_engine.HasPendingEntry;
                 if (flat && a != null && (a.Position != 0 || a.Orders.Count > 0 || a.CloseOrders > 0) &&
                     nowUtc - _unsettledSince.Value >= LinkLimits.AccountDeadline)
                     LockAndClose(nowUtc, StateReason.OrderRejected, "Posición u órdenes sin asentar en 60 s con el motor plano.");
                 return;
             }
+            _unsettledPosition = false;
             // Una salida propia puede figurar llena antes de que la posición lo refleje: reenviarla abriría una inversa.
-            if (_engine.ExitRequested && a.Position != 0)
+            // Otra posición que la del motor es una contradicción y sigue la tabla.
+            if (_engine.ExitRequested && a.Position != 0 && a.Position == _engine.Position)
             {
                 bool filled = _host.FindExitFill(_engine.TradeUuid.Value) != null;
                 _lostExitReads = filled ? 0 : _lostExitReads + 1;
@@ -315,6 +325,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                     Unsettled(nowUtc);
                     return;
                 }
+                _lostExitReads = 0;
+                if (_resentExit == _engine.TradeUuid)
+                {
+                    LockAndClose(nowUtc, StateReason.Disconnected, "La salida se perdió dos veces: cierre seguro.");
+                    return;
+                }
+                _resentExit = _engine.TradeUuid; // se libera más abajo; con otra contradicción, manda la tabla
+                _guard.AccountRevoked();
+                _engine.HoldTrade();
             }
             else
             {
@@ -447,7 +466,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _closeCounted = false;
             _watch = true;
             _engine.OnSafeCloseStarted(reason);
-            if (_closesToday >= MaxClosesPerDay)
+            if (_closesToday >= MaxClosesPerDay || ++_closeStartsToday > MaxCloseStartsPerDay)
             {
                 _closeFailed = true;
                 _engine.OnSafeCloseFailed();

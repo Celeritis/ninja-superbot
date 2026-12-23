@@ -50,6 +50,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             private bool _ntPending;
             public bool DeferExit;            // la salida queda activa hasta ExitFills o ExitVanishes
             public int CloseOrders;
+            public bool ExitLeavesNoTrace;
             public EngineCommand Entry;
             public int BarRequests;
             private readonly SortedDictionary<DateTime, EtBar> _market = new SortedDictionary<DateTime, EtBar>();
@@ -166,7 +167,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
                     {
                         if (DeferExit)
                         {
-                            CloseOrders++;
+                            if (!ExitLeavesNoTrace) CloseOrders++;
                             continue;
                         }
                         Flat();
@@ -728,6 +729,55 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             w.To(w.Now.AddSeconds(3));
             Assert.Equal(2, w.Sent.Count(x => x == "Exit:TimeStop"));
             Assert.Equal(1, w.CloseOrders);
+            w.CloseOrders = 0; // se pierde otra vez: cierre seguro, sin un tercer envío
+            w.To(w.Now.AddSeconds(20));
+            Assert.Equal(2, w.Sent.Count(x => x == "Exit:TimeStop"));
+            Assert.Equal(0, w.Position);
+            Assert.Equal(BotState.Locked, w.E.State);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Salida_que_nunca_figura_termina_en_cierre_seguro(bool pricesBack)
+        {
+            var w = new World().InTrade();
+            w.Prices = LinkState.Down;
+            w.DeferExit = w.ExitLeavesNoTrace = true;
+            w.To(Et(10, 50, 30));
+            if (pricesBack) w.Prices = LinkState.Connected;
+            w.To(Et(10, 51, 20));
+            Assert.Equal(2, w.Sent.Count(x => x == "Exit:TimeStop"));
+            Assert.Equal(0, w.Position);
+            Assert.Equal(0, w.E.Position);
+            Assert.Equal(BotState.Locked, w.E.State);
+        }
+
+        [Fact]
+        public void Salida_llena_con_la_cuenta_inversa_cierra_sin_esperar_el_plazo()
+        {
+            World w = TimeStopSent();
+            w.ExitFills();
+            w.Position = -1;
+            w.Working.Clear();
+            w.To(w.Now.AddSeconds(6));
+            Assert.Equal(0, w.Position);
+            Assert.Contains("Close:-1:account", w.Sent);
+            Assert.Equal(StateReason.OrderRejected, w.E.Reason);
+        }
+
+        [Fact]
+        public void Orden_ajena_que_reaparece_siempre_termina_pidiendo_ATI()
+        {
+            var w = new World().Armed();
+            w.Prices = LinkState.Down;
+            for (int i = 0; i < 300; i++)
+            {
+                if (w.Working.Count == 0 && !w.R.Closing) w.Working.Add(new ActiveOrder(ProtectionKind.Other, 0));
+                w.To(w.Now.AddSeconds(1));
+            }
+            Assert.Contains("ATI", w.E.Detail);
+            Assert.Equal(LinkRecovery.MaxCloseStartsPerDay, w.Sent.Count(x => x == "Cancel"));
         }
 
         [Fact]
