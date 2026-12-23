@@ -5,7 +5,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
 {
     /// <summary>
     /// Imita a SessionIterator de NT8 8.1.9.3 (medido el 23/12/2026): parado en una sesión, toda hora anterior a su
-    /// apertura da false; una hora posterior al cierre lo pasa a la sesión siguiente. Sesiones de 18:00 a 17:00 ET.
+    /// apertura da false; una hora posterior al cierre lo pasa a la sesión siguiente. Sesiones de 18:00 a 17:00 ET, y el
+    /// 24/12/2026 hasta las 13:15.
     /// </summary>
     internal sealed class ForwardOnlySessions
     {
@@ -15,17 +16,22 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
 
         public ForwardOnlySessions(Func<DateTime, bool> closed) { _closed = closed; }
 
+        private static DateTime End(DateTime day)
+        {
+            return day == new DateTime(2026, 12, 24) ? day.AddHours(13.25) : day.AddHours(17);
+        }
+
         public void Reset() { _day = null; Resets++; }
 
         public bool IsInSession(DateTime t)
         {
-            if (!_day.HasValue || t > _day.Value.AddHours(17))
+            if (!_day.HasValue || t > End(_day.Value))
             {
-                DateTime day = t.TimeOfDay > TimeSpan.FromHours(17) ? t.Date.AddDays(1) : t.Date;
+                DateTime day = t > End(t.Date) ? t.Date.AddDays(1) : t.Date;
                 while (_closed(day.AddHours(12))) day = day.AddDays(1);
                 _day = day;
             }
-            return t > _day.Value.AddHours(-6) && t <= _day.Value.AddHours(17);
+            return t > _day.Value.AddHours(-6) && t <= End(_day.Value);
         }
     }
 
@@ -52,6 +58,17 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Assert.True(s.IsInSession(Wed.AddDays(-5)));  // viernes 18
             Assert.False(s.IsInSession(Wed.AddDays(-3))); // domingo 20 al mediodía
             Assert.True(s.IsInSession(Wed));
+        }
+
+        [Fact]
+        public void Tras_un_cierre_temprano_los_minutos_de_antes_siguen_siendo_de_mercado()
+        {
+            var it = new ForwardOnlySessions(t => Weekend(t) || t.Day == 25);
+            var s = new SessionLookup(it.IsInSession, it.Reset);
+            DateTime thu = new DateTime(2026, 12, 24);
+            Assert.False(s.IsInSession(thu.AddHours(13).AddMinutes(16)));
+            Assert.True(s.IsInSession(thu.AddHours(13).AddMinutes(15)));
+            Assert.True(s.IsInSession(thu.AddHours(9).AddMinutes(31)));
         }
 
         [Fact]
