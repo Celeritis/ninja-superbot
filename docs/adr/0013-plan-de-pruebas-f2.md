@@ -14,6 +14,9 @@ René aprobó el 22/12/2026 sumar estas pruebas a F2:
 
 Precisiones de esta redacción, a confirmar en la revisión del PR:
 - **Regla de `VwapTrail`:** la spec solo decía "trailing por VWAP". Se define con velas de 5 min cerradas, sin look-ahead y con la misma cadencia que la entrada.
+- **Elección única sin suplente**, dejando fuera los últimos 12 meses.
+- **Vecinos de E8 fuera de N**, porque solo pueden descartar. Es una excepción a `docs/05` §5.
+- **`VwapTrail` y los interruptores no llegan a sim/vivo** (`CONFIG_INVALID`). Si `VwapTrail` gana en F2, hay que adaptar antes la recuperación ante cortes (`docs/02` §7.1).
 - **Pruebas 7 y 8 sobre la base fija**, para que N sea realmente 8.
 
 La evidencia a favor de salir por VWAP viene de [otra estrategia](https://alexandria.unisg.ch/server/api/core/bitstreams/a99aba00-f967-49b3-aceb-f544dc386e0b/content) (momentum en SPY, revisión cada 30 min y banda además del VWAP). Es una hipótesis, no un resultado trasladable.

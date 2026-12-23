@@ -1,6 +1,6 @@
 # 05 · Roadmap y gates — v0.2.3
 
-> **Cambios v0.2.3 (22/12/2026):** plan de pruebas de F2 cerrado de antemano, con 8 configuraciones (§2.1), e histórico desde 2019; sin cambios en gates ni umbrales. Ver `docs/adr/0013`.
+> **Cambios v0.2.3 (22/12/2026):** plan de pruebas de F2 cerrado de antemano, con 8 configuraciones (§2.1), e histórico desde 2019; sin cambios en umbrales. Precisa cómo se elige la configuración y cómo se evalúan E4 y E8. Ver `docs/adr/0013`.
 
 > **Cambios v0.2.2 (22/12/2026):** E1–E8 se corren sin límites en USD (`docs/02` §7.2, `docs/adr/0012`); umbrales sin cambios, pero la muestra evaluada incluye trades que la cuenta de USD 500 no operaría.
 
@@ -26,7 +26,7 @@ Orden de arranque recomendado: **F1c → F1a → F1b → F1d → F2 → F3 → F
 ## 2. Gates de edge (F2) — en R, sin depender del capital
 
 Precondiciones del backtest (si no se cumplen, el resultado no es evaluable):
-- MES desde su lanzamiento (mayo de 2019) si hay datos de ticks; si no, el tramo más largo disponible, de 2 años como mínimo, fijado y registrado antes de la primera corrida. Roll por fecha, costos reales (comisión + fees del plan vigente) y slippage 1 tick por lado en entradas a mercado y stops.
+- MES desde su lanzamiento (mayo de 2019) si hay datos de ticks; si no, el tramo más largo disponible, de 2 años como mínimo, fijado y registrado antes de la primera corrida. Roll por fecha, costos reales (comisión + fees del plan vigente) y slippage 1 tick en toda orden a mercado (entradas y salidas) y en stops.
 - **Tick Replay o serie de 1 tick** para resolver stop/target/BE/time stop. Prohibido resolver salidas sobre velas de 1 min cuando stop y target caen en la misma vela.
 - Ventanas de noticias por día desde el CSV histórico de `econ_events` (no la lista de hoy). Días `NO_TRADE` excluidos igual que en vivo.
 - Límites de RiskGuard en USD sin efecto (`docs/02` §7.2): el edge se mide en R. El informe suma, sin ser gate, los resultados con los límites de vivo.
@@ -61,8 +61,12 @@ Son 8 configuraciones, cerradas antes de ver resultados: **N = 8, t\_min = 2,73*
 | 8 | 0,30 | `FixedTarget` | sí | **no** |
 
 - Las pruebas 7 y 8 parten de la base y no de la mejor de las otras: elegir después de mirar sumaría configuraciones ocultas a N.
-- Se elige por el resultado in-sample; el OOS solo confirma o descarta (E5).
-- Antes de correr se cuentan los días que pasan los filtros, sin mirar PnL. Con menos de 200 trades posibles, se avisa y no se corre.
+- **Elección:** se elige una sola configuración, la de mayor t de la expectativa neta en R sobre toda la muestra salvo los últimos 12 meses. Con diferencias menores a 0,1, la de número más bajo. Esa configuración fija pasa por E1–E8; si falla, no hay suplente.
+- **E4 con `VwapTrail`:** la dirección al azar usa el mismo stop y las mismas reglas de salida; la salida por VWAP se activa con el primer cierre del lado favorable (`docs/02` §6).
+- **E8:** los vecinos se corren después de elegir (`ORwMaxAtr` ± 0,10, `StopFactor` ± 0,1, `TargetR` ± 0,3, donde apliquen). Solo pueden descartar la elegida, nunca reemplazarla; por eso se registran en `backtest_runs` pero no suman a N, como excepción a §5.
+- Las pruebas 7 y 8 pueden resultar elegidas, pero llevarlas a sim o vivo requiere aprobación de René.
+- Cada configuración lleva su propia `strategy_version`.
+- Antes de correr se cuentan, por año y configuración, los días que pasan los filtros, sin mirar PnL. Con menos de 200 trades posibles en la muestra, o un año con menos de 20, se avisa a René antes de seguir: E7 sobre un año casi vacío no informa.
 - El informe separa los resultados por nivel de volatilidad (terciles del ATR(14) en % del precio). Es descriptivo: convertirlo en filtro sería otra configuración.
 - Cualquier configuración extra suma a N y cambia t\_min.
 
@@ -105,7 +109,7 @@ t\_min(N) por Bonferroni, unilateral, α = 0,025 (N = 1 se redondea a 2,00):
 Para N intermedio usar el valor de la columna siguiente (p. ej. N = 6 ⇒ 2,73). Reportar además el Deflated Sharpe Ratio como control (no reemplaza a E2).
 
 ## 6. Si un gate falla
-- F2 sin expectativa neta significativa ⇒ probar variantes ya previstas (EntryMode StopOrder, OR de 5 min; `VwapTrail` ya está en §2.1), **sumándolas a N**. Si ninguna pasa con t\_min(N) ⇒ **descartar el ORB y probar otra estrategia sobre la misma infraestructura**. No sobreoptimizar ni subir el riesgo.
+- F2 sin expectativa neta significativa ⇒ probar variantes ya previstas (EntryMode StopOrder, OR de 5 min; `VwapTrail` ya está en §2.1; el informe debe avisar que reutilizan datos ya vistos), **sumándolas a N**. Si ninguna pasa con t\_min(N) ⇒ **descartar el ORB y probar otra estrategia sobre la misma infraestructura**. No sobreoptimizar ni subir el riesgo.
 - F2 pasa, F2-K falla ⇒ ver §3.
 - F3 uptime < 99% ⇒ evaluar VPS.
 - F4 equity < $350 ⇒ apagar, volver a F2.
