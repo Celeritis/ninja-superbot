@@ -40,6 +40,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// </summary>
         BusResult Flush();
 
+        /// <summary>
+        /// Escribe ya mismo un lote con esta única señal, sin tocar las filas pendientes. Si falla, la fila se descarta:
+        /// la entrada no se envía y no tiene que aparecer después como tomada (docs/02 §5).
+        /// </summary>
+        BusResult WriteNow(SignalRow row);
+
+        /// <summary>Quedan filas de signals o trades sin escribir en disco.</summary>
+        bool HasPendingTradingRows { get; }
+
         /// <summary>Sobrescribe <c>heartbeat.json</c> (tmp → replace).</summary>
         BusResult WriteHeartbeat(Heartbeat hb);
 
@@ -90,6 +99,29 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 {
                     return _bars.Count + _signals.Count + _trades.Count;
                 }
+            }
+        }
+
+        public bool HasPendingTradingRows
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _signals.Count + _trades.Count > 0;
+                }
+            }
+        }
+
+        public BusResult WriteNow(SignalRow row)
+        {
+            if (row == null)
+                return BusResult.Failure("signals: fila null.");
+            lock (_lock)
+            {
+                var errors = new List<string>();
+                FlushList(new List<SignalRow> { row }, "signals", SignalRow.Header, r => r.ToCsv(), errors);
+                return errors.Count == 0 ? BusResult.Success : BusResult.Failure(errors[0]);
             }
         }
 

@@ -1,0 +1,211 @@
+// Módulo puro (sin NinjaTrader.*). Spec: docs/02 §7 (posición al arrancar) y §7.1 (cierre seguro), ADR 0010/0011.
+// Sintaxis C# 7.3 (lo que compila NT8).
+using System;
+
+namespace NinjaTrader.NinjaScript.Strategies.SuperBot
+{
+    /// <summary>Lectura de la cuenta en el instrumento, tomada de la cuenta y no de eventos.</summary>
+    public struct AccountSnapshot
+    {
+        /// <summary>Enlace de órdenes conectado. Sin él, la posición y las órdenes pueden ser viejas y no se actúa.</summary>
+        public bool OrdersConnected;
+        /// <summary>Contratos con signo: &gt;0 long, &lt;0 short, 0 flat.</summary>
+        public int Position;
+        /// <summary>Órdenes del instrumento sin estado terminal, sin contar las de cierre de <see cref="SafeClose"/>.</summary>
+        public int ActiveOrders;
+        /// <summary>Órdenes de cierre propias sin estado terminal.</summary>
+        public int ActiveCloseOrders;
+    }
+
+    public enum SafeCloseActionKind
+    {
+        None,
+        /// <summary>Pedir la cancelación de las órdenes activas del instrumento que no son de cierre propio.</summary>
+        CancelOrders,
+        /// <summary>Cerrar a mercado <see cref="SafeCloseAction.Position"/> (lado y cantidad leídos en este paso).</summary>
+        ClosePosition,
+        /// <summary>Cuenta plana y sin órdenes activas.</summary>
+        Done,
+        /// <summary>Presupuesto agotado: no enviar más órdenes y pedir FLATTEN por ATI.</summary>
+        Exhausted
+    }
+
+    public struct SafeCloseAction
+    {
+        public SafeCloseActionKind Kind;
+        /// <summary>Posición a cerrar (con signo) con <see cref="SafeCloseActionKind.ClosePosition"/>.</summary>
+        public int Position;
+
+        internal static SafeCloseAction Of(SafeCloseActionKind kind, int position = 0)
+        {
+            return new SafeCloseAction { Kind = kind, Position = position };
+        }
+    }
+
+    /// <summary>
+    /// Cierre seguro: cancela, espera el estado terminal de cada orden, relee la posición y recién ahí cierra ese lado
+    /// y cantidad. Cancelación y cierre comparten un presupuesto de 48 s (los intentos de
+    /// <see cref="OrbEngine.ExitRetryDelaysSec"/>), que se pausa sin reiniciarse si cae el enlace de órdenes.
+    /// No es thread-safe. Llamar a <see cref="Step"/> cada ~1 s.
+    /// </summary>
+    public sealed class SafeClose
+    {
+        private DateTime _lastUtc = DateTime.MinValue;
+        private double _elapsedSec;
+        private int _attempt;
+        private double _nextAtSec;
+        private bool _finished;
+
+        /// <summary>Terminó (Done o Exhausted): los pasos siguientes devuelven None.</summary>
+        public bool Finished { get { return _finished; } }
+
+        public SafeCloseAction Step(DateTime nowUtc, AccountSnapshot a)
+        {
+            if (_finished) return SafeCloseAction.Of(SafeCloseActionKind.None);
+            double delta = _lastUtc == DateTime.MinValue ? 0 : Math.Max(0, (nowUtc - _lastUtc).TotalSeconds);
+            _lastUtc = nowUtc;
+            if (!a.OrdersConnected) return SafeCloseAction.Of(SafeCloseActionKind.None);
+            _elapsedSec += delta;
+
+            if (a.Position == 0 && a.ActiveOrders == 0 && a.ActiveCloseOrders == 0)
+            {
+                _finished = true;
+                return SafeCloseAction.Of(SafeCloseActionKind.Done);
+            }
+            if (_elapsedSec < _nextAtSec) return SafeCloseAction.Of(SafeCloseActionKind.None);
+            if (_attempt >= OrbEngine.ExitRetryDelaysSec.Length)
+            {
+                _finished = true;
+                return SafeCloseAction.Of(SafeCloseActionKind.Exhausted);
+            }
+
+            _nextAtSec = _elapsedSec + OrbEngine.ExitRetryDelaysSec[_attempt];
+            _attempt++;
+            if (a.ActiveOrders > 0) return SafeCloseAction.Of(SafeCloseActionKind.CancelOrders);
+            // Un cierre propio en curso puede llenarse todavía: un segundo cierre abriría una inversa.
+            if (a.ActiveCloseOrders > 0) return SafeCloseAction.Of(SafeCloseActionKind.None);
+            return SafeCloseAction.Of(SafeCloseActionKind.ClosePosition, a.Position);
+        }
+    }
+
+    public enum StartupEventKind
+    {
+        None,
+        /// <summary>Había una posición en la cuenta al arrancar ⇒ LOCKED/ORDER_REJECTED.</summary>
+        PositionFound,
+        /// <summary>La cuenta está plana: se levanta el impedimento de entrada (el LOCKED, si hubo, sigue).</summary>
+        AccountFlat,
+        CancelOrders,
+        ClosePosition,
+        /// <summary>Reintentos agotados: state_detail pide FLATTEN por ATI.</summary>
+        CloseFailed
+    }
+
+    public struct StartupEvent
+    {
+        public StartupEventKind Kind;
+        public int Position;
+    }
+
+    /// <summary>
+    /// Posición abierta al arrancar (docs/02 §7). Durante 30 s con el enlace de órdenes conectado solo actúa NT8
+    /// (<c>WaitUntilFlatSynchronizeAccount</c>); si la cuenta no quedó plana, sigue <see cref="SafeClose"/>.
+    /// Hasta confirmar la cuenta plana no se permiten entradas.
+    /// </summary>
+    public sealed class StartupPosition
+    {
+        /// <summary>Tiempo para que NT8 cierre la posición, con el enlace de órdenes conectado.</summary>
+        public const double NtCloseSec = 30;
+
+        /// <summary>La cuenta tiene que leerse plana durante este lapso: al conectar, la posición puede llegar tarde.</summary>
+        public const double FlatConfirmSec = 5;
+
+        private DateTime _lastUtc = DateTime.MinValue;
+        private bool _seen;
+        private bool _reported;
+        private double _waitSec;
+        private double _flatSec = -1;
+        private SafeClose _close;
+        private bool _closedOnce;
+        private bool _failed;
+
+        /// <summary>La regla sigue vigente: la cuenta todavía no se confirmó plana.</summary>
+        public bool Active { get; private set; }
+
+        /// <param name="positionSeen">Ya se vio una posición antes de pasar a tiempo real, aunque NT8 la haya cerrado.</param>
+        public StartupPosition(bool positionSeen)
+        {
+            _seen = positionSeen;
+            Active = true;
+        }
+
+        public StartupEvent Step(DateTime nowUtc, AccountSnapshot a)
+        {
+            if (!Active) return Ev(StartupEventKind.None);
+            double delta = _lastUtc == DateTime.MinValue ? 0 : Math.Max(0, (nowUtc - _lastUtc).TotalSeconds);
+            _lastUtc = nowUtc;
+
+            if (a.Position != 0) _seen = true;
+            if (_seen && !_reported)
+            {
+                _reported = true;
+                return Ev(StartupEventKind.PositionFound, a.Position);
+            }
+            if (!a.OrdersConnected)
+            {
+                _flatSec = -1;
+                if (_close != null) _close.Step(nowUtc, a); // pausa su presupuesto
+                return Ev(StartupEventKind.None);
+            }
+
+            if (a.Position == 0)
+            {
+                _flatSec = _flatSec < 0 ? 0 : _flatSec + delta;
+                if (_flatSec >= FlatConfirmSec && a.ActiveCloseOrders == 0)
+                {
+                    Active = false;
+                    return Ev(StartupEventKind.AccountFlat);
+                }
+                if (_close == null || _closedOnce) return Ev(StartupEventKind.None);
+            }
+            else
+            {
+                _flatSec = -1;
+            }
+            if (_failed) return Ev(StartupEventKind.None);
+            if (_closedOnce)
+            {
+                if (a.Position == 0) return Ev(StartupEventKind.None);
+                // Reapareció después de un cierre completo: algo externo la abre. No se insiste a ciegas.
+                _failed = true;
+                return Ev(StartupEventKind.CloseFailed, a.Position);
+            }
+
+            if (_close == null)
+            {
+                _waitSec += delta;
+                if (_waitSec < NtCloseSec) return Ev(StartupEventKind.None);
+                _close = new SafeClose();
+            }
+            SafeCloseAction act = _close.Step(nowUtc, a);
+            switch (act.Kind)
+            {
+                case SafeCloseActionKind.CancelOrders: return Ev(StartupEventKind.CancelOrders);
+                case SafeCloseActionKind.ClosePosition:
+                    return act.Position == 0 ? Ev(StartupEventKind.None) : Ev(StartupEventKind.ClosePosition, act.Position);
+                case SafeCloseActionKind.Exhausted:
+                    _failed = true;
+                    return Ev(StartupEventKind.CloseFailed, a.Position);
+                case SafeCloseActionKind.Done:
+                    _closedOnce = true; // falta confirmar la cuenta plana durante FlatConfirmSec
+                    return Ev(StartupEventKind.None);
+                default: return Ev(StartupEventKind.None);
+            }
+        }
+
+        private static StartupEvent Ev(StartupEventKind kind, int position = 0)
+        {
+            return new StartupEvent { Kind = kind, Position = position };
+        }
+    }
+}

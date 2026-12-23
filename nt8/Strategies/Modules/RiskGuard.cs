@@ -41,21 +41,29 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
     {
         /// <param name="dailyPnlUsd">PnL neto del día de sesión, realizado + no realizado.</param>
         /// <param name="weekRealizedBeforeTodayUsd">PnL neto realizado de la semana (desde el lunes ET) antes de hoy.</param>
-        /// <param name="equityUsd">Equity de la cuenta (efectivo + no realizado).</param>
+        /// <param name="equityUsd">
+        /// Equity de la cuenta (efectivo + no realizado). Desconocido (<see cref="IsEquityKnown"/>) ⇒ el piso no se evalúa:
+        /// EQUITY_FLOOR persiste hasta un <c>risk ack</c> y no debe salir de una lectura vacía (docs/02 §7).
+        /// </param>
         public static StateReason Check(RiskLimits limits, double dailyPnlUsd, double weekRealizedBeforeTodayUsd,
                                         double equityUsd)
         {
             if (limits == null) throw new ArgumentNullException("limits");
-            // Valores no finitos: no se puede verificar el riesgo ⇒ bloquear (fail-closed).
+            // PnL no finito: no se puede verificar el riesgo ⇒ bloquear el día (fail-closed).
             if (double.IsNaN(dailyPnlUsd) || double.IsInfinity(dailyPnlUsd) ||
-                double.IsNaN(weekRealizedBeforeTodayUsd) || double.IsInfinity(weekRealizedBeforeTodayUsd) ||
-                double.IsNaN(equityUsd) || double.IsInfinity(equityUsd))
-                return StateReason.EquityFloor;
+                double.IsNaN(weekRealizedBeforeTodayUsd) || double.IsInfinity(weekRealizedBeforeTodayUsd))
+                return StateReason.DailyLoss;
 
-            if (equityUsd < limits.EquityFloorUsd) return StateReason.EquityFloor;
+            if (IsEquityKnown(equityUsd) && equityUsd < limits.EquityFloorUsd) return StateReason.EquityFloor;
             if (weekRealizedBeforeTodayUsd + dailyPnlUsd <= -limits.WeeklyLossUsd) return StateReason.WeeklyLoss;
             if (dailyPnlUsd <= -limits.DailyLossUsd) return StateReason.DailyLoss;
             return StateReason.None;
+        }
+
+        /// <summary>Un equity no finito o ≤ 0 es una lectura desconocida (p. ej. antes de conectar la cuenta).</summary>
+        public static bool IsEquityKnown(double equityUsd)
+        {
+            return equityUsd > 0 && !double.IsInfinity(equityUsd);
         }
 
         /// <summary>Lunes ET de la semana de <paramref name="sessionDateEt"/> (inicio del acumulado semanal).</summary>
@@ -80,9 +88,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private volatile bool _everConnected;
 
         /// <summary>Hay datos en tiempo real: la conexión ya existía aunque no haya llegado el evento Connected.</summary>
-        public void MarkConnected()
+        /// <returns>true solo la primera vez.</returns>
+        public bool MarkConnected()
         {
+            bool first = !_everConnected;
             _everConnected = true;
+            return first;
         }
 
         /// <returns>true si corresponde flatten + LOCKED/DISCONNECTED.</returns>

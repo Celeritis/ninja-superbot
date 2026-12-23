@@ -318,7 +318,20 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         [Fact]
         public void No_finito_bloquea()
         {
-            Assert.Equal(StateReason.EquityFloor, RiskGuard.Check(Spec(), double.NaN, 0, 450));
+            Assert.Equal(StateReason.DailyLoss, RiskGuard.Check(Spec(), double.NaN, 0, 450));
+            Assert.Equal(StateReason.DailyLoss, RiskGuard.Check(Spec(), 0, double.PositiveInfinity, 450));
+        }
+
+        [Theory]
+        [InlineData(double.NaN)]
+        [InlineData(double.PositiveInfinity)]
+        [InlineData(0.0)]
+        [InlineData(-10.0)]
+        public void Equity_desconocido_no_es_piso_pero_las_perdidas_se_evaluan(double equity)
+        {
+            Assert.False(RiskGuard.IsEquityKnown(equity));
+            Assert.Equal(StateReason.None, RiskGuard.Check(Spec(), 0, 0, equity));
+            Assert.Equal(StateReason.DailyLoss, RiskGuard.Check(Spec(), -50, 0, equity));
         }
 
         [Fact]

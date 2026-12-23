@@ -95,9 +95,23 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
-        public void Date_et_distinto_del_dia_de_sesion_es_invalido()
+        public void Date_et_futuro_es_invalido()
         {
-            AssertInvalid(DayConfigReader.Parse(ValidJson, new DateTime(2027, 1, 13)), "distinto del día de sesión");
+            AssertInvalid(DayConfigReader.Parse(ValidJson, new DateTime(2027, 1, 11)), "posterior al día de sesión");
+        }
+
+        [Fact]
+        public void Date_et_anterior_cuenta_como_ausente_y_no_expone_valores()
+        {
+            DayConfigResult r = DayConfigReader.Parse(ValidJson, new DateTime(2027, 1, 13));
+            Assert.Equal(DayConfigStatus.Stale, r.Status);
+            Assert.Null(r.Config);
+        }
+
+        [Fact]
+        public void Date_et_anterior_con_otro_error_es_invalido()
+        {
+            AssertInvalid(DayConfigReader.Parse(With("daily_loss_usd", "0"), new DateTime(2027, 1, 13)), "daily_loss_usd");
         }
 
         [Theory]

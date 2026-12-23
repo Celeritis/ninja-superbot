@@ -20,6 +20,8 @@ nt8/
 │     ├─ BusRows.cs            # puro (filas del bus validadas con TryCreate)
 │     ├─ BusJson.cs            # puro (parser JSON estricto, sin DLL)
 │     ├─ DayConfigReader.cs    # puro (day_config fail-closed, ADR 0006/0008)
+│     ├─ DayStateReader.cs     # puro (day_state.json: protocolo de lectura y schema, ADR 0010/0011)
+│     ├─ SafeClose.cs          # puro (cierre seguro con presupuesto de 48 s; posición abierta al arrancar)
 │     ├─ ControlReader.cs      # puro (control.json, anti-replay de nonce)
 │     └─ (órdenes y grabación de velas viven en OrbVwapMes.cs; separar si crecen)
 └─ tests/
@@ -31,6 +33,8 @@ nt8/
 - Sintaxis **C# 7.3** (lo que compila NT8). El proyecto de tests lo fuerza.
 - Namespace: `NinjaTrader.NinjaScript.Strategies.SuperBot`.
 - Tiempo: convertir siempre a ET con `TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time")`. Tests de cambio de horario de verano obligatorios.
+- Sim/vivo (`RequireDayState`): el día de sesión y los archivos del día van por reloj (`OrbEngine.OnClock`), no por velas. Backtest y Playback, por velas.
+- Un motivo nuevo para no enviar entradas se agrega a `EntryImpediments`; no se duplica la condición en otro lado.
 - Sin look-ahead: OR y señales solo con barras cerradas.
 - Parámetros de la spec §9 como `[NinjaScriptProperty]`. **Cambiar valores por defecto requiere aprobación.**
 

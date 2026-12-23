@@ -11,9 +11,14 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
     {
         /// <summary>
         /// El archivo no existe y el directorio sí. Con NewsBlockSource = Manual (backtest/Playback) la estrategia usa el
-        /// parámetro NewsBlockWindows; con DayConfig (sim/live) ⇒ DONE + CONFIG_INVALID (docs/02 §1, ADR 0008).
+        /// parámetro NewsBlockWindows; con DayConfig (sim/live) se espera hasta LastEntryET (docs/02 §1, ADR 0011).
         /// </summary>
         Missing,
+        /// <summary>
+        /// Válido en todo lo demás, pero de un día ET anterior: cuenta como ausente (docs/02 §1, ADR 0011). No se expone
+        /// ningún valor del archivo.
+        /// </summary>
+        Stale,
         Valid,
         /// <summary>Presente pero inválido ⇒ DONE + CONFIG_INVALID todo el día, sin reemplazo (ADR 0006).</summary>
         Invalid
@@ -186,8 +191,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 !DateTime.TryParseExact(dateText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out dateEt))
                 return Invalid("date_et no es una fecha YYYY-MM-DD válida.");
             dateEt = DateTime.SpecifyKind(dateEt.Date, DateTimeKind.Unspecified);
-            if (dateEt != sessionDateEt.Date)
-                return Invalid("date_et " + dateText + " distinto del día de sesión ET " +
+            if (dateEt > sessionDateEt.Date)
+                return Invalid("date_et " + dateText + " posterior al día de sesión ET " +
                                sessionDateEt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".");
 
             string mode = obj["mode"] as string;
@@ -224,6 +229,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 return Invalid("weekly_loss_usd debe ser un número > 0.");
             if (!TryPositive(obj["equity_floor_usd"], out floor))
                 return Invalid("equity_floor_usd debe ser un número > 0.");
+
+            if (dateEt < sessionDateEt.Date)
+                return new DayConfigResult(DayConfigStatus.Stale, null, null);
 
             var config = new DayConfig
             {
