@@ -1,7 +1,6 @@
 // Package config carga la configuración de superbot-core desde flags y
 // variables de entorno (las flags ganan). No maneja secretos: la contraseña
-// de PostgreSQL la resuelve pgx desde PGPASSWORD/pgpass hasta que exista
-// la integración con Windows Credential Manager (internal/svc).
+// de PostgreSQL sale de Windows Credential Manager (internal/pgcred).
 package config
 
 import (
@@ -54,12 +53,17 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 	var c Config
 	fs.StringVar(&c.BusDir, "bus-dir", env("BUS_DIR", ""), "directorio del bus ("+envPrefix+"BUS_DIR)")
 	fs.StringVar(&c.SchemaDir, "schema-dir", env("SCHEMA_DIR", ""), "directorio de bus_schema ("+envPrefix+"SCHEMA_DIR)")
-	fs.StringVar(&c.PGURL, "pg-url", env("PG_URL", ""), "DSN de PostgreSQL sin contraseña ("+envPrefix+"PG_URL)")
+	fs.StringVar(&c.PGURL, "pg-url", "", "DSN de PostgreSQL sin contraseña ("+envPrefix+"PG_URL)")
 	fs.DurationVar(&c.SweepInterval, "sweep-interval", sweepDef, "barrido de respaldo ("+envPrefix+"SWEEP_INTERVAL)")
 	fs.StringVar(&c.Listen, "listen", env("LISTEN", DefaultListen), "API local, solo IP de loopback ("+envPrefix+"LISTEN)")
 	fs.DurationVar(&c.Debounce, "debounce", debDef, "espera tras un evento del watcher ("+envPrefix+"DEBOUNCE)")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
+	}
+	// No va como default de la flag: la ayuda imprime los defaults y mostraría
+	// una contraseña puesta por error en la DSN.
+	if c.PGURL == "" {
+		c.PGURL = env("PG_URL", "")
 	}
 	return c, c.validate()
 }
@@ -129,7 +133,7 @@ var kvPassword = regexp.MustCompile(`(?i)(^|\s)password\s*=`)
 // checkNoPassword rechaza una DSN con contraseña en cualquiera de sus
 // formas: URL (user:pass@ o ?password=) o clave=valor (password=...).
 func checkNoPassword(dsn string) error {
-	errPw := errors.New("pg-url no debe incluir contraseña (usar PGPASSWORD/pgpass o Credential Manager)")
+	errPw := errors.New("pg-url no debe incluir contraseña (va en Credential Manager: superbot-core db rotate)")
 	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
 		u, err := url.Parse(dsn)
 		if err != nil {
