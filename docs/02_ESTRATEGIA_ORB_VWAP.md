@@ -1,4 +1,6 @@
-# 02 · Estrategia ORB + VWAP — Especificación v0.9
+# 02 · Estrategia ORB + VWAP — Especificación v0.9.1
+
+> **Cambios v0.9.1:** se define la salida `VwapTrail` (§6), que entra en las pruebas de F2 (`docs/05` §2.1). Sin cambios de valores en §9. Ver `docs/adr/0013`.
 
 > **Cambios v0.9:** el ancho del OR se mide contra el ATR(14) diario, no en puntos (§1, §3); el stop es medio rango, sin mínimo ni tope en puntos (§6); una entrada solo se envía si la pérdida posible con costos cabe en lo que resta del límite diario, del semanal y hasta el piso de equity (§7.2); no se opera si el costo supera 0,15R (§3). Cambia parámetros de §9. Aprobado por René el 22/12/2026; **pendiente de implementar** en `nt8/`: hasta entonces el código usa los valores de v0.8. Ver `docs/adr/0012`.
 
@@ -86,7 +88,7 @@ Pendiente: `VWAP[0] − VWAP[3 barras 5m]`.
 | Time stop | a los 60 min del fill, si el PnL actual es < +0,5R ⇒ salir (se evalúa en cada tick desde ese momento) |
 | Flat forzado | 15:50 ET |
 
-Variante B: trailing por VWAP en lugar de target fijo.
+**Variante `ExitMode = VwapTrail`:** no hay target. Con cada vela de 5 min cerrada después del fill, si el cierre queda del lado contrario del VWAP (long: Close < VWAP; short: Close > VWAP) se sale a mercado en la apertura siguiente (`exit_reason = VWAP_TRAIL`). El stop inicial, el break-even, el time stop y el flat de 15:50 rigen igual. `target_px` va vacío.
 
 ## 7. RiskGuard (cuenta $500)
 - 1 contrato.
