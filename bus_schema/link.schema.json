@@ -54,7 +54,7 @@
       "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
     },
     "gave_up_ts": {
-      "description": "Primer Panic desde que la estrategia estuvo viva, o null. No cambia con intentos fallidos ni con otra caída antes de reactivarla (docs/03 §4.1).",
+      "description": "Primer Panic desde que la estrategia estuvo viva, o null. No cambia con intentos fallidos ni con otra caída antes de reactivarla (docs/03 §4.1). Puede ser null con cualquier status si la estrategia volvió a estar viva.",
       "type": [
         "string",
         "null"
@@ -151,26 +151,6 @@
             }
           }
         ]
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "status": {
-            "enum": [
-              "GAVE_UP",
-              "RECONNECTING",
-              "SESSION_EXPIRED"
-            ]
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "gave_up_ts": {
-            "type": "string"
-          }
-        }
       }
     },
     {

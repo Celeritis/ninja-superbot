@@ -92,7 +92,7 @@ NT8 reintenta durante un rato (~105 s medidos). Después registra `Panic`, cierr
 - Una conexión o desconexión manual durante los reintentos termina el ciclo hasta el próximo `Panic`.
 - No envía órdenes, no toca estrategias y no guarda ni registra credenciales: usa la sesión abierta en NT8.
 - Escribe `link.json`:
-  - `ts`, `down_since`, `gave_up_ts`: UTC con `Z`. `down_since` es el inicio de la caída actual, null si `CONNECTED`.
+  - `ts`, `down_since`, `gave_up_ts`: UTC con `Z`. `down_since` es el inicio de la caída actual (o del complemento, si NT8 aún no conectó), null si `CONNECTED`.
   - `status`:
     - `CONNECTED`: órdenes **y** precios conectados.
     - `LOST`: falta alguno y el complemento no está reintentando (NT8 todavía reintenta, o la desconexión fue manual).
@@ -102,7 +102,7 @@ NT8 reintenta durante un rato (~105 s medidos). Después registra `Panic`, cierr
   - `orders_connected`, `prices_connected`: booleanos, por separado.
   - `gave_up_ts`: el **primer** `Panic` desde que la estrategia estuvo viva, o null. No cambia con intentos fallidos ni con otra caída antes de reactivarla. Vuelve a null cuando `heartbeat.json` trae un `ts` más de 5 s posterior y de menos de 60 s de antigüedad. Se guarda en disco y sobrevive a un reinicio de NT8. El RPA cuenta un `Panic` por cada valor distinto.
   - `attempts`: entero, llamadas a `Connect` desde el último `Panic`; vuelve a 0 al quedar `CONNECTED`.
-  - `instrument`: nombre NT8. `account_position` (entero, positivo long y negativo short) y `active_orders` (entero, órdenes no terminales) son los reales de la cuenta en ese instrumento; null sin lectura válida. Si `instrument` difiere del de `day_config`, el RPA los trata como null.
+  - `instrument`: nombre NT8. `account_position` (entero, positivo long y negativo short) y `active_orders` (entero, órdenes no terminales) son los reales de la cuenta en ese instrumento; null sin lectura válida y siempre que `orders_connected = false`. Si `instrument` difiere del de `day_config`, el RPA los trata como null.
 
 **2. RPA: ordena la cuenta.** Con el heartbeat detenido (más de 60 s sin actualizarse) y `orders_connected = true` durante 30 s, corresponda o no reactivar:
 - `account_position` o `active_orders` null ⇒ espera y avisa.
