@@ -840,7 +840,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public int AtrDays { get; set; }
 
         [NinjaScriptProperty]
-        [Range(0, 10)]
+        [Range(0.0, 10.0)]
         [Display(Name = "ORwMaxAtr (0 = sin máximo)", Order = 3, GroupName = "1. Opening Range")]
         public double ORwMaxAtr { get; set; }
 

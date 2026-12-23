@@ -328,6 +328,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (!_s.RequireDayState) return;
             EnsureSession(nowEt, new List<EngineCommand>()); // todavía no hay trade propio: no genera comandos
             _startRead = true;
+            double atr;
+            string err;
+            if (!_levelsCalc.TryGetAtr(_sessionDateEt, out atr, out err))
+                _log(err + " Hoy no se va a operar: cargar 30 días corridos o más.");
             // Arranque después de la última entrada: hoy no hay nada que esperar ni archivo que falte.
             if (nowEt.TimeOfDay >= _p.LastEntryEt)
                 DayVerdict(StateReason.WindowClosed, "Arranque después de LastEntryET.");

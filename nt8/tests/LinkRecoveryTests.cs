@@ -434,6 +434,22 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
+        public void OR_recuperado_mas_ancho_que_no_cabe_en_el_presupuesto_termina_el_dia()
+        {
+            var w = new World().Armed();
+            w.Prices = LinkState.Down;
+            w.To(Et(9, 46, 30));
+            w.Prices = LinkState.Connected;
+            // ORw 30: pasa el máximo por ATR (60), pero son 15 pts de stop.
+            w.E.OnBarsRecovered(new[] { new EtBar(Et(9, 45), 5008, 5030, 5007, 5008, 100) }, Et(9, 44), Et(9, 46), Et(9, 46));
+            Assert.Equal(BotState.Armed, w.E.State);
+            w.Clock(); // primera lectura válida de equity
+            Assert.Equal(BotState.Done, w.E.State);
+            Assert.Equal(StateReason.FilterFail, w.E.Reason);
+            Assert.Contains("límite diario", w.E.Detail);
+        }
+
+        [Fact]
         public void Planos_con_ordenes_activas_cancela_y_bloquea()
         {
             var w = new World().Armed();

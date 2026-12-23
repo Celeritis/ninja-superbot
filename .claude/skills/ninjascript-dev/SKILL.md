@@ -14,7 +14,7 @@ description: Desarrollar la estrategia OrbVwapMes y sus módulos en NinjaScript 
 - **Puros** (sin `using NinjaTrader.*`, reciben primitivos/DTOs): `SessionFilter`, `SignalORB`, `VwapCalc`, `RiskGuard` (lógica de límites), `NewsBlock` (parseo y evaluación de ventanas), `BusIO`.
 - **Dependientes de NT8**: `OrbVwapMes.cs`, `OrderManager`, `BarRecorder`. Delegan toda decisión en los módulos puros.
 - Tests: `nt8/tests/SuperBot.Tests.csproj` (xUnit, `net48`, `LangVersion 7.3`) **vincula** los `.cs` puros con `<Compile Include=… Link=…>`; no hay DLL externa. Si compila en el test con C# 7.3, compila en NT8.
-- Cada regla de la spec con un test: OR en el borde 9:45, ventana de noticias con ejecución 10:00 vs 10:05, clamp de stop, break-even, time stop, límites diario/semanal/equity, cambio de horario de verano ET.
+- Cada regla de la spec con un test: OR en el borde 9:45, ventana de noticias con ejecución 10:00 vs 10:05, stop sin tope y presupuesto previo, break-even, time stop, límites diario/semanal/equity, cambio de horario de verano ET.
 - Deploy local: `scripts/deploy-nt8.ps1` copia `nt8/Strategies/` a `Documents\NinjaTrader 8\bin\Custom\Strategies\SuperBot\`.
 
 ## OnStateChange
