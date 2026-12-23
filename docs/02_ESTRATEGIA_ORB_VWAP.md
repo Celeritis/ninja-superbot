@@ -198,7 +198,7 @@ Valores no finitos, `CostRtUSD ≤ 0`, `MaxCostR ≤ 0`, `StopFactor ≤ 0` u `O
 
 Un fill de entrada desconocido se cierra y bloquea como hasta ahora; su R se registra con el stop del OR vigente y, sin OR, con 6 pts.
 
-**Backtest de edge (E1–E8 de `docs/05`):** se corre en R, sin límites en USD: `DailyLossUSD`, `WeeklyLossUSD` y `EquityFloorUSD` se fijan en valores que no actúan y quedan registrados en los `params` de la corrida. Si actuaran, el resultado mediría el capital y no la estrategia. El informe de F2 suma, sin ser gate, los mismos resultados solo con los trades que pasan este control con los límites de vivo: es la muestra que de verdad se operaría.
+**Backtest de edge (E1–E9 de `docs/05`):** se corre en R, sin límites en USD: `DailyLossUSD`, `WeeklyLossUSD` y `EquityFloorUSD` se fijan en valores que no actúan y quedan registrados en los `params` de la corrida. Si actuaran, el resultado mediría el capital y no la estrategia. El informe de F2 suma, sin ser gate, los mismos resultados solo con los trades que pasan este control con los límites de vivo: es la muestra que de verdad se operaría.
 
 ## 8. Máquina de estados
 ```
