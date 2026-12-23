@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -153,9 +154,14 @@ func (in *Ingester) Sweep(ctx context.Context) (Stats, error) {
 	}
 	var st Stats
 	var errs []error
+	barsHeld := false
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return st, err
+		}
+		if f.kind == KindBars1m && barsHeld {
+			st.Pending++
+			continue
 		}
 		// Un error de infraestructura en un archivo (p. ej. rename bloqueado
 		// en Windows) no frena a los siguientes; se reintenta en el próximo
@@ -163,8 +169,20 @@ func (in *Ingester) Sweep(ctx context.Context) (Stats, error) {
 		if err := in.processFile(ctx, f, &st); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", f.name, err))
 		}
+		// Un lote de velas que sigue en bus/ se va a reprocesar: si los más
+		// nuevos se aplicaran antes, después pisaría sus correcciones
+		// (docs/04 §2). Uno rechazado ya salió de bus/ y no frena.
+		if f.kind == KindBars1m && stillInBus(f.path) {
+			barsHeld = true
+		}
 	}
 	return st, errors.Join(errs...)
+}
+
+// stillInBus: ante la duda (error distinto de "no existe") responde que sí.
+func stillInBus(path string) bool {
+	_, err := os.Lstat(path)
+	return !errors.Is(err, fs.ErrNotExist)
 }
 
 func (in *Ingester) processFile(ctx context.Context, f pendingFile, st *Stats) error {

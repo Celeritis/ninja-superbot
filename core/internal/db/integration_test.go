@@ -519,3 +519,39 @@ func TestRunPicksUpNewFiles(t *testing.T) {
 	}
 	t.Fatalf("fsnotify no disparó la ingesta: %v, bus=%v", e.counts(), e.busFiles(""))
 }
+
+// Un lote de velas sin archivar se reprocesa: la corrección posterior espera
+// y queda como valor final (docs/04 §2).
+func TestBarsCorrectionSurvivesArchiveFailure(t *testing.T) {
+	e := newEnv(t)
+	const head = "instrument,ts,o,h,l,c,v\nMES 03-27,2027-01-12T14:30:00Z,6012.25,6015.5,6011,"
+	e.write("bars_1m_20270112T143200000Z.csv", head+"6012,100\n")
+	e.write("bars_1m_20270112T144500000Z.csv", head+"6014.75,4821\n")
+	blocker := filepath.Join(e.bus, "archive")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in := e.ingester()
+	if _, err := in.Sweep(e.ctx); err == nil {
+		t.Fatal("se esperaba el error del archivado")
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.sweep(in); st.Archived != 2 {
+		t.Fatalf("Archived = %d, esperado 2", st.Archived)
+	}
+	conn, err := pgx.Connect(e.ctx, adminURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(e.ctx)
+	var c string
+	var v int
+	if err := conn.QueryRow(e.ctx, `SELECT c::text, v FROM bars_1m`).Scan(&c, &v); err != nil {
+		t.Fatal(err)
+	}
+	if c != "6014.75" || v != 4821 {
+		t.Errorf("vela = c %s v %d, esperado la corrección (6014.75, 4821)", c, v)
+	}
+}
