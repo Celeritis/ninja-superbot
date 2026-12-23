@@ -198,7 +198,7 @@ func (in *Ingester) Sweep(ctx context.Context) (Stats, error) {
 	return st, errors.Join(errs...)
 }
 
-// trackBarsStall avisa una vez por lote (y por proceso) en system_events si
+// trackBarsStall avisa una vez por cada freno en system_events si
 // las velas llevan barsStallAfter frenadas. name vacío = sin freno. Si el
 // aviso no se puede guardar, se reintenta en el próximo barrido.
 func (in *Ingester) trackBarsStall(ctx context.Context, name string, cause error, waiting int) error {
