@@ -705,6 +705,17 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (EmitRows) Report(_bus.Flush());
         }
 
+        /// <summary>
+        /// Velas cerradas para completar <c>bars_1m</c> tras un arranque (docs/02 §7.1). Solo van al bus: no cambian OR, VWAP,
+        /// niveles ni señales.
+        /// </summary>
+        public void ResendBars(IList<EtBar> bars)
+        {
+            for (int i = 0; i < bars.Count; i++)
+                EmitBar(SessionFilter.EtToUtc(bars[i].CloseEt), bars[i].Open, bars[i].High, bars[i].Low, bars[i].Close, bars[i].Volume);
+            if (EmitRows) Report(_bus.Flush());
+        }
+
         private void Rebuild()
         {
             _vwap.StartSession(_sessionDateEt);

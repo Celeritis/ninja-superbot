@@ -1,4 +1,4 @@
-// Módulo puro (sin NinjaTrader.*). Spec: docs/02 §7.1, docs/adr/0011.
+// Módulo puro (sin NinjaTrader.*). Spec: docs/02 §7.1, docs/adr/0011 y 0014.
 // Sintaxis C# 7.3 (lo que compila NT8).
 using System;
 
@@ -65,6 +65,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private DateTime? _linkBackUtc;
         private CutCause _cause = CutCause.Startup;
         private bool _ordersWereDown;
+        private bool _anyDown;          // en este corte cayeron órdenes o precios
+        private bool _linkReturned;     // y después volvieron los dos: otra caída es otro incidente
         private DateTime? _ordersStableSince;
         private DateTime? _linkStableSince;
         private DateTime? _ordersBackUtc;
@@ -99,7 +101,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public bool OrdersWereDown { get { return _ordersWereDown; } }
         public bool AccountVerified { get { return _accountOk; } }
         public bool BarsVerified { get { return _barsOk; } }
-        /// <summary>Cortes iniciados hoy (ET) entre 09:30 y LastEntryET. El CORTE inicial no cuenta.</summary>
+        /// <summary>
+        /// Cortes iniciados hoy (ET) entre 09:30 y LastEntryET. El CORTE inicial no cuenta; precios y órdenes que caen en
+        /// el mismo incidente cuentan una vez.
+        /// </summary>
         public int CutsToday { get { return _cuts; } }
         /// <summary>Tercer corte del día: bloquear (con un trade retomado, al quedar plano).</summary>
         public bool CutLimitReached { get { return _cuts >= LinkLimits.MaxCuts; } }
@@ -164,8 +169,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             else if (!orders && _accountOk)
             {
                 // Con cuenta y órdenes ya comprobadas, otra caída de órdenes es un corte nuevo, con plazo nuevo.
+                // Suma solo si el enlace había vuelto entero: NT8 informa la caída de precios ~2 s antes que la de órdenes.
+                bool newIncident = _linkReturned;
                 BeginCut(s.NowUtc, CutCause.Orders, _gapStartUtc); // las velas del corte previo siguen sin confirmar
-                Count(nowEt);
+                if (newIncident) Count(nowEt);
             }
 
             if (frozen)
@@ -200,6 +207,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 if (!_ordersWereDown) _ordersBackUtc = null;
                 _ordersWereDown = true;
             }
+
+            if (!orders || !prices) _anyDown = true;
+            else if (_anyDown) _linkReturned = true;
 
             if (orders && prices)
             {
@@ -331,6 +341,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _gapStartUtc = gapStartUtc < nowUtc ? gapStartUtc : nowUtc;
             _linkBackUtc = null;
             _ordersWereDown = false;
+            _anyDown = false;
+            _linkReturned = false;
             _ordersBackUtc = null;
             _accountOk = false;
             _barsOk = false;
