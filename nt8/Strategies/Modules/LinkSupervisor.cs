@@ -38,10 +38,14 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public static readonly TimeSpan AliveAfter = TimeSpan.FromSeconds(5);
         public static readonly TimeSpan HeartbeatMaxAge = TimeSpan.FromSeconds(60);
         /// <summary>
-        /// Un Connecting en este plazo desde el Connect propio, o desde su último Connecting, es de ese intento, aunque NT8 haya informado un cierre en el
-        /// medio: tomarlo por manual pararía la serie para siempre.
+        /// Un Connecting en este plazo desde el Connect propio, o desde su último Connecting, es de ese intento, aunque NT8
+        /// haya informado un cierre en el medio: tomarlo por manual pararía la serie para siempre.
         /// </summary>
         public static readonly TimeSpan OwnAttemptWindow = TimeSpan.FromSeconds(30);
+
+        /// <summary>Un aviso de sesión vencida con las órdenes todavía conectadas caduca a este plazo si no hubo caída.</summary>
+        public static readonly TimeSpan ExpiredWithoutDrop = TimeSpan.FromSeconds(60);
+        private static readonly TimeSpan ClockSlack = TimeSpan.FromSeconds(5);
 
         private LinkReading _link = new LinkReading { Orders = LinkState.Down, Prices = LinkState.Down, Closed = true };
         private bool _cycle;             // reintentando desde un Panic
@@ -49,6 +53,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private bool _ownSeen;           // y NT8 ya informó Connecting
         private bool _expired;           // hasta volver a conectar después de haber caído
         private bool _expiredDown;
+        private DateTime _expiredUtc;
         private bool _aborted;           // desconexión manual: un Panic del mismo cierre no abre una serie
         private DateTime _ownUtc;
         private DateTime _panicUtc;
@@ -60,6 +65,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         {
             DownSinceUtc = startUtc;
             GaveUpUtc = gaveUpUtc;
+            CapGaveUp(startUtc);
         }
 
         public DateTime? DownSinceUtc { get; private set; }
@@ -111,6 +117,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 EndCycle();
                 _expired = true;
                 _expiredDown = false;
+                _expiredUtc = nowUtc;
             }
             else if (signal == LinkSignal.UserAbort)
             {
@@ -126,6 +133,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public bool Tick(DateTime nowUtc, LinkReading link, DateTime? heartbeatUtc)
         {
             SetLink(nowUtc, link);
+            CapGaveUp(nowUtc);
             if (GaveUpUtc.HasValue && heartbeatUtc.HasValue && heartbeatUtc.Value > GaveUpUtc.Value + AliveAfter &&
                 heartbeatUtc.Value <= nowUtc && nowUtc - heartbeatUtc.Value < HeartbeatMaxAge)
                 GaveUpUtc = null;
@@ -148,7 +156,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (link.Orders == LinkState.Connected)
             {
                 EndCycle(); // por el intento propio o a mano; si vuelve a caer, reintenta NT8 hasta otro Panic
-                if (_expiredDown) _expired = false;
+                // La sesión se renovó: tras una caída, o sin que NT8 llegara a cerrarla.
+                if (_expiredDown || (nowUtc - _expiredUtc).Duration() >= ExpiredWithoutDrop) _expired = false;
                 _aborted = false;
                 if (!_ordersSinceUtc.HasValue || _ordersSinceUtc.Value > nowUtc) _ordersSinceUtc = nowUtc;
             }
@@ -170,6 +179,14 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             {
                 DownSinceUtc = nowUtc;
             }
+        }
+
+        /// <summary>
+        /// Una marca futura (reloj corregido o archivo alterado) no la borraría ningún heartbeat hasta esa hora.
+        /// </summary>
+        private void CapGaveUp(DateTime nowUtc)
+        {
+            if (GaveUpUtc.HasValue && GaveUpUtc.Value > nowUtc + ClockSlack) GaveUpUtc = nowUtc;
         }
 
         private void OnConnecting(DateTime nowUtc)
@@ -267,9 +284,16 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public const string TargetFileName = "link_target.json";
         public const string StateFileName = "link_state.json";
         private const int MaxBytes = 4 * 1024;
+        /// <summary>Los que admite el contrato: hasta milisegundos y con Z.</summary>
+        private static readonly string[] TsFormats =
+        {
+            "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.f'Z'", "yyyy-MM-dd'T'HH:mm:ss.ff'Z'", "yyyy-MM-dd'T'HH:mm:ss.fff'Z'"
+        };
 
         public static BusResult SaveTarget(string directory, LinkTarget t)
         {
+            if (!IsLocalPath(t.BusDirectory))
+                return BusResult.Failure(TargetFileName + ": BusDirectory debe ser una ruta local con unidad; SuperBotLink no publica.");
             var sb = new StringBuilder("{\"account\":");
             BusFormat.AppendJsonString(sb, t.Account);
             sb.Append(",\"instrument\":");
@@ -292,8 +316,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 BusDirectory = Text(o, "bus_directory")
             };
             bool ok = !string.IsNullOrEmpty(t.Account) && BusFormat.IsInstrument(t.Instrument) &&
-                      !string.IsNullOrEmpty(t.NtInstrument) && !string.IsNullOrWhiteSpace(t.BusDirectory);
+                      !string.IsNullOrEmpty(t.NtInstrument) && IsLocalPath(t.BusDirectory);
             return ok ? t : null;
+        }
+
+        /// <summary>Ruta absoluta con unidad (<c>C:\...</c>): una de red colgaría el reloj y enviaría credenciales de Windows.</summary>
+        private static bool IsLocalPath(string path)
+        {
+            return path != null && path.Length > 3 && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
+                   path[1] == ':' && (path[2] == '\\' || path[2] == '/');
         }
 
         /// <summary>El archivo existe y no trae un estado legible: se perdió la marca de un Panic anterior.</summary>
@@ -364,8 +395,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         {
             string s = o == null ? null : Text(o, key);
             DateTime t;
-            if (s == null || !s.EndsWith("Z", StringComparison.Ordinal) ||
-                !DateTime.TryParse(s, CultureInfo.InvariantCulture,
+            if (s == null ||
+                !DateTime.TryParseExact(s, TsFormats, CultureInfo.InvariantCulture,
                                    DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out t)) return null;
             return DateTime.SpecifyKind(t, DateTimeKind.Utc);
         }

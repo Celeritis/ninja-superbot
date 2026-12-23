@@ -172,6 +172,28 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
+        public void Aviso_de_sesion_vencida_sin_caida_caduca_y_el_panic_siguiente_reconecta()
+        {
+            var w = new World();
+            w.Event(Up, Up, LinkSignal.LoginExpired);
+            w.Run(61);
+            w.Panic();
+            Assert.Equal(LinkFileStatus.GaveUp, w.L.Status);
+            w.Run(10);
+            Assert.Equal(new[] { 10 }, w.Connects);
+        }
+
+        [Fact]
+        public void Gave_up_futuro_se_limita_a_la_hora_actual()
+        {
+            var w = new World(T0.AddYears(1));
+            Assert.Equal(T0, w.L.GaveUpUtc);
+            w.Heartbeat = T0.AddSeconds(10);
+            w.Run(11);
+            Assert.Null(w.L.GaveUpUtc);
+        }
+
+        [Fact]
         public void Panic_tras_una_desconexion_manual_no_reconecta()
         {
             var w = new World();
@@ -378,6 +400,18 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
                 Assert.True(LinkFiles.StateIsBroken(dir));
                 File.WriteAllText(Path.Combine(dir, LinkFiles.TargetFileName), "{\"account\":1}");
                 Assert.Null(LinkFiles.LoadTarget(dir));
+                foreach (string bus in new[] { @"\\srv\bus", "//srv/bus", "bus", @"C:bus", @"\\?\C:\bus", "" })
+                {
+                    t.BusDirectory = bus;
+                    Assert.False(LinkFiles.SaveTarget(dir, t).Ok);
+                    File.WriteAllText(Path.Combine(dir, LinkFiles.TargetFileName),
+                                      "{\"account\":\"Sim101\",\"instrument\":\"MES 03-27\",\"nt_instrument\":\"MES MAR27\",\"bus_directory\":\"" +
+                                      bus.Replace("\\", "\\\\") + "\"}");
+                    Assert.Null(LinkFiles.LoadTarget(dir));
+                }
+                File.WriteAllText(Path.Combine(dir, "heartbeat.json"), "{\"ts\":\"2027-01-12 14:30Z\"}");
+                Assert.Null(LinkFiles.ReadHeartbeatTs(dir));
+                File.Delete(Path.Combine(dir, "heartbeat.json"));
                 File.Copy(RepoPaths.Example("heartbeat", "armed_flat.json"), Path.Combine(dir, "heartbeat.json"));
                 Assert.Equal(DateTimeKind.Utc, LinkFiles.ReadHeartbeatTs(dir).Value.Kind);
                 Assert.Empty(Directory.GetFiles(dir, "*.tmp"));

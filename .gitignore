@@ -12,6 +12,8 @@ orchestrator/config.yaml
 /bus/
 /exports/
 /logs/
+link_target.json
+link_state.json
 *.log
 logs/screens/
 
