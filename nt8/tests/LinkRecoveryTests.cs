@@ -61,10 +61,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             public World(RunMode mode = RunMode.Sim)
             {
                 var s = new EngineSettings { RequireDayState = true, RunMode = mode };
+                s.Params.CostRtUsd = 1.88; // las comisiones de FillEntry y de las salidas
                 DayConfigResult cfg = DayConfigReader.Parse("{\"date_et\":\"2027-01-12\",\"mode\":\"TRADE\"," +
                     "\"instrument\":\"MES 03-27\",\"news_block_windows\":[],\"daily_loss_usd\":50,\"weekly_loss_usd\":100," +
                     "\"equity_floor_usd\":350,\"version\":\"1.3.0\"}", Day);
                 E = new OrbEngine(s, Bus, d => cfg, new ReadyState(), m => Logs.Add(m)) { EmitRows = false, AllowEntries = false };
+                foreach (EtBar b in Sim.AtrHistory(Day)) Hist(b.CloseEt, b.High, b.Low);
                 Hist(Day.AddDays(-1).AddHours(10), 5100, 4900);
                 Hist(Day.AddDays(-1).AddHours(18).AddMinutes(1), 5090, 4950);
                 Hist(Et(9, 0), 5001, 4999);
@@ -426,9 +428,25 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             w.Prices = LinkState.Down;
             w.To(Et(9, 46, 30));
             w.Prices = LinkState.Connected;
-            w.E.OnBarsRecovered(new[] { new EtBar(Et(9, 45), 5008, 5030, 5007, 5008, 100) }, Et(9, 44), Et(9, 46), Et(9, 46));
+            w.E.OnBarsRecovered(new[] { new EtBar(Et(9, 45), 5008, 5080, 5007, 5008, 100) }, Et(9, 44), Et(9, 46), Et(9, 46));
             Assert.Equal(BotState.Done, w.E.State);
             Assert.Equal(StateReason.FilterFail, w.E.Reason);
+        }
+
+        [Fact]
+        public void OR_recuperado_mas_ancho_que_no_cabe_en_el_presupuesto_termina_el_dia()
+        {
+            var w = new World().Armed();
+            w.Prices = LinkState.Down;
+            w.To(Et(9, 46, 30));
+            w.Prices = LinkState.Connected;
+            // ORw 30: pasa el máximo por ATR (60), pero son 15 pts de stop.
+            w.E.OnBarsRecovered(new[] { new EtBar(Et(9, 45), 5008, 5030, 5007, 5008, 100) }, Et(9, 44), Et(9, 46), Et(9, 46));
+            Assert.Equal(BotState.Armed, w.E.State);
+            w.Clock(); // primera lectura válida de equity
+            Assert.Equal(BotState.Done, w.E.State);
+            Assert.Equal(StateReason.FilterFail, w.E.Reason);
+            Assert.Contains("límite diario", w.E.Detail);
         }
 
         [Fact]

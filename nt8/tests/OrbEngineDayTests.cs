@@ -34,6 +34,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             public Live(Action<EngineSettings> tweak = null)
             {
                 var s = new EngineSettings { RequireDayState = true, RunMode = RunMode.Sim };
+                s.Params.CostRtUsd = 1.24; // ver Sim
                 if (tweak != null) tweak(s);
                 E = new OrbEngine(s, Bus, d => Config, State, m => Log.Add(m)) { EmitRows = false, AllowEntries = false };
             }
@@ -67,6 +68,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             /// <summary>Niveles previos amplios. Con las velas del histórico el motor todavía no opera.</summary>
             public void History()
             {
+                foreach (EtBar b in Sim.AtrHistory(Day)) Wide(b.CloseEt, b.High, b.Low);
                 DateTime prev = Day.AddDays(-1);
                 Wide(prev.AddHours(10), 5100, 4900);
                 Wide(prev.AddHours(18).AddMinutes(1), 5090, 4950);
@@ -93,10 +95,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
 
         private static DateTime Et(int h, int m, int s = 0) { return Day.AddHours(h).AddMinutes(m).AddSeconds(s); }
 
-        private static DayConfigResult Cfg(string date, string mode = "TRADE")
+        private static DayConfigResult Cfg(string date, string mode = "TRADE", int daily = 50)
         {
             return DayConfigReader.Parse("{\"date_et\":\"" + date + "\",\"mode\":\"" + mode + "\",\"instrument\":\"MES 03-27\"," +
-                "\"news_block_windows\":[],\"daily_loss_usd\":50,\"weekly_loss_usd\":100,\"equity_floor_usd\":350," +
+                "\"news_block_windows\":[],\"daily_loss_usd\":" + daily + ",\"weekly_loss_usd\":100,\"equity_floor_usd\":350," +
                 "\"version\":\"1.3.0\"}", Day);
         }
 
@@ -127,6 +129,57 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             s.Bars(Et(9, 45), Et(9, 50), 5009, 5010);
             Assert.NotNull(s.Enter);
             Assert.True(s.Bus.Signals.Single().Taken);
+        }
+
+        [Fact]
+        public void La_semana_de_day_state_limita_el_presupuesto()
+        {
+            // Stop de 4,5 pts ⇒ pérdida posible USD 23,74.
+            var ok = new Live();
+            ok.State.Next = State(week: -76.26);
+            ok.Morning();
+            Assert.Equal(BotState.Armed, ok.E.State);
+
+            var s = new Live();
+            s.State.Next = State(week: -76.27);
+            s.Morning();
+            Assert.Equal(BotState.Done, s.E.State);
+            Assert.Equal(StateReason.FilterFail, s.E.Reason);
+            Assert.Contains("límite semanal", s.E.Detail);
+        }
+
+        [Fact]
+        public void El_limite_de_day_config_limita_el_presupuesto()
+        {
+            var s = new Live { Config = Cfg("2027-01-12", daily: 23) };
+            s.State.Next = State();
+            s.Morning();
+            Assert.Equal(StateReason.FilterFail, s.E.Reason);
+            Assert.Contains("23.00 (límite diario)", s.E.Detail);
+        }
+
+        [Fact]
+        public void Estado_leido_tarde_vuelve_a_evaluar_el_presupuesto_con_el_OR_ya_cerrado()
+        {
+            var s = new Live();
+            s.Morning();
+            Assert.Equal(BotState.PreMarket, s.E.State);
+            s.State.Next = State(pnl: -30);
+            s.Clock(Et(9, 52));
+            Assert.Equal(StateReason.FilterFail, s.E.Reason);
+            Assert.Contains("límite diario", s.E.Detail);
+        }
+
+        [Fact]
+        public void Avisa_al_arrancar_si_no_alcanzan_las_RTH_del_ATR()
+        {
+            var s = new Live();
+            s.E.OnRealtime(Et(9, 20), false);
+            Assert.Contains(s.Log, m => m.Contains("RTH previas") && m.Contains("30 días"));
+            var ok = new Live();
+            ok.History();
+            ok.E.OnRealtime(Et(9, 20), false);
+            Assert.DoesNotContain(ok.Log, m => m.Contains("RTH previas"));
         }
 
         [Fact]

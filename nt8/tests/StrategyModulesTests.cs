@@ -157,27 +157,49 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Theory]
-        [InlineData(3.75, false)]
-        [InlineData(4.0, true)]
-        [InlineData(14.0, true)]
-        [InlineData(14.25, false)]
-        public void Filtro_de_ancho_inclusivo(double orw, bool ok)
+        [InlineData(0.30, 18.0, true)]    // 0,30 × 60 = 18, inclusivo
+        [InlineData(0.30, 18.25, false)]
+        [InlineData(0.45, 27.0, true)]
+        [InlineData(0.45, 27.25, false)]
+        [InlineData(0.0, 500.0, true)]    // sin máximo
+        public void Filtro_de_ancho_por_ATR_inclusivo(double maxAtr, double orw, bool ok)
         {
-            Assert.Equal(ok, OrbMath.WidthOk(orw, P()));
+            OrbParams p = P();
+            p.OrwMaxAtr = maxAtr;
+            Assert.Equal(ok, OrbMath.WidthOk(orw, 60, p));
+        }
+
+        [Fact]
+        public void Valores_por_defecto_de_la_spec()
+        {
+            OrbParams p = P();
+            Assert.Equal(14, p.AtrDays);
+            Assert.Equal(0.30, p.OrwMaxAtr);
+            Assert.Equal(0.5, p.StopFactor);
+            Assert.Equal(0.15, p.MaxCostR);
+            Assert.Equal(4.40, p.CostRtUsd);
         }
 
         [Theory]
-        [InlineData(4.0, 12, 21)]    // 0,5×4 = 2 ⇒ clamp 3 pts = 12 ticks; target floor(21,6) = 21
+        [InlineData(23, false)] // 5,75 pts = USD 28,75 ⇒ 4,31
+        [InlineData(24, true)]  // 6 pts = USD 30 ⇒ 4,50
+        public void Filtro_de_costo_exige_6_puntos(int stopTicks, bool ok)
+        {
+            Assert.Equal(ok, OrbMath.CostOk(stopTicks, P()));
+        }
+
+        [Theory]
+        [InlineData(4.0, 8, 14)]     // 0,5×4 = 2 pts, sin mínimo; target floor(14,4) = 14
         [InlineData(6.25, 13, 23)]   // 3,125 ⇒ ↑ 3,25 = 13 ticks; floor(23,4) = 23
         [InlineData(9.0, 18, 32)]    // 4,5 = 18 ticks; floor(32,4) = 32
         [InlineData(11.75, 24, 43)]  // 5,875 ⇒ ↑ 6,0 = 24 ticks; floor(43,2) = 43
-        [InlineData(14.0, 24, 43)]   // 7 ⇒ clamp 6 = 24 ticks
-        public void Stop_clamp_y_redondeo(double orw, int stopTicks, int targetTicks)
+        [InlineData(14.0, 28, 50)]   // 7 pts: sin tope; floor(50,4) = 50
+        [InlineData(42.75, 86, 154)] // 21,375 ⇒ ↑ 21,5 = 86 ticks; floor(154,8) = 154
+        public void Stop_medio_rango_y_redondeo(double orw, int stopTicks, int targetTicks)
         {
             int st = OrbMath.StopTicks(orw, P());
             Assert.Equal(stopTicks, st);
             Assert.Equal(targetTicks, OrbMath.TargetTicks(st, P()));
-            Assert.True(st * 0.25 <= P().StopMax);
         }
 
         [Fact]

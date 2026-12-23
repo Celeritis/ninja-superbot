@@ -33,10 +33,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
     public class OrbVwapMes : Strategy
     {
         /// <summary>Versión semver de la estrategia (strategy_version en el bus).</summary>
-        public const string StrategyVersionValue = "0.3.0";
-
-        /// <summary>Cuenta de referencia para el piso de equity en backtest (docs/02 §7, "cuenta $500").</summary>
-        private const double BacktestAccountUsd = 500.0;
+        public const string StrategyVersionValue = "0.4.0";
 
         private const int HeartbeatSeconds = 10;
         private const int ClockSeconds = 1;
@@ -99,11 +96,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
                 // docs/02 §9: valores por defecto aprobados. Cambiarlos requiere aprobación.
                 ORMinutes = 15;
-                ORwMin = 4;
-                ORwMax = 14;
+                AtrDays = 14;
+                ORwMaxAtr = 0.30;
                 StopFactor = 0.5;
-                StopMin = 3;
-                StopMax = 6;
+                MaxCostR = 0.15;
+                CostRtUSD = 4.40;
                 TargetR = 1.8;
                 BEatR = 1.0;
                 TimeStopMin = 60;
@@ -703,11 +700,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             var p = new OrbParams
             {
                 OrMinutes = ORMinutes,
-                OrwMin = ORwMin,
-                OrwMax = ORwMax,
+                AtrDays = AtrDays,
+                OrwMaxAtr = ORwMaxAtr,
                 StopFactor = StopFactor,
-                StopMin = StopMin,
-                StopMax = StopMax,
+                MaxCostR = MaxCostR,
+                CostRtUsd = CostRtUSD,
                 TargetR = TargetR,
                 BeAtR = BEatR,
                 TimeStopMin = TimeStopMin,
@@ -728,10 +725,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
             _params = p;
             _requireDayState = _runMode != RunMode.Backtest && !IsPlayback(Account == null ? null : Account.Name);
+            string limitError = ParamCheck.Error(p, DailyLossUSD, WeeklyLossUSD, EquityFloorUSD, _requireDayState);
+            paramError = paramError ?? limitError;
             return new EngineSettings
             {
                 Params = p,
-                ParamLimits = new RiskLimits(DailyLossUSD, WeeklyLossUSD, EquityFloorUSD),
+                // Con un error el día no se opera; RiskGuard sigue vigilando con los límites de §9.
+                ParamLimits = limitError == null
+                    ? new RiskLimits(DailyLossUSD, WeeklyLossUSD, EquityFloorUSD)
+                    : new RiskLimits(ParamCheck.MaxDailyLossUsd, ParamCheck.MaxWeeklyLossUsd, ParamCheck.MinEquityFloorUsd),
                 NewsFromDayConfig = NewsBlockSource == OrbNewsBlockSource.DayConfig,
                 ManualNewsWindows = NewsBlockWindows,
                 VariantB = EntryMode != OrbEntryMode.CloseConfirm || ExitMode != OrbExitMode.FixedTarget,
@@ -759,7 +761,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         }
 
         /// <summary>
-        /// Equity para RiskGuard: cuenta real en sim/vivo; en backtest, $500 + resultado de la corrida. NaN = desconocido:
+        /// Equity para RiskGuard: cuenta real en sim/vivo; en backtest, capital inicial + resultado de la corrida. NaN = desconocido:
         /// sin conexión, el valor de la cuenta puede ser viejo o 0 (docs/02 §7).
         /// </summary>
         private double Equity()
@@ -772,7 +774,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 double open = Position.MarketPosition == MarketPosition.Flat
                     ? 0
                     : Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, price);
-                return BacktestAccountUsd + SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit + open;
+                return RiskGuard.BacktestCapital(EquityFloorUSD) + SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit + open;
             }
             if (!_connected) return double.NaN;
             double cash = Account.Get(AccountItem.CashValue, Currency.UsDollar);
@@ -833,14 +835,24 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public int ORMinutes { get; set; }
 
         [NinjaScriptProperty]
-        [Range(0.25, 100)]
-        [Display(Name = "ORwMin", Order = 2, GroupName = "1. Opening Range")]
-        public double ORwMin { get; set; }
+        [Range(1, 100)]
+        [Display(Name = "AtrDays", Order = 2, GroupName = "1. Opening Range")]
+        public int AtrDays { get; set; }
 
         [NinjaScriptProperty]
-        [Range(0.25, 100)]
-        [Display(Name = "ORwMax", Order = 3, GroupName = "1. Opening Range")]
-        public double ORwMax { get; set; }
+        [Range(0.0, 10.0)]
+        [Display(Name = "ORwMaxAtr (0 = sin máximo)", Order = 3, GroupName = "1. Opening Range")]
+        public double ORwMaxAtr { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0.001, 10)]
+        [Display(Name = "MaxCostR", Order = 4, GroupName = "1. Opening Range")]
+        public double MaxCostR { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0.01, 1000)]
+        [Display(Name = "CostRtUSD", Order = 5, GroupName = "1. Opening Range")]
+        public double CostRtUSD { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.05, 5)]
@@ -848,28 +860,18 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public double StopFactor { get; set; }
 
         [NinjaScriptProperty]
-        [Range(0.25, 50)]
-        [Display(Name = "StopMin", Order = 2, GroupName = "2. Salidas")]
-        public double StopMin { get; set; }
-
-        [NinjaScriptProperty]
-        [Range(0.25, 50)]
-        [Display(Name = "StopMax", Order = 3, GroupName = "2. Salidas")]
-        public double StopMax { get; set; }
-
-        [NinjaScriptProperty]
         [Range(0.1, 10)]
-        [Display(Name = "TargetR", Order = 4, GroupName = "2. Salidas")]
+        [Display(Name = "TargetR", Order = 2, GroupName = "2. Salidas")]
         public double TargetR { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.1, 10)]
-        [Display(Name = "BEatR", Order = 5, GroupName = "2. Salidas")]
+        [Display(Name = "BEatR", Order = 3, GroupName = "2. Salidas")]
         public double BEatR { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 390)]
-        [Display(Name = "TimeStopMin", Order = 6, GroupName = "2. Salidas")]
+        [Display(Name = "TimeStopMin", Order = 4, GroupName = "2. Salidas")]
         public int TimeStopMin { get; set; }
 
         [NinjaScriptProperty]

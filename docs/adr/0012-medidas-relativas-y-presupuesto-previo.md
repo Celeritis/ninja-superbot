@@ -1,6 +1,6 @@
 # 0012 · Medidas relativas al ATR y presupuesto de riesgo antes de entrar
 
-**Estado:** Aceptado, pendiente de implementar · **Fecha:** 2026-12-22
+**Estado:** Aceptado · **Fecha:** 2026-12-22
 
 ## Contexto
 Los umbrales de `docs/02` v0.8 están en puntos fijos y el mercado cambió de escala:
@@ -43,4 +43,4 @@ Precisiones de esta redacción, a confirmar en la revisión del PR:
 
 ## Fuera de alcance
 - `VwapTrail`, las pruebas sin break-even ni time stop y el histórico desde 2019, propuestos en la misma investigación, sin aprobar.
-- `StopMax` se usa también al adoptar un fill desconocido (`OrbEngine.OnEntryFilled`): la implementación tiene que reemplazarlo.
+- `StopMax` se usa también al adoptar un fill desconocido (`OrbEngine.OnEntryFilled`): lo reemplaza el stop del OR vigente o, sin OR, 6 puntos (`docs/02` §7.2).

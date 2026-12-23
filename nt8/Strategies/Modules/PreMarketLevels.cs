@@ -44,6 +44,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
     /// RTH de un día D = velas con cierre en (09:30, 16:00] de D. Overnight de D = velas con cierre en
     /// (18:00 del día RTH previo con datos, 09:30 de D]: el lunes toma desde el domingo 18:00 sin cambios de código.
     /// La vela 16:00–17:00 (post-cierre ETH) y el mantenimiento 17:00–18:00 no cuentan para ningún nivel.
+    /// Con las mismas RTH calcula el ATR diario.
     /// </summary>
     public sealed class PreMarketLevels
     {
@@ -59,6 +60,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             public double High = double.MinValue;
             public double Low = double.MaxValue;
             public double LastClose;
+            public DateTime LastCloseEt;
         }
 
         private struct EthBar
@@ -71,6 +73,26 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private readonly SortedDictionary<DateTime, RthDay> _rth = new SortedDictionary<DateTime, RthDay>();
         private readonly List<EthBar> _eth = new List<EthBar>();
         private DateTime _lastCloseEt = DateTime.MinValue;
+        private readonly int _atrDays;
+        private readonly int _keepRthDays;
+
+        /// <param name="atrDays">RTH que promedia el ATR (AtrDays, docs/02 §9).</param>
+        public PreMarketLevels(int atrDays = 14)
+        {
+            if (atrDays < 1) throw new ArgumentOutOfRangeException("atrDays", "AtrDays debe ser ≥ 1.");
+            _atrDays = atrDays;
+            _keepRthDays = AtrWindowDays(atrDays);
+        }
+
+        /// <summary>
+        /// Días corridos en los que tienen que caber las AtrDays + 1 RTH previas, con lugar para 2 feriados (más uno cada 20
+        /// ruedas). Un histórico con huecos mayores no alcanza las RTH y el día no se opera.
+        /// </summary>
+        public static int AtrWindowDays(int atrDays)
+        {
+            int weekdays = atrDays + 1 + 2 + atrDays / 20;
+            return (weekdays - 1) / 5 * 7 + (weekdays - 1) % 5 + 1 + 2;
+        }
 
         /// <summary>Agrega una vela 1m cerrada (hora ET de cierre). Velas fuera de orden o repetidas se ignoran.</summary>
         public void AddBar1m(DateTime closeEt, double high, double low, double close)
@@ -90,6 +112,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 if (high > day.High) day.High = high;
                 if (low < day.Low) day.Low = low;
                 day.LastClose = close;
+                day.LastCloseEt = closeEt;
             }
             else
             {
@@ -112,6 +135,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             foreach (KeyValuePair<DateTime, RthDay> kv in _rth)
             {
                 if (kv.Key >= d) break;
+                if (kv.Key < d.AddDays(-KeepDays)) continue; // sirve para el ATR, no como RTH previa
                 prev = kv.Value;
                 prevDate = kv.Key;
             }
@@ -144,6 +168,68 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             return true;
         }
 
+        /// <summary>
+        /// ATR diario (docs/02 §1): media simple del rango verdadero de las AtrDays RTH anteriores a
+        /// <paramref name="sessionDateEt"/>, nunca la de hoy. False si no están las AtrDays + 1 RTH (la primera solo aporta
+        /// su cierre).
+        /// </summary>
+        public bool TryGetAtr(DateTime sessionDateEt, out double atr, out string error)
+        {
+            atr = 0;
+            DateTime d = sessionDateEt.Date;
+            var days = new List<RthDay>();
+            foreach (KeyValuePair<DateTime, RthDay> kv in _rth)
+            {
+                if (kv.Key >= d) break;
+                if (kv.Key >= d.AddDays(-_keepRthDays)) days.Add(kv.Value);
+            }
+            if (days.Count < _atrDays + 1)
+            {
+                error = "ATR(" + _atrDays + "): " + days.Count + " RTH previas de " + (_atrDays + 1) + ".";
+                return false;
+            }
+            double sum = 0;
+            for (int i = days.Count - _atrDays; i < days.Count; i++)
+            {
+                double prevClose = days[i - 1].LastClose;
+                sum += Math.Max(days[i].High, prevClose) - Math.Min(days[i].Low, prevClose);
+            }
+            atr = sum / _atrDays;
+            if (!(atr > 0) || double.IsInfinity(atr))
+            {
+                error = "ATR(" + _atrDays + ") inválido.";
+                return false;
+            }
+            error = null;
+            return true;
+        }
+
+        /// <summary>
+        /// Suma las RTH anteriores a <paramref name="beforeDateEt"/> de otro cálculo. Tras un corte los niveles se rearman con
+        /// las velas de pocos días y el ATR necesita más; las RTH desde la fecha del corte salen solo de las recuperadas.
+        /// </summary>
+        public void MergeRthBefore(PreMarketLevels other, DateTime beforeDateEt)
+        {
+            if (other == null) throw new ArgumentNullException("other");
+            foreach (KeyValuePair<DateTime, RthDay> kv in other._rth)
+            {
+                if (kv.Key >= beforeDateEt.Date) break;
+                RthDay src = kv.Value, day;
+                if (!_rth.TryGetValue(kv.Key, out day))
+                {
+                    day = new RthDay();
+                    _rth[kv.Key] = day;
+                }
+                if (src.High > day.High) day.High = src.High;
+                if (src.Low < day.Low) day.Low = src.Low;
+                if (src.LastCloseEt > day.LastCloseEt)
+                {
+                    day.LastClose = src.LastClose;
+                    day.LastCloseEt = src.LastCloseEt;
+                }
+            }
+        }
+
         private void Prune(DateTime nowEt)
         {
             DateTime limit = nowEt.Date.AddDays(-KeepDays);
@@ -151,10 +237,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             while (remove < _eth.Count && _eth[remove].CloseEt < limit) remove++;
             if (remove > 0) _eth.RemoveRange(0, remove);
 
+            DateTime rthLimit = nowEt.Date.AddDays(-_keepRthDays);
             var old = new List<DateTime>();
             foreach (DateTime k in _rth.Keys)
             {
-                if (k < limit) old.Add(k);
+                if (k < rthLimit) old.Add(k);
                 else break;
             }
             for (int i = 0; i < old.Count; i++) _rth.Remove(old[i]);

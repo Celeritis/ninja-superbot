@@ -60,6 +60,42 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             return StateReason.None;
         }
 
+        /// <summary>
+        /// Presupuesto antes de entrar (docs/02 §7.2): lo que resta del límite diario, del semanal y hasta el piso, el menor
+        /// de los tres. Con equity desconocido cuentan solo los dos primeros: el llamador espera una lectura válida.
+        /// </summary>
+        /// <param name="realizedTodayUsd">PnL neto realizado de hoy.</param>
+        /// <param name="limitName">Cuál de los tres límites lo fija.</param>
+        public static double Budget(RiskLimits limits, double realizedTodayUsd, double weekRealizedBeforeTodayUsd,
+                                    double equityUsd, out string limitName)
+        {
+            if (limits == null) throw new ArgumentNullException("limits");
+            double budget = limits.DailyLossUsd + realizedTodayUsd;
+            limitName = "límite diario";
+            double week = limits.WeeklyLossUsd + weekRealizedBeforeTodayUsd + realizedTodayUsd;
+            if (!(week >= budget)) // un valor no finito queda como presupuesto y no admite ninguna entrada
+            {
+                budget = week;
+                limitName = "límite semanal";
+            }
+            double floor = equityUsd - limits.EquityFloorUsd;
+            if (IsEquityKnown(equityUsd) && floor < budget)
+            {
+                budget = floor;
+                limitName = "piso de equity";
+            }
+            return budget;
+        }
+
+        /// <summary>
+        /// Capital inicial de un backtest. Con el piso de vivo, la cuenta de USD 500 de docs/02 §7. Un piso más bajo solo se usa
+        /// para medir el edge sin límites en USD (docs/02 §7.2): ahí 500 volvería a limitar al acumular pérdidas.
+        /// </summary>
+        public static double BacktestCapital(double equityFloorUsd)
+        {
+            return equityFloorUsd < ParamCheck.MinEquityFloorUsd ? 1000000.0 : 500.0;
+        }
+
         /// <summary>Un equity no finito o ≤ 0 es una lectura desconocida (p. ej. antes de conectar la cuenta).</summary>
         public static bool IsEquityKnown(double equityUsd)
         {

@@ -2,7 +2,7 @@
 
 > **Cambios v0.9.1:** se define la salida `VwapTrail` (§6) y se agregan `BreakEvenOn` y `TimeStopOn` (§9) para las pruebas de F2 (`docs/05` §2.1). Los valores para sim/vivo no cambian. Ver `docs/adr/0013`.
 
-> **Cambios v0.9:** el ancho del OR se mide contra el ATR(14) diario, no en puntos (§1, §3); el stop es medio rango, sin mínimo ni tope en puntos (§6); una entrada solo se envía si la pérdida posible con costos cabe en lo que resta del límite diario, del semanal y hasta el piso de equity (§7.2); no se opera si el costo supera 0,15R (§3). Cambia parámetros de §9. Aprobado por René el 22/12/2026; **pendiente de implementar** en `nt8/`: hasta entonces el código usa los valores de v0.8. Ver `docs/adr/0012`.
+> **Cambios v0.9:** el ancho del OR se mide contra el ATR(14) diario, no en puntos (§1, §3); el stop es medio rango, sin mínimo ni tope en puntos (§6); una entrada solo se envía si la pérdida posible con costos cabe en lo que resta del límite diario, del semanal y hasta el piso de equity (§7.2); no se opera si el costo supera 0,15R (§3). Cambia parámetros de §9. Aprobado por René el 22/12/2026 e implementado desde la versión 0.4.0 de la estrategia. Ver `docs/adr/0012`.
 
 > **Cambios v0.8.4:** precisiones de §7.1 al implementarla: una contradicción con la cuenta se confirma con dos lecturas seguidas, una orden en transición no cuenta como contradicción, hasta 3 cierres seguros por día, una posición interna de NT8 desfasada bloquea a los 60 s, y en Playback se mantiene la regla anterior. Sin cambios de valores en §9.
 
