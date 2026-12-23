@@ -32,6 +32,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
     /// <summary>
     /// Arnés: alimenta velas 1m (y arma las 5m) en ET, con la RTH previa y el overnight para los niveles.
     /// OR típico: 09:31–09:45 sube de 5000,5 a 5008,5 con ±0,5 ⇒ ORH 5009, ORL 5000, ORw 9 (stop 18 ticks, target 32).
+    /// CostRtUSD = 1,24 (las comisiones de estos fills) para que ese OR pase el filtro de costo; los filtros con los
+    /// valores de docs/02 §9 se prueban en <see cref="DayFilterTests"/>.
     /// </summary>
     internal sealed class Sim
     {
@@ -50,6 +52,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         public Sim(Action<EngineSettings> tweak = null)
         {
             var s = new EngineSettings { NewsFromDayConfig = false, RunMode = RunMode.Backtest };
+            s.Params.CostRtUsd = 1.24;
             if (tweak != null) tweak(s);
             E = new OrbEngine(s, Bus, d => Config, null, m => Log.Add(m));
         }
@@ -91,11 +94,34 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             }
         }
 
+        /// <summary>RTH anteriores a la previa, para el ATR(14): con la de <see cref="History"/>, rango 200 cada una.</summary>
+        public static IEnumerable<EtBar> AtrHistory(DateTime sessionDay, int rth = 14, double range = 200)
+        {
+            var days = new List<DateTime>();
+            DateTime d = PrevWeekday(sessionDay);
+            while (days.Count < rth) days.Insert(0, d = PrevWeekday(d));
+            return days.Select(x => new EtBar(Et(x, 16, 0), 5000, 5000 + range / 2, 5000 - range / 2, 5000, 100));
+        }
+
+        private static DateTime PrevWeekday(DateTime d)
+        {
+            do d = d.AddDays(-1); while (d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday);
+            return d;
+        }
+
+        /// <summary>Solo la primera vez: en el segundo día de una prueba esas velas son repetidas y se ignoran.</summary>
+        public void AtrWarmup(DateTime sessionDay)
+        {
+            foreach (EtBar b in AtrHistory(sessionDay))
+                E.OnBar1m(b.CloseEt, SessionFilter.EtToUtc(b.CloseEt), b.Open, b.High, b.Low, b.Close, b.Volume, Equity);
+            Bus.Bars.Clear();
+        }
+
         /// <summary>RTH previa (H 5100 / L 4900) y overnight (5050 ± 40) para que el espacio no limite.</summary>
         public void History(DateTime sessionDay)
         {
-            DateTime prev = sessionDay.AddDays(-1);
-            while (prev.DayOfWeek == DayOfWeek.Saturday || prev.DayOfWeek == DayOfWeek.Sunday) prev = prev.AddDays(-1);
+            if (E.SessionDateEt == DateTime.MinValue) AtrWarmup(sessionDay);
+            DateTime prev = PrevWeekday(sessionDay);
             M(Et(prev, 10, 0), 5100, 4900, 5000);
             M(Et(prev, 16, 0), 5001, 4999, 5000);
             M(Et(prev, 18, 1), 5090, 4950, 5000);
@@ -334,28 +360,32 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
-        public void ORw_fuera_de_rango_DONE_FILTER_FAIL()
+        public void OR_angosto_no_paga_el_costo_DONE_FILTER_FAIL()
         {
             var s = new Sim();
             s.History(Day);
-            s.Ramp(Et(9, 30), Et(9, 45), 5000.5, 5002.5); // ORw 3
+            s.Ramp(Et(9, 30), Et(9, 45), 5000.5, 5002.5); // ORw 3 ⇒ stop 1,5: R USD 7,50
             Assert.Equal(BotState.Done, s.E.State);
             Assert.Equal(StateReason.FilterFail, s.E.Reason);
-            Assert.Contains("ORw", s.E.Detail);
+            Assert.Contains("Costo", s.E.Detail);
         }
 
         [Fact]
         public void Sin_niveles_previos_DONE_FILTER_FAIL()
         {
             var s = new Sim();
-            s.Ramp(Et(9, 30), Et(9, 45), 5000.5, 5008.5);
+            s.AtrWarmup(Day);
+            s.M(Sim.Et(Day.AddDays(-1), 16, 0), 5001, 4999, 5000);
+            s.Ramp(Et(9, 30), Et(9, 45), 5000.5, 5008.5); // sin velas overnight
             Assert.Equal(StateReason.FilterFail, s.E.Reason);
+            Assert.Contains("overnight", s.E.Detail);
         }
 
         [Fact]
         public void Espacio_menor_a_1R_rechaza_ROOM()
         {
             var s = new Sim();
+            s.AtrWarmup(Day);
             DateTime prev = Day.AddDays(-1);
             s.M(Sim.Et(prev, 10, 0), 5012, 4900, 5000);  // PDH 5012: 2 pts sobre el cierre 5010 < 4,5
             s.M(Sim.Et(prev, 18, 1), 5005, 4950, 5000);
@@ -488,21 +518,21 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         [Fact]
         public void Perdida_semanal_acumula_dias_y_se_reinicia_el_lunes()
         {
-            var s = new Sim(st => st.ParamLimits = new RiskLimits(50, 40, 350));
+            var s = new Sim(st => st.ParamLimits = new RiskLimits(50, 48, 350));
             // Martes: pierde 23,74.
             s.UpToOr(Day);
             s.Ramp(Et(9, 45), Et(9, 50), 5009, 5010);
             EngineCommand e = s.Last(EngineCommandKind.Enter);
             s.E.OnEntryFilled(e.TradeUuid, e.Side, 5010, Et(9, 50), Utc(Et(9, 50)), 0.62);
             s.E.OnExitFilled(5005.5, Et(9, 53), Utc(Et(9, 53)), 0.62, ExitSource.StopLoss);
-            // Miércoles: otra pérdida de 23,74 ⇒ semana −47,48 ≤ −40.
+            // Miércoles: la pérdida posible (23,74) entra en los 24,26 que restan; con slippage, semana −48,73 ≤ −48.
             DateTime wed = Day.AddDays(1);
             s.UpToOr(wed);
             Assert.Equal(-23.74, s.E.WeekRealizedBeforeTodayUsd, 6);
             s.Ramp(Sim.Et(wed, 9, 45), Sim.Et(wed, 9, 50), 5009, 5010);
             EngineCommand e2 = s.Last(EngineCommandKind.Enter);
             s.E.OnEntryFilled(e2.TradeUuid, e2.Side, 5010, Sim.Et(wed, 9, 50), Utc(Sim.Et(wed, 9, 50)), 0.62);
-            s.E.OnExitFilled(5005.5, Sim.Et(wed, 9, 53), Utc(Sim.Et(wed, 9, 53)), 0.62, ExitSource.StopLoss);
+            s.E.OnExitFilled(5005.25, Sim.Et(wed, 9, 53), Utc(Sim.Et(wed, 9, 53)), 0.62, ExitSource.StopLoss);
             Assert.Equal(StateReason.WeeklyLoss, s.E.Reason);
             // Jueves sigue bloqueado; el lunes siguiente arranca de nuevo.
             s.M(Sim.Et(wed.AddDays(1), 9, 0), 5001, 4999, 5000);

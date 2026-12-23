@@ -34,6 +34,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             public Live(Action<EngineSettings> tweak = null)
             {
                 var s = new EngineSettings { RequireDayState = true, RunMode = RunMode.Sim };
+                s.Params.CostRtUsd = 1.24; // ver Sim
                 if (tweak != null) tweak(s);
                 E = new OrbEngine(s, Bus, d => Config, State, m => Log.Add(m)) { EmitRows = false, AllowEntries = false };
             }
@@ -67,6 +68,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             /// <summary>Niveles previos amplios. Con las velas del histórico el motor todavía no opera.</summary>
             public void History()
             {
+                foreach (EtBar b in Sim.AtrHistory(Day)) Wide(b.CloseEt, b.High, b.Low);
                 DateTime prev = Day.AddDays(-1);
                 Wide(prev.AddHours(10), 5100, 4900);
                 Wide(prev.AddHours(18).AddMinutes(1), 5090, 4950);

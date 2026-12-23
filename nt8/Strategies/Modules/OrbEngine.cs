@@ -112,6 +112,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// <summary>Tope de <c>room_r</c> en <c>filters_json</c> cuando no hay nivel en la dirección (espacio infinito).</summary>
         public const double RoomRCap = 99.0;
 
+        /// <summary>Stop en puntos con el que se registra un fill desconocido si no hay OR (docs/02 §7.2).</summary>
+        public const double UnknownFillStopPts = 6.0;
+
         private readonly EngineSettings _s;
         private readonly OrbParams _p;
         private readonly IBusWriter _bus;
@@ -120,7 +123,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private readonly Action<string> _log;
         private readonly SessionFilter _session;
         private readonly VwapCalc _vwap = new VwapCalc();
-        private PreMarketLevels _levelsCalc = new PreMarketLevels();
+        private PreMarketLevels _levelsCalc;
 
         private DateTime _sessionDateEt = DateTime.MinValue;
         private bool _configLoaded;
@@ -150,6 +153,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private DateTime _lastBarEt = DateTime.MinValue;
         private double _lastEquityUsd = double.NaN;
         private double _lastClosePx;
+
+        private bool _budgetDue; // presupuesto por evaluar con la próxima lectura válida de equity (docs/02 §7.2)
 
         private Bar5m _pending5m;
         private PendingEntry _pendingEntry;
@@ -223,6 +228,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _session = new SessionFilter(_p.OrMinutes, _p.LastEntryEt, _p.FlatEt);
             _limits = settings.ParamLimits;
             _or = new OpeningRange(_p.OrMinutes);
+            _levelsCalc = new PreMarketLevels(Math.Max(1, _p.AtrDays)); // un AtrDays inválido llega como ParamError
             EmitRows = true;
             AllowEntries = true;
         }
@@ -351,6 +357,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 else DayVerdict(StateReason.WindowClosed, BarsLostDetail);
             }
             CheckRisk(cmds);
+            CheckBudget();
             return cmds;
         }
 
@@ -452,6 +459,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (run.Winner) DayVerdict(StateReason.Winner, null);
             else if (_trade == null && _pendingEntry == null && QuotaUsed) DayVerdict(StateReason.MaxTrades, null);
             CheckRisk(cmds);
+            _budgetDue = true;
         }
 
         private bool QuotaUsed
@@ -655,6 +663,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             }
             _tradeLink = _linkOk ? TradeLink.Live : TradeLink.Held;
             CheckRisk(new List<EngineCommand>());
+            _budgetDue = true;
         }
 
         /// <summary>
@@ -701,15 +710,16 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 // La vela que contiene la entrada incluye precios anteriores a ella.
                 if (_trade != null && b.CloseEt.AddMinutes(-1) >= _trade.EntryEt) _trade.ObserveRange(b.High, b.Low);
             }
-            Rebuild();
+            Rebuild(gap.Date);
             if (EmitRows) Report(_bus.Flush());
         }
 
-        private void Rebuild()
+        private void Rebuild(DateTime gapDateEt)
         {
             _vwap.StartSession(_sessionDateEt);
             _or = new OpeningRange(_p.OrMinutes);
-            _levelsCalc = new PreMarketLevels();
+            PreMarketLevels before = _levelsCalc;
+            _levelsCalc = new PreMarketLevels(Math.Max(1, _p.AtrDays));
             _last5mEt = DateTime.MinValue;
             var last5 = new List<EtBar>();
             foreach (EtBar b in _history.Values)
@@ -728,6 +738,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 if (_session.IsOpeningRangeBar(t) && BarRecovery.TryBuild5m(last5, b.CloseEt, out five))
                     _or.Add(five.CloseEt, five.High, five.Low);
             }
+            _levelsCalc.MergeRthBefore(before, gapDateEt); // el histórico guardado no alcanza para el ATR
+            _budgetDue = true;
             if (_pending5m != null && _pending5m.CloseEt <= _lastBarEt) _pending5m = null; // ya entró con sus velas 1m
             _filterFailAtFlat = null;
             if (_last5mEt == DateTime.MinValue) return;
@@ -782,6 +794,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
             RetryExit(cmds, closeEt);
             CheckRisk(cmds);
+            CheckBudget();
             return cmds;
         }
 
@@ -855,7 +868,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 {
                     PendingEntry sent;
                     _tradeHasSignal = _sentEntries.TryGetValue(tradeUuid, out sent);
-                    int st = _tradeHasSignal ? sent.StopTicks : (int)Math.Floor(_p.StopMax / _p.TickSize + 1e-9);
+                    int st = _tradeHasSignal ? sent.StopTicks : UnknownFillStopTicks();
                     _trade = new TradeManager(tradeUuid, _tradeHasSignal ? sent.SignalId : Guid.NewGuid(), side,
                                               _tradeHasSignal ? sent.SignalClose : fillPx, fillPx, fillEt, fillUtc, st,
                                               _tradeHasSignal ? sent.TargetTicks : OrbMath.TargetTicks(st, _p), _p);
@@ -888,6 +901,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             SetState(BotState.InPosition, StateReason.None, null);
             CheckRisk(cmds);
             return cmds;
+        }
+
+        /// <summary>R de una posición que el motor no pidió: el stop del OR vigente o, sin OR, 6 puntos (docs/02 §7.2).</summary>
+        private int UnknownFillStopTicks()
+        {
+            int ticks = _or.IsComplete ? OrbMath.StopTicks(_or.Width, _p) : 0;
+            return ticks > 0 ? ticks : (int)Math.Ceiling(UnknownFillStopPts / _p.TickSize - 1e-9);
         }
 
         /// <summary>Fill de salida (stop, target, salida del motor, cierre de sesión o externa).</summary>
@@ -948,13 +968,16 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             // ganador, el cupo ni la ventana.
             BotState next;
             StateReason nextReason;
+            // La última lectura de equity es de antes del fill: el piso se evalúa con la próxima.
+            string budgetFail = BudgetFailure(double.NaN);
+            _budgetDue = true;
             if (netUsd > 0) { next = BotState.Done; nextReason = StateReason.Winner; }
             else if (QuotaUsed) { next = BotState.Done; nextReason = StateReason.MaxTrades; }
             else if (fillEt.TimeOfDay >= _p.LastEntryEt) { next = BotState.Done; nextReason = StateReason.WindowClosed; }
-            else if (_filterFailAtFlat != null) { next = BotState.Done; nextReason = StateReason.FilterFail; }
+            else if (_filterFailAtFlat != null || budgetFail != null) { next = BotState.Done; nextReason = StateReason.FilterFail; }
             else { next = BotState.Armed; nextReason = StateReason.None; }
 
-            string nextDetail = nextReason == StateReason.FilterFail ? _filterFailAtFlat
+            string nextDetail = nextReason == StateReason.FilterFail ? _filterFailAtFlat ?? budgetFail
                               : nextReason == StateReason.WindowClosed && _barsLostAtFlat ? BarsLostDetail : null;
             _filterFailAtFlat = null;
             _barsLostAtFlat = false;
@@ -1130,6 +1153,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _longUsed = false;
             _shortUsed = false;
             _realizedTodayUsd = 0;
+            _budgetDue = false;
             _pendingEntry = null;
             _filterFailAtFlat = null;
             _barsLostAtFlat = false;
@@ -1230,6 +1254,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
             _news = news;
             _limits = RiskLimits.Effective(_s.ParamLimits, cfg);
+            _budgetDue = true;
 
             if (cfg != null && !cfg.TradeMode)
             {
@@ -1335,6 +1360,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             }
             _levels = lv;
             SetState(BotState.Armed, StateReason.None, null);
+            _budgetDue = true;
+            CheckBudget();
         }
 
         /// <summary>FILTER_CHECK (docs/02 §3): por qué hoy no se opera, o null si pasan todos los filtros del día.</summary>
@@ -1342,12 +1369,44 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         {
             levels = null;
             if (!_or.IsComplete) return "OR incompleto (" + _or.Count + "/" + _or.ExpectedBars + " velas).";
-            if (!OrbMath.WidthOk(_or.Width, _p))
-                return "ORw " + _or.Width.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) +
-                       " fuera de [" + _p.OrwMin + ", " + _p.OrwMax + "].";
-            // Sin niveles no se puede verificar el espacio ≥ 1R: fail-closed.
             string err;
+            double atr;
+            // Sin ATR no se puede verificar el ancho, ni siquiera sin máximo: fail-closed.
+            if (!_levelsCalc.TryGetAtr(_sessionDateEt, out atr, out err)) return err;
+            if (!OrbMath.WidthOk(_or.Width, atr, _p))
+                return "ORw " + F2(_or.Width) + " > " + F2(_p.OrwMaxAtr) + " × ATR " + F2(atr) + " = " +
+                       F2(_p.OrwMaxAtr * atr) + ".";
+            int stopTicks = OrbMath.StopTicks(_or.Width, _p);
+            if (!OrbMath.CostOk(stopTicks, _p))
+                return "Costo USD " + F2(_p.CostRtUsd) + " > " + F2(_p.MaxCostR) + " × R USD " +
+                       F2(OrbMath.RiskUsd(stopTicks, _p)) + " (ORw " + F2(_or.Width) + ").";
+            // Sin niveles no se puede verificar el espacio ≥ 1R: fail-closed.
             return _levelsCalc.TryGetLevels(_sessionDateEt, out levels, out err) ? null : err;
+        }
+
+        /// <summary>Por qué la pérdida posible no cabe en el presupuesto (docs/02 §7.2), o null. Requiere el OR cerrado.</summary>
+        private string BudgetFailure(double equityUsd)
+        {
+            if (!_or.IsComplete) return null;
+            double loss = OrbMath.PossibleLossUsd(OrbMath.StopTicks(_or.Width, _p), _p);
+            string limit;
+            double budget = RiskGuard.Budget(_limits, _realizedTodayUsd, _weekRealizedBeforeTodayUsd, equityUsd, out limit);
+            if (loss <= budget + 1e-9) return null;
+            return "Pérdida posible USD " + F2(loss) + " > presupuesto USD " + F2(budget) + " (" + limit + ").";
+        }
+
+        /// <summary>
+        /// Evalúa el presupuesto pendiente ⇒ DONE/FILTER_FAIL si no cabe. Sin OR queda para FILTER_CHECK, y con equity
+        /// desconocido, para la primera lectura válida.
+        /// </summary>
+        private void CheckBudget()
+        {
+            if (!_budgetDue || !AllowEntries || _trade != null || _pendingEntry != null) return;
+            if ((_state == BotState.Locked ? _stateBeforeLock : _state) != BotState.Armed) return;
+            if (!RiskGuard.IsEquityKnown(_lastEquityUsd)) return;
+            _budgetDue = false;
+            string fail = BudgetFailure(_lastEquityUsd);
+            if (fail != null) DayVerdict(StateReason.FilterFail, fail);
         }
 
         private void EvaluateSignal(Bar5m b, List<EngineCommand> cmds)
@@ -1395,6 +1454,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             {
                 // Sin fila: reject_reason no tiene un valor para esto y no consume cupo.
                 _log("Entrada " + dir + " no enviada: " + imp + ".");
+                return;
+            }
+            string budgetFail = BudgetFailure(_lastEquityUsd); // equity conocido: si no, hay un impedimento
+            if (budgetFail != null)
+            {
+                _log("Entrada " + dir + " no enviada. " + budgetFail);
+                DayVerdict(StateReason.FilterFail, budgetFail);
                 return;
             }
             if (!EmitSignal(signalId, b, dir, null, ctx))
@@ -1575,6 +1641,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private void Report(BusResult r)
         {
             if (!r.Ok) _log("bus: " + r.Error);
+        }
+
+        private static string F2(double x)
+        {
+            return x.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
         }
 
         private static double Round2(double x)
