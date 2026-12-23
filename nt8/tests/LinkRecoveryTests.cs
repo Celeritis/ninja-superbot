@@ -791,6 +791,19 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
+        public void Salida_normal_lenta_con_el_enlace_en_OK_no_se_toca()
+        {
+            var w = new World().InTrade();
+            w.DeferExit = true;
+            w.Apply(w.E.OnControl(ControlCommand.Lock));
+            w.To(w.Now.AddSeconds(20));
+            w.ExitFills();
+            w.To(w.Now.AddSeconds(10));
+            Assert.Equal(new[] { "Enter", "Exit:Manual" }, w.Sent);
+            Assert.Equal(StateReason.ManualLock, w.E.Reason);
+        }
+
+        [Fact]
         public void Pata_sobrante_tras_una_orden_sin_asentar_y_un_corte_largo_no_bloquea()
         {
             var w = new World().InTrade();
