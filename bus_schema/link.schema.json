@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Celeritis/ninja-superbot/bus_schema/link.schema.json",
+  "version": "1.4.0",
+  "title": "link.json",
+  "description": "NT → RPA cada 10 s y en cada cambio. Estado del enlace y de la cuenta según el complemento SuperBotLink, también con la estrategia deshabilitada (docs/03 §3 y §4.1, docs/adr/0014). Escritura atómica .tmp → rename.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ts",
+    "status",
+    "orders_connected",
+    "prices_connected",
+    "down_since",
+    "gave_up_ts",
+    "attempts",
+    "instrument",
+    "account_position",
+    "active_orders",
+    "version"
+  ],
+  "properties": {
+    "ts": {
+      "description": "Momento de escritura en UTC ISO-8601 con sufijo Z.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+    },
+    "status": {
+      "description": "CONNECTED: órdenes y precios conectados. LOST: falta alguno y el complemento no está reintentando (NT8 todavía reintenta, la desconexión fue manual o NT8 aún no conectó). GAVE_UP: hubo Panic y espera el próximo intento. RECONNECTING: Connect en curso. SESSION_EXPIRED: NT8 pide iniciar sesión; los reintentos terminaron.",
+      "enum": [
+        "CONNECTED",
+        "LOST",
+        "GAVE_UP",
+        "RECONNECTING",
+        "SESSION_EXPIRED"
+      ]
+    },
+    "orders_connected": {
+      "description": "Conexión de órdenes de NT8 en Connected.",
+      "type": "boolean"
+    },
+    "prices_connected": {
+      "description": "Conexión de precios de NT8 en Connected.",
+      "type": "boolean"
+    },
+    "down_since": {
+      "description": "Inicio de la caída actual (o del complemento, si NT8 aún no conectó); null si y solo si status es CONNECTED.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+    },
+    "gave_up_ts": {
+      "description": "Primer Panic desde que la estrategia estuvo viva, o null. No cambia con intentos fallidos ni con otra caída antes de reactivarla (docs/03 §4.1).",
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+    },
+    "attempts": {
+      "description": "Llamadas a Connect desde el último Panic; 0 si status es CONNECTED.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "instrument": {
+      "description": "Nombre NT8 del contrato con vencimiento, p. ej. 'MES 03-27'. Solo vencimientos trimestrales (H, M, U, Z).",
+      "type": "string",
+      "pattern": "^MES (03|06|09|12)-\\d{2}$"
+    },
+    "account_position": {
+      "description": "Posición real de la cuenta en instrument, con signo: >0 long, <0 short, 0 flat. null sin lectura válida; siempre null si orders_connected es false.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "active_orders": {
+      "description": "Órdenes no terminales de la cuenta en instrument. null sin lectura válida; siempre null si orders_connected es false.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "version": {
+      "description": "Versión semver del contrato con la que se escribió el archivo. El consumidor rechaza un major distinto.",
+      "type": "string",
+      "pattern": "^1\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "CONNECTED"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "orders_connected": {
+            "const": true
+          },
+          "prices_connected": {
+            "const": true
+          },
+          "down_since": {
+            "type": "null"
+          },
+          "attempts": {
+            "const": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "down_since": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "LOST"
+          }
+        }
+      },
+      "then": {
+        "anyOf": [
+          {
+            "properties": {
+              "orders_connected": {
+                "const": false
+              }
+            }
+          },
+          {
+            "properties": {
+              "prices_connected": {
+                "const": false
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "GAVE_UP",
+              "RECONNECTING",
+              "SESSION_EXPIRED"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "gave_up_ts": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "orders_connected": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "account_position": {
+            "type": "null"
+          },
+          "active_orders": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ]
+}

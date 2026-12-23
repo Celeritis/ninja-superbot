@@ -1,0 +1,13 @@
+{
+  "ts": "2027-01-12T14:30:00.250Z",
+  "status": "CONNECTED",
+  "orders_connected": true,
+  "prices_connected": true,
+  "down_since": null,
+  "gave_up_ts": null,
+  "attempts": 0,
+  "instrument": "MES 03-27",
+  "account_position": 0,
+  "active_orders": 0,
+  "version": "1.4.0"
+}
