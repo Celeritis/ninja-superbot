@@ -32,6 +32,7 @@
     <Compile Include="..\Strategies\Modules\BarRecovery.cs" Link="Modules\BarRecovery.cs" />
     <Compile Include="..\Strategies\Modules\AccountReconciler.cs" Link="Modules\AccountReconciler.cs" />
     <Compile Include="..\Strategies\Modules\LinkGuard.cs" Link="Modules\LinkGuard.cs" />
+    <Compile Include="..\Strategies\Modules\LinkRecovery.cs" Link="Modules\LinkRecovery.cs" />
   </ItemGroup>
 
   <ItemGroup>

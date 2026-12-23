@@ -16,7 +16,7 @@ René aprobó C1 a C4 el 22/12/2026:
 |---|---|
 | C1 | Ancho del OR como fracción del ATR(14) diario. Candidatos para F2: 0,30, 0,45 y sin máximo |
 | C2 | Stop = 0,5 × ORw, sin tope. En sim/vivo, si el riesgo no cabe en el presupuesto, no se opera |
-| C3 | Antes de entrar, la pérdida posible con costos tiene que caber en lo que resta del límite diario |
+| C3 | Antes de entrar, la pérdida posible con costos tiene que caber en lo que resta del límite diario, del semanal y hasta el piso de equity (los dos últimos, aprobados por René el mismo día tras la revisión de riesgo) |
 | C4 | Costo ida y vuelta ≤ 0,15R |
 
 Precisiones de esta redacción, a confirmar en la revisión del PR:
@@ -34,13 +34,13 @@ Precisiones de esta redacción, a confirmar en la revisión del PR:
 
 ## Consecuencias
 - (+) F2 mide la estrategia, no los recortes por capital.
-- (+) Ningún trade empieza con un riesgo que el límite **diario** vaya a cortar antes del stop. Con el semanal y el piso todavía puede pasar.
+- (+) Ningún trade empieza con un riesgo que RiskGuard vaya a cortar antes del stop, salvo gap o slippage mayor al estimado.
+- (−) Con equity entre USD 350 y 384,40 el bot no opera ni se bloquea: queda en `DONE` cada día hasta que René lo revise. Tras dos stops completos en la semana no opera hasta el lunes.
 - (−) Con USD 500, sim y vivo no operan con OR mayores a 18 puntos, y después de un stop completo no hay segundo trade. F2 puede pasar con un subconjunto operable perdedor: el informe lo separa, y falta decidir si lleva un gate propio antes de F4. K1–K2 siguen usando la muestra completa.
 - (−) C4 descarta los OR de menos de unos 12 puntos. En años de menor volatilidad puede reducir mucho la muestra: contarlo al empezar F2.
 - (−) Con un stop más ancho, el filtro de espacio (≥ 1R) también rechaza más.
 - (−) Hacen falta 15 RTH previas cargadas, también en Playback. En backtest, el roll no debe crear saltos falsos en el ATR.
 
 ## Fuera de alcance
-- El control previo contra el límite semanal y el piso de equity, propuesto a René. Ejemplo: tras dos stops de 9 puntos en la semana (USD −98,80), un tercer trade solo tiene USD 1,20 de margen y RiskGuard lo cortaría casi al entrar.
 - `VwapTrail`, las pruebas sin break-even ni time stop y el histórico desde 2019, propuestos en la misma investigación, sin aprobar.
 - `StopMax` se usa también al adoptar un fill desconocido (`OrbEngine.OnEntryFilled`): la implementación tiene que reemplazarlo.

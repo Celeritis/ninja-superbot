@@ -51,7 +51,22 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// <summary>La cuenta tenía una posición al arrancar o todavía no se confirmó plana.</summary>
         StartupPosition = 4,
         /// <summary>Equity no finito o ≤ 0.</summary>
-        EquityUnknown = 8
+        EquityUnknown = 8,
+        /// <summary>Corte o verificación en curso (docs/02 §7.1).</summary>
+        Link = 16
+    }
+
+    /// <summary>Quién gestiona el trade abierto según el enlace (docs/02 §7.1).</summary>
+    public enum TradeLink
+    {
+        /// <summary>El motor, con todas sus reglas.</summary>
+        Live,
+        /// <summary>Cuenta sin comprobar: no se envía nada; las salidas pedidas quedan anotadas.</summary>
+        Held,
+        /// <summary>Cuenta comprobada y sin precio: solo TimeStopMin y FlatET, por reloj, y las salidas pedidas.</summary>
+        ClockOnly,
+        /// <summary>Lo cierra el cierre seguro: el motor no envía órdenes.</summary>
+        SafeClose
     }
 
     /// <summary>Orden que la Strategy traduce a NT8. El signal name de la entrada es <see cref="TradeUuid"/>.</summary>
@@ -105,7 +120,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private readonly Action<string> _log;
         private readonly SessionFilter _session;
         private readonly VwapCalc _vwap = new VwapCalc();
-        private readonly PreMarketLevels _levelsCalc = new PreMarketLevels();
+        private PreMarketLevels _levelsCalc = new PreMarketLevels();
 
         private DateTime _sessionDateEt = DateTime.MinValue;
         private bool _configLoaded;
@@ -150,6 +165,18 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private DateTime _retryNotBeforeEt = DateTime.MinValue;
         private bool _manualLock;
         private double _exitReferencePx;
+
+        // Enlace (docs/02 §7.1). Sin LinkRecovery (backtest y Playback) quedan en sus valores iniciales.
+        private bool _linkOk = true;
+        private bool _barsLive = true;
+        private TradeLink _tradeLink = TradeLink.Live;
+        private readonly SortedDictionary<DateTime, EtBar> _history = new SortedDictionary<DateTime, EtBar>();
+        private bool _closeFailed;         // cierre seguro agotado: el bloqueo y el pedido de ATI no vencen a medianoche
+        private bool _phantom;             // NT8 cree tener una posición que la cuenta no tiene: tampoco vence
+        private readonly List<EtBar> _heldBars = new List<EtBar>();
+        private DateTime _recoveredToEt = DateTime.MinValue;
+        private string _filterFailAtFlat;  // un filtro del día falló al recalcular con un trade abierto
+        private bool _barsLostAtFlat;      // LastEntryET sin recuperar las velas, con un trade abierto
 
         private BotState _state = BotState.PreMarket;
         private StateReason _reason = StateReason.None;
@@ -234,9 +261,26 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 if (!DayReady) x |= EntryImpediments.DayNotReady;
                 if (_startupPosition) x |= EntryImpediments.StartupPosition;
                 if (!RiskGuard.IsEquityKnown(_lastEquityUsd)) x |= EntryImpediments.EquityUnknown;
+                if (!_linkOk) x |= EntryImpediments.Link;
                 return x;
             }
         }
+
+        /// <summary>
+        /// Última comprobación antes de enviar una entrada, con la hora de cierre (UTC) de su vela de señal. False ⇒ no se
+        /// envía ni se registra (docs/02 §7.1). La fija <see cref="LinkRecovery"/>.
+        /// </summary>
+        public Func<DateTime, bool> EntryGate { get; set; }
+
+        public bool LinkOk { get { return _linkOk; } }
+        public TradeLink TradeLink { get { return _tradeLink; } }
+        /// <summary>Uuid del trade abierto, o null.</summary>
+        public Guid? TradeUuid { get { return _trade == null ? (Guid?)null : _trade.TradeUuid; } }
+        public double StopPx { get { return _trade == null ? 0 : _trade.StopPx; } }
+        public double TargetPx { get { return _trade == null ? 0 : _trade.TargetPx; } }
+
+        /// <summary>Hay una salida pedida cuya ejecución todavía no llegó.</summary>
+        public bool ExitRequested { get { return _exitRequested; } }
 
         public bool HasPendingEntry { get { return _pendingEntry != null; } }
         /// <summary>LOCK manual vigente (hasta un RESUME), aunque el motivo visible sea uno de riesgo más grave.</summary>
@@ -300,8 +344,30 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 _nextPollUtc = nowUtc.AddSeconds(DayFilesPollSec);
                 PollDayFiles(nowEt, nowUtc, cmds);
             }
+            StepTradeClock(nowEt, cmds);
+            if (!_barsLive && DayReady && nowEt.Date == _sessionDateEt && nowEt.TimeOfDay >= _p.LastEntryEt)
+            {
+                if (_trade != null || _pendingEntry != null) _barsLostAtFlat = true;
+                else DayVerdict(StateReason.WindowClosed, BarsLostDetail);
+            }
             CheckRisk(cmds);
             return cmds;
+        }
+
+        private const string BarsLostDetail = "Velas del corte sin recuperar";
+
+        /// <summary>Salidas por reloj: no dependen de que llegue una vela o un tick.</summary>
+        private void StepTradeClock(DateTime nowEt, List<EngineCommand> cmds)
+        {
+            if (_trade == null) return;
+            // Con intentos fallidos manda la espera creciente de RetryExit.
+            if (!_exitRequested && !_retryExit.HasValue && _exitFailures == 0)
+            {
+                if (_session.IsFlatTime(nowEt.TimeOfDay)) RequestExit(ExitReason.FlatEod, _trade.LastPrice, cmds);
+                else if (_tradeLink == TradeLink.ClockOnly && _trade.TimeStopReached(nowEt))
+                    RequestExit(ExitReason.TimeStop, _trade.LastPrice, cmds);
+            }
+            RetryExit(cmds, nowEt);
         }
 
         private void PollDayFiles(DateTime nowEt, DateTime nowUtc, List<EngineCommand> cmds)
@@ -439,6 +505,248 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private const string StartupFailedDetail = "Posición u órdenes al arrancar sin cerrar: requiere FLATTEN por ATI.";
         private const string StartupLockDetail = "Posición abierta en la cuenta al arrancar: se cierra.";
 
+        // ------------------------------------------------------------------ cortes (docs/02 §7.1, los pide LinkRecovery)
+
+        /// <summary>Corte: sin entradas, sin órdenes de salida hasta comprobar la cuenta, y velas sin usar hasta recuperarlas.</summary>
+        public void OnLinkCut()
+        {
+            _linkOk = false;
+            SuspendBars();
+            HoldTrade();
+        }
+
+        /// <summary>Las velas dejaron de ser confiables: se guardan, pero no entran a OR, VWAP, niveles ni señal.</summary>
+        public void SuspendBars()
+        {
+            _barsLive = false;
+        }
+
+        /// <summary>La cuenta dejó de estar comprobada.</summary>
+        public void HoldTrade()
+        {
+            if (_tradeLink != TradeLink.SafeClose) _tradeLink = TradeLink.Held;
+        }
+
+        /// <summary>Cuenta comprobada sin precio válido, o el precio se perdió después: la gestión queda por reloj.</summary>
+        public void OnTradeWithoutPrice()
+        {
+            if (_tradeLink == TradeLink.SafeClose) return;
+            ReleaseExit();
+            _tradeLink = TradeLink.ClockOnly;
+        }
+
+        /// <summary>
+        /// Cuenta comprobada y plana, o con el trade y un precio válido: el motor vuelve a gestionar. Primero RiskGuard y
+        /// después las reglas de §6 con el precio actual.
+        /// </summary>
+        public List<EngineCommand> OnTradeResumed(double price, DateTime nowEt, double equityUsd)
+        {
+            var cmds = new List<EngineCommand>();
+            if (_tradeLink == TradeLink.SafeClose) return cmds;
+            ReleaseExit();
+            _tradeLink = TradeLink.Live;
+            if (_trade == null) return cmds;
+            _lastEquityUsd = equityUsd;
+            _trade.Observe(price);
+            CheckRisk(cmds);
+            if (!_exitRequested) cmds.AddRange(OnTick(price, nowEt, equityUsd));
+            return cmds;
+        }
+
+        /// <summary>Una salida enviada antes del corte que ya no figura en la cuenta se vuelve a pedir.</summary>
+        private void ReleaseExit()
+        {
+            if (_tradeLink == TradeLink.Held) OnExitNotSent();
+        }
+
+        /// <summary>Una salida que la Strategy no pudo enviar porque el enlace cayó en ese instante queda anotada.</summary>
+        public void OnExitNotSent()
+        {
+            if (_trade == null || !_exitRequested || _tradeLink == TradeLink.SafeClose) return;
+            _exitRequested = false;
+            if (!_retryExit.HasValue) _retryExit = _exitReason;
+        }
+
+        /// <summary>
+        /// El break-even no se envió porque el enlace cayó en ese instante. Sin deshacerlo, el stop real no coincidiría con
+        /// el del motor y la verificación cerraría un trade sano.
+        /// </summary>
+        public void OnMoveStopNotSent()
+        {
+            if (_trade != null) _trade.UndoBreakeven();
+        }
+
+        /// <summary>
+        /// La cuenta y el motor están planos, pero la Strategy conserva una posición interna: la próxima orden gestionada
+        /// abriría otra cantidad. LOCKED que no vence hasta <see cref="OnPhantomCleared"/>.
+        /// </summary>
+        public void OnPhantomPosition(int strategyPosition)
+        {
+            _phantom = true;
+            Lock(StateReason.OrderRejected,
+                 "Posición interna de NT8 desfasada (" + strategyPosition + "), cuenta plana: reiniciar la estrategia.",
+                 new List<EngineCommand>());
+        }
+
+        /// <summary>La posición interna volvió a coincidir. El LOCKED dura el día.</summary>
+        public void OnPhantomCleared()
+        {
+            _phantom = false;
+        }
+
+        /// <summary>Enlace en OK. Solo generan señal las velas de 5 min que cierran después.</summary>
+        public void OnLinkRestored(DateTime okEt)
+        {
+            _linkOk = true;
+            if (_tradeLink != TradeLink.SafeClose) _tradeLink = TradeLink.Live;
+            if (okEt > _readyAtEt) _readyAtEt = okEt;
+        }
+
+        /// <summary>LOCKED pedido por la recuperación. No envía órdenes: el cierre es del cierre seguro.</summary>
+        public void OnLinkLock(StateReason reason, string detail)
+        {
+            Lock(reason, detail, new List<EngineCommand>());
+        }
+
+        /// <summary>El cierre seguro toma la posición: el motor deja de enviar órdenes.</summary>
+        public void OnSafeCloseStarted(ExitReason reason)
+        {
+            _tradeLink = TradeLink.SafeClose;
+            if (_trade == null) return;
+            if (!_exitRequested || !_exitReason.HasValue) _exitReason = _retryExit ?? reason;
+            _exitRequested = true;
+            _retryExit = null;
+            _exitReferencePx = _trade.LastPrice;
+        }
+
+        /// <summary>Presupuesto agotado: el detalle pide FLATTEN por ATI (docs/03 §4 capa 3).</summary>
+        public void OnSafeCloseFailed()
+        {
+            _closeFailed = true;
+            _log(CloseFailedDetail);
+            if (_state == BotState.Locked) SetState(BotState.Locked, _reason, CloseFailedDetail);
+            else Lock(StateReason.Disconnected, CloseFailedDetail, new List<EngineCommand>());
+        }
+
+        private const string CloseFailedDetail = "Cierre seguro sin completar: requiere FLATTEN por ATI.";
+
+        /// <summary>
+        /// Cuenta plana al terminar el cierre seguro. Un trade sin ejecución de salida identificada no se escribe en el
+        /// bus y cuenta como −1R, igual que en el core (docs/02 §7).
+        /// </summary>
+        public void OnSafeCloseDone()
+        {
+            if (_closeFailed && _state == BotState.Locked)
+                SetState(BotState.Locked, _reason, "Cuenta plana después de agotar el cierre seguro: revisar.");
+            _closeFailed = false;
+            _pendingEntry = null;
+            if (_trade != null)
+            {
+                _realizedTodayUsd -= _trade.StopPts * _p.PointValue + _entryCommissionUsd;
+                _log("Trade " + _trade.TradeUuid.ToString("D") + " cerrado sin ejecución identificada: cuenta como −1R.");
+                _trade = null;
+                _entryCommissionUsd = 0;
+                _exitRequested = false;
+                _exitReason = null;
+                _retryExit = null;
+                _exitFailures = 0;
+                _retryNotBeforeEt = DateTime.MinValue;
+                Lock(StateReason.Disconnected, "Trade cerrado sin ejecución de salida identificada.", new List<EngineCommand>());
+            }
+            _tradeLink = _linkOk ? TradeLink.Live : TradeLink.Held;
+            CheckRisk(new List<EngineCommand>());
+        }
+
+        /// <summary>
+        /// Velas 1m del proveedor, ya validadas (<see cref="BarRecovery.Check"/>): reemplazan a las posteriores a
+        /// <paramref name="gapStartEt"/> y se recalculan OR, VWAP, niveles y filtros. No cambia stop, target, R ni cupo, ni
+        /// revierte un DONE o un LOCKED.
+        /// </summary>
+        /// <param name="linkBackEt">Vuelta de los datos: una vela en vivo que abrió después está completa.</param>
+        public void OnBarsRecovered(IEnumerable<EtBar> bars, DateTime gapStartEt, DateTime linkBackEt, DateTime requestEt)
+        {
+            DateTime gap = new DateTime(gapStartEt.Ticks - gapStartEt.Ticks % TimeSpan.TicksPerMinute, gapStartEt.Kind);
+            var stale = new List<DateTime>();
+            foreach (DateTime t in _history.Keys) if (t > gap) stale.Add(t);
+            for (int i = 0; i < stale.Count; i++) _history.Remove(stale[i]);
+
+            var fresh = new List<EtBar>();
+            foreach (EtBar b in bars)
+            {
+                if (b.CloseEt > requestEt) continue;
+                if (b.CloseEt > gap) fresh.Add(b);
+                else if (_history.ContainsKey(b.CloseEt)) continue;
+                _history[b.CloseEt] = b;
+            }
+            // Las de tiempo real posteriores al pedido, y las que el proveedor todavía no había publicado (de noche esa
+            // falta no se detecta: un minuto puede no tener operaciones).
+            foreach (EtBar b in _heldBars)
+            {
+                if (b.CloseEt <= gap || _history.ContainsKey(b.CloseEt)) continue;
+                if (b.CloseEt <= requestEt && b.CloseEt.AddMinutes(-1) < linkBackEt) continue;
+                _history[b.CloseEt] = b;
+                fresh.Add(b);
+            }
+            fresh.Sort((x, y) => x.CloseEt.CompareTo(y.CloseEt));
+            _heldBars.Clear();
+            _barsLive = true;
+            // Un corte que empezó después de LastEntryET no le quitó entradas al día.
+            if (gapStartEt.TimeOfDay >= _p.LastEntryEt) _barsLostAtFlat = false;
+            _recoveredToEt = requestEt;
+
+            for (int i = 0; i < fresh.Count; i++)
+            {
+                EtBar b = fresh[i];
+                EmitBar(SessionFilter.EtToUtc(b.CloseEt), b.Open, b.High, b.Low, b.Close, b.Volume);
+                // La vela que contiene la entrada incluye precios anteriores a ella.
+                if (_trade != null && b.CloseEt.AddMinutes(-1) >= _trade.EntryEt) _trade.ObserveRange(b.High, b.Low);
+            }
+            Rebuild();
+            if (EmitRows) Report(_bus.Flush());
+        }
+
+        private void Rebuild()
+        {
+            _vwap.StartSession(_sessionDateEt);
+            _or = new OpeningRange(_p.OrMinutes);
+            _levelsCalc = new PreMarketLevels();
+            _last5mEt = DateTime.MinValue;
+            var last5 = new List<EtBar>();
+            foreach (EtBar b in _history.Values)
+            {
+                _vwap.AddBar1m(b.CloseEt, b.High, b.Low, b.Close, b.Volume);
+                _levelsCalc.AddBar1m(b.CloseEt, b.High, b.Low, b.Close);
+                _lastBarEt = b.CloseEt;
+                _lastClosePx = b.Close;
+                last5.Add(b);
+                if (last5.Count > 5) last5.RemoveAt(0);
+                if (b.CloseEt.Date != _sessionDateEt || b.CloseEt.Minute % 5 != 0) continue;
+                TimeSpan t = b.CloseEt.TimeOfDay;
+                if (t > VwapCalc.AnchorEt) _vwap.Snapshot5m();
+                _last5mEt = b.CloseEt;
+                EtBar five;
+                if (_session.IsOpeningRangeBar(t) && BarRecovery.TryBuild5m(last5, b.CloseEt, out five))
+                    _or.Add(five.CloseEt, five.High, five.Low);
+            }
+            if (_pending5m != null && _pending5m.CloseEt <= _lastBarEt) _pending5m = null; // ya entró con sus velas 1m
+            _filterFailAtFlat = null;
+            if (_last5mEt == DateTime.MinValue) return;
+
+            TimeSpan last = _last5mEt.TimeOfDay;
+            if (last >= _session.OrEndEt)
+            {
+                Levels lv;
+                string fail = FilterFailure(out lv);
+                BotState s = _state == BotState.Locked ? _stateBeforeLock : _state;
+                if (fail == null) _levels = lv;
+                else if (_trade != null || _pendingEntry != null) _filterFailAtFlat = fail;
+                else if (s == BotState.Armed || s == BotState.InPosition) DayVerdict(StateReason.FilterFail, fail);
+            }
+            AdvancePreMarket(last);
+            if (_state == BotState.Armed && _trade == null && _pendingEntry == null && last >= _p.LastEntryEt)
+                SetState(BotState.Done, StateReason.WindowClosed, null);
+        }
+
         // ------------------------------------------------------------------ eventos de mercado
 
         /// <summary>Vela 1m cerrada (BIP 1). <paramref name="equityUsd"/>: equity de la cuenta (NaN si no se conoce).</summary>
@@ -446,6 +754,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                                            long v, double equityUsd)
         {
             var cmds = new List<EngineCommand>();
+            if (!_barsLive)
+            {
+                _heldBars.Add(new EtBar(closeEt, o, h, l, c, v));
+                return cmds;
+            }
             if (closeEt <= _lastBarEt) return cmds; // repetida o fuera de orden
             // Con la entrada en vuelo, una lectura vacía es la cuenta a medio actualizar: no puede cerrar un trade sano.
             if (_pendingEntry == null || RiskGuard.IsEquityKnown(equityUsd)) _lastEquityUsd = equityUsd;
@@ -458,6 +771,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _levelsCalc.AddBar1m(closeEt, h, l, c);
             _lastBarEt = closeEt;
             _lastClosePx = c;
+            Remember(new EtBar(closeEt, o, h, l, c, v));
             EmitBar(closeUtc, o, h, l, c, v);
             EnsureConfig(closeEt, cmds);
 
@@ -475,10 +789,26 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public List<EngineCommand> OnBar5m(DateTime closeEt, DateTime closeUtc, double o, double h, double l, double c)
         {
             var cmds = new List<EngineCommand>();
-            if (_pending5m != null && closeEt > _pending5m.CloseEt) ProcessPending5m(cmds);
+            if (_s.RequireDayState && closeEt <= _last5mEt) return cmds; // ya se armó con las velas recuperadas
+            if (_barsLive && _pending5m != null && closeEt > _pending5m.CloseEt) ProcessPending5m(cmds);
             _pending5m = new Bar5m { CloseEt = closeEt, CloseUtc = closeUtc, High = h, Low = l, Close = c };
-            if (_lastBarEt >= closeEt) ProcessPending5m(cmds); // la 1m de la misma hora ya entró al VWAP
+            if (_barsLive && _lastBarEt >= closeEt) ProcessPending5m(cmds); // la 1m de la misma hora ya entró al VWAP
             return cmds;
+        }
+
+        /// <summary>Velas 1m de los últimos días: con ellas se recalcula todo después de un corte.</summary>
+        private void Remember(EtBar b)
+        {
+            if (!_s.RequireDayState) return;
+            _history[b.CloseEt] = b;
+            DateTime limit = b.CloseEt.Date.AddDays(-PreMarketLevels.KeepDays);
+            var old = new List<DateTime>();
+            foreach (DateTime t in _history.Keys)
+            {
+                if (t >= limit) break;
+                old.Add(t);
+            }
+            for (int i = 0; i < old.Count; i++) _history.Remove(old[i]);
         }
 
         /// <summary>Tick (BIP 2) con posición abierta: break-even, time stop, MAE/MFE y RiskGuard.</summary>
@@ -487,7 +817,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             var cmds = new List<EngineCommand>();
             _lastEquityUsd = equityUsd;
             if (_trade == null) return cmds;
-            if (_exitRequested)
+            if (_exitRequested || _tradeLink != TradeLink.Live)
             {
                 _trade.Observe(price);
                 return cmds;
@@ -573,6 +903,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 return cmds;
             }
             TradeManager t = _trade;
+            if (!_barsLive) _log("Salida durante un corte: MAE y MFE con los precios disponibles.");
             t.Observe(fillPx);
             ExitReason reason = t.ClassifyExit(source, _exitReason);
 
@@ -620,10 +951,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (netUsd > 0) { next = BotState.Done; nextReason = StateReason.Winner; }
             else if (QuotaUsed) { next = BotState.Done; nextReason = StateReason.MaxTrades; }
             else if (fillEt.TimeOfDay >= _p.LastEntryEt) { next = BotState.Done; nextReason = StateReason.WindowClosed; }
+            else if (_filterFailAtFlat != null) { next = BotState.Done; nextReason = StateReason.FilterFail; }
             else { next = BotState.Armed; nextReason = StateReason.None; }
 
-            if (_state == BotState.Locked) SetBeforeLock(next, nextReason, null);
-            else SetState(next, nextReason, null);
+            string nextDetail = nextReason == StateReason.FilterFail ? _filterFailAtFlat
+                              : nextReason == StateReason.WindowClosed && _barsLostAtFlat ? BarsLostDetail : null;
+            _filterFailAtFlat = null;
+            _barsLostAtFlat = false;
+            if (_state == BotState.Locked) SetBeforeLock(next, nextReason, nextDetail);
+            else SetState(next, nextReason, nextDetail);
             CheckRisk(cmds);
             if (EmitRows) Report(_bus.Flush());
             return cmds;
@@ -723,6 +1059,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             var cmds = new List<EngineCommand>();
             if (cmd == ControlCommand.Lock)
             {
+                // Un control.json inválido repite el LOCK en cada lectura.
+                if (_manualLock && _state == BotState.Locked) return cmds;
                 _manualLock = true;
                 Lock(StateReason.ManualLock, "control.json LOCK", cmds);
                 return cmds;
@@ -793,6 +1131,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _shortUsed = false;
             _realizedTodayUsd = 0;
             _pendingEntry = null;
+            _filterFailAtFlat = null;
+            _barsLostAtFlat = false;
 
             // Bloqueos que sobreviven al cambio de día: piso de equity (revisión manual), semanal en la misma semana y
             // MANUAL_LOCK hasta un RESUME.
@@ -801,7 +1141,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 return;
             // Una posición que sigue abierta no es un bloqueo vencido de ayer. Va antes que el LOCK manual: un RESUME no
             // tiene que habilitar el día.
-            bool foreignOpen = _startupOpen && prevLocked;
+            bool foreignOpen = (_startupOpen || _closeFailed || _phantom) && prevLocked;
             if (foreignOpen || _trade != null)
             {
                 SetState(BotState.PreMarket, StateReason.None, null);
@@ -943,16 +1283,30 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
             _last5mEt = b.CloseEt;
 
+            // Con minutos del corte, la vela de la serie primaria puede ser falsa: se arma con las de 1 min.
+            bool complete = true;
+            if (_s.RequireDayState && b.CloseEt.AddMinutes(-5) < _recoveredToEt)
+            {
+                EtBar five;
+                complete = BarRecovery.TryBuild5m(_history.Values, b.CloseEt, out five);
+                if (complete)
+                {
+                    b.High = five.High;
+                    b.Low = five.Low;
+                    b.Close = five.Close;
+                }
+            }
+
             // 1) OR: la vela que cierra el OR se agrega y el OR se cierra ANTES de evaluar señal con esa misma vela.
             // Se arma siempre, también mientras se esperan los archivos del día.
-            if (_session.IsOpeningRangeBar(t)) _or.Add(b.CloseEt, b.High, b.Low);
+            if (complete && _session.IsOpeningRangeBar(t)) _or.Add(b.CloseEt, b.High, b.Low);
             AdvancePreMarket(t);
 
             // 2) Señal (ya con ORH/ORL cerrados).
             // Una vela que cerró antes de aplicar los archivos del día no genera señal (docs/02 §1, paso 5).
             if (_state == BotState.Armed && _pendingEntry == null && _trade == null)
             {
-                if (b.CloseEt > _readyAtEt) EvaluateSignal(b, cmds);
+                if (complete && _linkOk && b.CloseEt > _readyAtEt) EvaluateSignal(b, cmds);
                 if (_state == BotState.Armed && _pendingEntry == null && t >= _p.LastEntryEt)
                     SetState(BotState.Done, StateReason.WindowClosed, null);
             }
@@ -972,32 +1326,28 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         private void CloseOpeningRange()
         {
-            if (!_or.IsComplete)
-            {
-                SetState(BotState.Done, StateReason.FilterFail,
-                         "OR incompleto (" + _or.Count + "/" + _or.ExpectedBars + " velas).");
-                return;
-            }
-            SetState(BotState.FilterCheck, StateReason.None, null);
-
-            if (!OrbMath.WidthOk(_or.Width, _p))
-            {
-                SetState(BotState.Done, StateReason.FilterFail,
-                         "ORw " + _or.Width.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) +
-                         " fuera de [" + _p.OrwMin + ", " + _p.OrwMax + "].");
-                return;
-            }
-
             Levels lv;
-            string err;
-            if (!_levelsCalc.TryGetLevels(_sessionDateEt, out lv, out err))
+            string fail = FilterFailure(out lv);
+            if (fail != null)
             {
-                // Sin niveles no se puede verificar el espacio ≥ 1R: fail-closed.
-                SetState(BotState.Done, StateReason.FilterFail, err);
+                SetState(BotState.Done, StateReason.FilterFail, fail);
                 return;
             }
             _levels = lv;
             SetState(BotState.Armed, StateReason.None, null);
+        }
+
+        /// <summary>FILTER_CHECK (docs/02 §3): por qué hoy no se opera, o null si pasan todos los filtros del día.</summary>
+        private string FilterFailure(out Levels levels)
+        {
+            levels = null;
+            if (!_or.IsComplete) return "OR incompleto (" + _or.Count + "/" + _or.ExpectedBars + " velas).";
+            if (!OrbMath.WidthOk(_or.Width, _p))
+                return "ORw " + _or.Width.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) +
+                       " fuera de [" + _p.OrwMin + ", " + _p.OrwMax + "].";
+            // Sin niveles no se puede verificar el espacio ≥ 1R: fail-closed.
+            string err;
+            return _levelsCalc.TryGetLevels(_sessionDateEt, out levels, out err) ? null : err;
         }
 
         private void EvaluateSignal(Bar5m b, List<EngineCommand> cmds)
@@ -1029,6 +1379,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             };
             RejectReason? reject = SignalOrb.Evaluate(dir, ctx);
             if (!AllowEntries) return; // histórico en sim/vivo: solo se reconstruyen OR/VWAP/niveles
+            if (EntryGate != null && !EntryGate(b.CloseUtc))
+            {
+                _log("Señal " + dir + " descartada: el enlace no está en OK o la vela es vieja.");
+                return;
+            }
             Guid signalId = Guid.NewGuid();
             if (reject.HasValue)
             {
@@ -1104,9 +1459,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private void RequestExit(ExitReason reason, double referencePx, List<EngineCommand> cmds)
         {
             if (_trade == null || _exitRequested) return;
+            if (_tradeLink == TradeLink.Held)
+            {
+                if (!_retryExit.HasValue) _retryExit = reason; // anotada: sale al comprobar la cuenta
+                return;
+            }
             _exitRequested = true;
             _exitReason = reason;
             _exitReferencePx = referencePx;
+            if (_tradeLink == TradeLink.SafeClose) return;
             cmds.Add(new EngineCommand
             {
                 Kind = EngineCommandKind.Exit, Side = _trade.Side, TradeUuid = _trade.TradeUuid, Reason = reason
@@ -1117,11 +1478,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         {
             // Histórico en sim/vivo: la cuenta de hoy no dice nada de un día pasado.
             if (_sessionDateEt == DateTime.MinValue || !AllowEntries) return;
+            // Sin precio válido o con la cuenta sin comprobar, el PnL abierto es falso (docs/02 §7.1).
+            if (_trade != null && _tradeLink != TradeLink.Live) return;
             StateReason r = RiskGuard.Check(_limits, DailyPnlUsd, _weekRealizedBeforeTodayUsd, _lastEquityUsd);
             string detail = null;
             if (r == StateReason.None)
             {
-                if (_trade == null || RiskGuard.IsEquityKnown(_lastEquityUsd)) return;
+                if (_trade == null || !_linkOk || RiskGuard.IsEquityKnown(_lastEquityUsd)) return;
                 r = StateReason.Disconnected;
                 detail = "Equity no disponible con posición abierta.";
             }
@@ -1146,6 +1509,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         {
             // Un motivo más grave no puede tapar el pedido de ATI con la posición todavía abierta.
             if (_startupFailed) detail = StartupFailedDetail;
+            else if (_closeFailed) detail = CloseFailedDetail;
             if (_state != BotState.Locked)
             {
                 SetBeforeLock(_state, _reason, _detail);
@@ -1164,6 +1528,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private bool RetryExit(List<EngineCommand> cmds, DateTime nowEt)
         {
             if (_trade == null || _exitRequested) return false;
+            if (_tradeLink == TradeLink.Held || _tradeLink == TradeLink.SafeClose) return false;
             ExitReason? reason = _retryExit;
             if (!reason.HasValue && _state == BotState.Locked) reason = LockExitReason();
             if (!reason.HasValue) return false;
