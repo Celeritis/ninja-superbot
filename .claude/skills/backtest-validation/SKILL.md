@@ -17,7 +17,7 @@ description: Protocolo para backtest, walk-forward, Monte Carlo y gates de acept
 1. **Registro previo.** Antes de cada corrida, alta en `strategy_versions` (`version`, `git_sha`, `params`). Toda corrida suma a N, también las descartadas; excepción: los vecinos de E8 (`docs/05` §2.1).
 2. **Baseline** con parámetros de la spec, sin optimizar.
 3. **Baseline aleatorio**: misma hora de entrada y mismo bracket, dirección al azar, cantidad de simulaciones según `docs/05` E4 ⇒ distribución de expectativa del azar (gate E4).
-4. **Optimización acotada**: como máximo 3 parámetros a la vez (`ORwMaxAtr`, `TargetR`, `StopFactor`), rangos gruesos. Buscar mesetas, no picos (gate E8). Cada celda de la grilla suma a N.
+4. **Plan cerrado:** correr las 8 configuraciones de `docs/05` §2.1 y elegir una sola, sin suplente. Cualquier grilla extra suma a N y requiere aprobación de René: como máximo 3 parámetros a la vez (`ORwMaxAtr`, `TargetR`, `StopFactor`), rangos gruesos. Buscar mesetas, no picos (gate E8). Cada celda de la grilla suma a N.
 5. **Walk-forward** 12 meses in-sample / 3 meses out-of-sample, rodando. Parámetros congelados antes de cada ventana OOS; reportar el OOS concatenado (gate E5).
 6. **Significancia**: t de la expectativa neta por trade en R contra t\_min(N) de `docs/05` §5. Reportar también el Deflated Sharpe Ratio.
 7. **Monte Carlo** por bootstrap con reposición (cantidad de series según `docs/05` §3) en USD ⇒ distribución de DD máximo y racha perdedora (gates K1–K2). La permutación sola de la secuencia no alcanza: subestima colas.

@@ -221,11 +221,12 @@ El estado del enlace (§7.1) es independiente: durante un corte la máquina cons
 ## 10. Pseudocódigo
 ```
 OnBarClose(5m):
+  if state==IN_POSITION && ExitMode==VwapTrail && (long ? Close<VWAP : Close>VWAP): Exit(VWAP_TRAIL); return
   if state==ARMED && etTime in [LastORbar, LastEntryET]:
     if InNewsBlock(etExecTime): LogSignal(reject=NEWS_BLOCK); return
     if stopPts*PointValue+CostRtUSD > min(dailyLossEff+realizedToday, weeklyLossEff+realizedWeek, equity-floorEff): state=DONE(FILTER_FAIL); return
     if Close>ORH && Close>VWAP && vwapSlope>=0 && !longDone && roomLong>=R:
-       EnterLong(1); SetStop(entry-stopPts); SetTarget(entry+TargetR*stopPts)
+       EnterLong(1); SetStop(entry-stopPts); if ExitMode==FixedTarget: SetTarget(entry+TargetR*stopPts)
     elif Close<ORL && Close<VWAP && vwapSlope<=0 && !shortDone && roomShort>=R:
        EnterShort(1); ...
 OnEachTick (en posición):
