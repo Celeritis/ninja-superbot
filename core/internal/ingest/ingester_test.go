@@ -17,7 +17,8 @@ import (
 type fakeStore struct {
 	applied []string
 	fail    map[string]error
-	events  []string
+	events  []SystemEvent
+	evErr   error // falla de RecordEvent
 }
 
 func (s *fakeStore) Apply(_ context.Context, b *Batch) (Result, error) {
@@ -30,7 +31,10 @@ func (s *fakeStore) Apply(_ context.Context, b *Batch) (Result, error) {
 }
 
 func (s *fakeStore) RecordEvent(_ context.Context, e SystemEvent) error {
-	s.events = append(s.events, e.Code)
+	if s.evErr != nil {
+		return s.evErr
+	}
+	s.events = append(s.events, e)
 	return nil
 }
 
@@ -135,4 +139,45 @@ func TestSweepRejectedBarsDoNotHold(t *testing.T) {
 		t.Errorf("stats = %+v, esperado 1 rechazado y 1 archivado", st)
 	}
 	wantApplied(t, s, barsFix)
+}
+
+// Un freno que dura avisa una sola vez; uno breve, no (docs/04 §2).
+func TestSweepBarsStallEvent(t *testing.T) {
+	in, s := newTestIngester(t)
+	now := in.Now()
+	in.Now = func() time.Time { return now }
+	put(t, in, KindBars1m, barsOld, barsFix, barsNewer)
+	s.fail[barsOld] = errors.New("acceso denegado")
+	sweepAt := func(d time.Duration, wantEvents int) {
+		t.Helper()
+		now = now.Add(d)
+		_, _ = in.Sweep(context.Background())
+		if len(s.events) != wantEvents {
+			t.Fatalf("eventos = %d, esperado %d: %+v", len(s.events), wantEvents, s.events)
+		}
+	}
+
+	sweepAt(0, 0)
+	sweepAt(barsStallAfter-time.Second, 0)
+	s.evErr = errors.New("base caída")
+	sweepAt(time.Second, 0)
+	s.evErr = nil
+	sweepAt(time.Second, 1) // el aviso perdido se reintenta
+	sweepAt(time.Hour, 1)
+	e := s.events[0]
+	if e.Code != "BUS_STALLED" || e.Level != "ERROR" || e.Payload["file"] != barsOld || e.Payload["waiting"] != 2 {
+		t.Errorf("evento = %+v", e)
+	}
+
+	// Se destraba el primero y falla otro: cuenta desde cero y avisa aparte.
+	s.fail = map[string]error{barsFix: errors.New("acceso denegado")}
+	sweepAt(0, 1)
+	sweepAt(barsStallAfter, 2)
+
+	// Destrabado todo, un freno breve posterior no hereda el tiempo anterior.
+	s.fail = map[string]error{}
+	sweepAt(0, 2)
+	put(t, in, KindBars1m, barsFix)
+	s.fail[barsFix] = errors.New("acceso denegado")
+	sweepAt(time.Hour, 2)
 }

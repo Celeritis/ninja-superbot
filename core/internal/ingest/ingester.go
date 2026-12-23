@@ -70,6 +70,19 @@ type Ingester struct {
 	warned  map[string]time.Time // archivos pendientes ya avisados (por modtime)
 	dcHash  [32]byte             // último day_config.json aplicado
 	dcValid bool
+
+	stall barsStall // lote de bars_1m que frena a los posteriores
+}
+
+// barsStallAfter: tiempo frenado antes de avisar. Un rename bloqueado un
+// instante en Windows se resuelve solo en el barrido siguiente.
+const barsStallAfter = 2 * time.Minute
+
+// barsStall sigue al lote de bars_1m que no sale de bus/.
+type barsStall struct {
+	name     string
+	since    time.Time
+	reported bool
 }
 
 // Stats resume un barrido.
@@ -154,29 +167,67 @@ func (in *Ingester) Sweep(ctx context.Context) (Stats, error) {
 	}
 	var st Stats
 	var errs []error
-	barsHeld := false
+	barsHeld, barsWaiting := "", 0
+	var barsCause error
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return st, err
 		}
-		if f.kind == KindBars1m && barsHeld {
+		if f.kind == KindBars1m && barsHeld != "" {
 			st.Pending++
+			barsWaiting++
 			continue
 		}
 		// Un error de infraestructura en un archivo (p. ej. rename bloqueado
 		// en Windows) no frena a los siguientes; se reintenta en el próximo
 		// barrido.
-		if err := in.processFile(ctx, f, &st); err != nil {
+		err := in.processFile(ctx, f, &st)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", f.name, err))
 		}
 		// Un lote de velas que sigue en bus/ se va a reprocesar: si los más
 		// nuevos se aplicaran antes, después pisaría sus correcciones
 		// (docs/04 §2). Uno rechazado ya salió de bus/ y no frena.
 		if f.kind == KindBars1m && stillInBus(f.path) {
-			barsHeld = true
+			barsHeld, barsCause = f.name, err
 		}
 	}
+	if err := in.trackBarsStall(ctx, barsHeld, barsCause, barsWaiting); err != nil {
+		errs = append(errs, err)
+	}
 	return st, errors.Join(errs...)
+}
+
+// trackBarsStall avisa una vez por lote (y por proceso) en system_events si
+// las velas llevan barsStallAfter frenadas. name vacío = sin freno. Si el
+// aviso no se puede guardar, se reintenta en el próximo barrido.
+func (in *Ingester) trackBarsStall(ctx context.Context, name string, cause error, waiting int) error {
+	if name == "" {
+		in.stall = barsStall{}
+		return nil
+	}
+	now := in.Now().UTC()
+	if in.stall.name != name {
+		in.stall = barsStall{name: name, since: now}
+	}
+	if in.stall.reported || now.Sub(in.stall.since) < barsStallAfter {
+		return nil
+	}
+	msg := name + ": lote de velas sin procesar; los posteriores esperan"
+	if cause != nil {
+		msg += ": " + cause.Error()
+	}
+	if err := in.Store.RecordEvent(ctx, SystemEvent{
+		TS: now, Component: component, Level: "ERROR", Code: "BUS_STALLED", Message: msg,
+		Payload: map[string]any{
+			"file": name, "kind": string(KindBars1m), "waiting": waiting,
+			"held_since": in.stall.since.Format(time.RFC3339),
+		},
+	}); err != nil {
+		return fmt.Errorf("aviso BUS_STALLED: %w", err)
+	}
+	in.stall.reported = true
+	return nil
 }
 
 // stillInBus: ante la duda (error distinto de "no existe") responde que sí.
