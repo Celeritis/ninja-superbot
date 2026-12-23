@@ -20,19 +20,27 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Assert.Equal(SafeCloseActionKind.CancelOrders, c.Step(T0, A(1, 2)).Kind);
             Assert.Equal(SafeCloseActionKind.None, c.Step(T0.AddSeconds(0.5), A(1, 1)).Kind);
             // El stop se llenó durante la cancelación y la posición quedó invertida: se cierra lo que se lee ahora.
-            SafeCloseAction a = c.Step(T0.AddSeconds(1), A(-1));
+            Assert.Equal(SafeCloseActionKind.None, c.Step(T0.AddSeconds(1), A(1)).Kind);  // lectura vieja de la cuenta
+            Assert.Equal(SafeCloseActionKind.None, c.Step(T0.AddSeconds(2), A(-1)).Kind);
+            SafeCloseAction a = c.Step(T0.AddSeconds(3), A(-1));
             Assert.Equal(SafeCloseActionKind.ClosePosition, a.Kind);
             Assert.Equal(-1, a.Position);
-            Assert.Equal(SafeCloseActionKind.Done, c.Step(T0.AddSeconds(2), A(0)).Kind);
+            Assert.Equal(SafeCloseActionKind.Done, StepTwice(c, 4, A(0)));
             Assert.True(c.Finished);
+        }
+
+        private static SafeCloseActionKind StepTwice(SafeClose c, int s, AccountSnapshot a)
+        {
+            Assert.Equal(SafeCloseActionKind.None, c.Step(T0.AddSeconds(s), a).Kind);
+            return c.Step(T0.AddSeconds(s + 1), a).Kind;
         }
 
         [Fact]
         public void No_envia_un_segundo_cierre_con_uno_en_curso()
         {
             var c = new SafeClose();
-            Assert.Equal(SafeCloseActionKind.ClosePosition, c.Step(T0, A(1)).Kind);
-            for (int s = 1; s < 48; s++)
+            Assert.Equal(SafeCloseActionKind.ClosePosition, StepTwice(c, 0, A(1)));
+            for (int s = 2; s < 48; s++)
                 Assert.Equal(SafeCloseActionKind.None, c.Step(T0.AddSeconds(s), A(1, 0, 1)).Kind);
             Assert.Equal(SafeCloseActionKind.Exhausted, c.Step(T0.AddSeconds(48), A(1, 0, 1)).Kind);
             Assert.Equal(SafeCloseActionKind.None, c.Step(T0.AddSeconds(49), A(1)).Kind);
@@ -52,7 +60,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
                 if (k == SafeCloseActionKind.ClosePosition) at.Add(s);
                 if (k == SafeCloseActionKind.Exhausted) exhausted = s;
             }
-            Assert.Equal(new[] { 0, 1, 3, 108, 118 }, at.ToArray());
+            Assert.Equal(new[] { 1, 3, 105, 110, 120 }, at.ToArray());
             Assert.Equal(148, exhausted);
         }
     }
@@ -111,7 +119,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Assert.Equal(StartupEventKind.PositionFound, s.Step(T0, A(1, 1)).Kind);
             Assert.Equal(StartupEventKind.None, Run(s, 1, 29, A(1, 1)));
             Assert.Equal(StartupEventKind.None, Run(s, 30, 90, A(1, 1, connected: false)));
-            Assert.Equal(StartupEventKind.None, Run(s, 91, 91, A(1, 1, connected: false)));
+            StartupEventKind first = StartupEventKind.None;
+            int at = 91;
+            while (first == StartupEventKind.None && at < 100) first = s.Step(T0.AddSeconds(at++), A(1, 1)).Kind;
+            Assert.Equal(StartupEventKind.CancelOrders, first);
+            Assert.Equal(StartupEventKind.ClosePosition, Run(s, at, at + 3, A(1)));
         }
 
         [Fact]
@@ -120,13 +132,36 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             var s = new StartupPosition(false);
             s.Step(T0, A(1));
             Assert.Equal(StartupEventKind.None, Run(s, 1, 29, A(1)));
-            StartupEvent close = s.Step(T0.AddSeconds(30), A(1));
+            Assert.Equal(StartupEventKind.None, s.Step(T0.AddSeconds(30), A(1)).Kind);
+            StartupEvent close = s.Step(T0.AddSeconds(31), A(1));
             Assert.Equal(StartupEventKind.ClosePosition, close.Kind);
             Assert.Equal(1, close.Position);
-            Assert.Equal(StartupEventKind.CloseFailed, Run(s, 31, 78, A(1)));
+            Assert.Equal(StartupEventKind.CloseFailed, Run(s, 32, 78, A(1)));
             Assert.Equal(StartupEventKind.None, Run(s, 79, 200, A(1)));
             Assert.True(s.Active);
             Assert.Equal(StartupEventKind.AccountFlat, Run(s, 201, 206, A(0)));
+        }
+
+        [Fact]
+        public void Cuenta_plana_con_ordenes_activas_no_habilita_y_las_cancela()
+        {
+            var s = new StartupPosition(false);
+            Assert.Equal(StartupEventKind.None, Run(s, 0, 29, A(0, 1)));
+            Assert.True(s.Active);
+            Assert.Equal(StartupEventKind.OrdersFound, s.Step(T0.AddSeconds(30), A(0, 1)).Kind);
+            Assert.Equal(StartupEventKind.CancelOrders, s.Step(T0.AddSeconds(31), A(0, 1)).Kind);
+            Assert.Equal(StartupEventKind.AccountFlat, Run(s, 32, 40, A(0)));
+        }
+
+        [Fact]
+        public void Orden_que_sigue_activa_al_quedar_plana_mantiene_la_regla()
+        {
+            var s = new StartupPosition(false);
+            s.Step(T0, A(1, 2));
+            Run(s, 1, 30, A(1, 2));
+            Run(s, 31, 45, A(0, 1));                         // el stop se llenó y el target sigue vivo
+            Assert.True(s.Active);
+            Assert.Equal(StartupEventKind.AccountFlat, Run(s, 46, 55, A(0)));
         }
 
         [Fact]
@@ -134,9 +169,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         {
             var s = new StartupPosition(false);
             s.Step(T0, A(1));
-            Assert.Equal(StartupEventKind.ClosePosition, Run(s, 1, 30, A(1)));
-            Run(s, 31, 32, A(0));
-            Assert.Equal(StartupEventKind.CloseFailed, s.Step(T0.AddSeconds(33), A(1)).Kind);
+            Assert.Equal(StartupEventKind.ClosePosition, Run(s, 1, 31, A(1)));
+            Run(s, 32, 33, A(0));
+            Assert.Equal(StartupEventKind.CloseFailed, s.Step(T0.AddSeconds(34), A(1)).Kind);
         }
     }
 }

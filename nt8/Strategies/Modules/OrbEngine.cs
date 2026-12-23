@@ -136,6 +136,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         private Bar5m _pending5m;
         private PendingEntry _pendingEntry;
+        // Entradas enviadas por este proceso: un fill tardío (tras cancelación, rechazo o cambio de día) conserva su señal.
+        private readonly Dictionary<Guid, PendingEntry> _sentEntries = new Dictionary<Guid, PendingEntry>();
+        private bool _tradeHasSignal;
         private TradeManager _trade;
         private double _entryCommissionUsd;
         private bool _exitRequested;
@@ -271,7 +274,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             AllowEntries = true;
             _startupPosition = checkAccount;
             if (!_s.RequireDayState) return;
-            EnsureSession(nowEt);
+            EnsureSession(nowEt, new List<EngineCommand>()); // todavía no hay trade propio: no genera comandos
             _startRead = true;
             // Arranque después de la última entrada: hoy no hay nada que esperar ni archivo que falte.
             if (nowEt.TimeOfDay >= _p.LastEntryEt)
@@ -282,13 +285,14 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// Reloj de la Strategy (cada ~1 s en tiempo real), antes de escribir el heartbeat: cambia el día de sesión a las
         /// 00:00 ET y lee day_config y day_state. No hace nada sin <see cref="EngineSettings.RequireDayState"/>.
         /// </summary>
-        /// <param name="equityUsd">Equity de la cuenta; solo se usa sin posición (con posición lo traen velas y ticks).</param>
+        /// <param name="equityUsd">Equity de la cuenta; solo se usa sin trade ni entrada en vuelo (ahí lo traen velas y ticks).</param>
         public List<EngineCommand> OnClock(DateTime nowEt, DateTime nowUtc, double equityUsd)
         {
             var cmds = new List<EngineCommand>();
             if (!_s.RequireDayState || !AllowEntries) return cmds;
-            EnsureSession(nowEt);
-            if (_trade == null) _lastEquityUsd = equityUsd;
+            EnsureSession(nowEt, cmds);
+            // Con una entrada en vuelo la lectura puede mezclar el antes y el después del fill.
+            if (_trade == null && _pendingEntry == null) _lastEquityUsd = equityUsd;
             if (nowUtc >= _nextPollUtc || nowUtc < _nextPollUtc.AddSeconds(-DayFilesPollSec))
             {
                 _nextPollUtc = nowUtc.AddSeconds(DayFilesPollSec);
@@ -314,7 +318,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (daily && !_configLoaded && !_dayFailed && !late) LoadConfig(cmds);
 
             // El estado se sigue leyendo aunque el día ya esté en DONE: puede traer un bloqueo.
-            if (!_dayFailed && (_startRead || (daily && !_stateLoaded))) LoadState(daily, nowUtc, cmds);
+            if (!_dayFailed && (_startRead || (daily && !_stateLoaded))) LoadState(daily, cmds);
 
             if (DayReady)
             {
@@ -341,9 +345,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             }
         }
 
-        private void LoadState(bool daily, DateTime nowUtc, List<EngineCommand> cmds)
+        private void LoadState(bool daily, List<EngineCommand> cmds)
         {
-            DayStateResult r = _dayState.Poll(_sessionDateEt, nowUtc);
+            DayStateResult r = _dayState.Poll(_sessionDateEt);
             if (r == null || r.Status == DayStateStatus.Invalid)
             {
                 _dayFailed = true;
@@ -402,6 +406,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             Lock(StateReason.OrderRejected, StartupLockDetail, new List<EngineCommand>());
         }
 
+        /// <summary>Cuenta plana con órdenes activas que NT8 no canceló: se cancelan y el día queda bloqueado (docs/02 §7.1).</summary>
+        public void OnStartupOrdersFound()
+        {
+            _startupPosition = true;
+            Lock(StateReason.OrderRejected, "Órdenes activas en la cuenta al arrancar: se cancelan.", new List<EngineCommand>());
+        }
+
         /// <summary>Cuenta confirmada plana: se levanta el impedimento. El LOCKED, si hubo, dura el día.</summary>
         public void OnStartupFlat()
         {
@@ -433,7 +444,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             // Una 5m pendiente cuya 1m de cierre no llegó: procesarla antes de que entre un minuto posterior.
             if (_pending5m != null && closeEt > _pending5m.CloseEt) ProcessPending5m(cmds);
 
-            EnsureSession(closeEt);
+            EnsureSession(closeEt, cmds);
             _vwap.AddBar1m(closeEt, h, l, c, v);
             _levelsCalc.AddBar1m(closeEt, h, l, c);
             _lastBarEt = closeEt;
@@ -503,9 +514,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 _log("Fill de entrada desconocido " + tradeUuid.ToString("D") + ": flatten + LOCKED.");
                 if (_trade == null)
                 {
-                    int st = (int)Math.Floor(_p.StopMax / _p.TickSize + 1e-9);
-                    _trade = new TradeManager(tradeUuid, Guid.NewGuid(), side, fillPx, fillPx, fillEt, fillUtc, st,
-                                              OrbMath.TargetTicks(st, _p), _p);
+                    PendingEntry sent;
+                    _tradeHasSignal = _sentEntries.TryGetValue(tradeUuid, out sent);
+                    int st = _tradeHasSignal ? sent.StopTicks : (int)Math.Floor(_p.StopMax / _p.TickSize + 1e-9);
+                    _trade = new TradeManager(tradeUuid, _tradeHasSignal ? sent.SignalId : Guid.NewGuid(), side,
+                                              _tradeHasSignal ? sent.SignalClose : fillPx, fillPx, fillEt, fillUtc, st,
+                                              _tradeHasSignal ? sent.TargetTicks : OrbMath.TargetTicks(st, _p), _p);
                     _entryCommissionUsd = commissionUsd;
                     _exitRequested = false;
                     _exitReason = null;
@@ -518,6 +532,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _pendingEntry = null;
             _trade = new TradeManager(pe.TradeUuid, pe.SignalId, pe.Side, pe.SignalClose, fillPx, fillEt, fillUtc,
                                       pe.StopTicks, pe.TargetTicks, _p);
+            _tradeHasSignal = true;
             _entryCommissionUsd = commissionUsd;
             _exitRequested = false;
             _exitReason = null;
@@ -569,7 +584,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                     t.InitialStopPx, t.TargetPx, t.StopPts, Round2(t.Mae), Round2(t.Mfe), t.SlippageTicks(fillPx, refPx),
                     fees, reason, _s.RunMode, _s.StrategyVersion, out row, out err))
             {
-                if (EmitRows) Report(_bus.Enqueue(row));
+                // Sin señal registrada el core no podría ingerir la fila y el lote frenaría day_state todos los días.
+                if (!_tradeHasSignal)
+                    _log("trades: trade sin señal propia, no se escribe en el bus. PnL neto " +
+                         netUsd.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " USD.");
+                else if (EmitRows) Report(_bus.Enqueue(row));
             }
             else
             {
@@ -733,7 +752,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         // ------------------------------------------------------------------ internos
 
-        private void EnsureSession(DateTime et)
+        private void EnsureSession(DateTime et, List<EngineCommand> cmds)
         {
             DateTime d = et.Date;
             // Solo avanza: con el cambio por reloj, la vela de las 23:59 puede llegar después de las 00:00.
@@ -771,6 +790,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (_state == BotState.Locked &&
                 (_reason == StateReason.EquityFloor || (_reason == StateReason.WeeklyLoss && sameWeek)))
                 return;
+            // Una posición que sigue abierta no es un bloqueo vencido de ayer. Va antes que el LOCK manual: un RESUME no
+            // tiene que habilitar el día.
+            bool foreignOpen = _startupPosition && prevLocked;
+            if (foreignOpen || _trade != null)
+            {
+                SetState(BotState.PreMarket, StateReason.None, null);
+                Lock(StateReason.OrderRejected, foreignOpen ? prevDetail : "Posición abierta al cambiar de día.", cmds);
+                return;
+            }
             if (_manualLock)
             {
                 // El LOCK manual sigue hasta un RESUME, aunque el día anterior lo tapara un motivo de riesgo.
@@ -779,11 +807,6 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 return;
             }
             SetState(BotState.PreMarket, StateReason.None, null);
-            // Una posición que sigue abierta no es un bloqueo vencido de ayer.
-            if (_startupPosition && prevLocked)
-                Lock(StateReason.OrderRejected, prevDetail, new List<EngineCommand>());
-            else if (_trade != null)
-                Lock(StateReason.OrderRejected, "Posición abierta al cambiar de día.", new List<EngineCommand>());
         }
 
         /// <summary>Configuración por velas: backtest y Playback. En sim/vivo la lee <see cref="OnClock"/>.</summary>
@@ -903,7 +926,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _pending5m = null;
             if (b == null) return;
 
-            EnsureSession(b.CloseEt);
+            EnsureSession(b.CloseEt, cmds);
             if (b.CloseEt.Date != _sessionDateEt) return; // de un día que el reloj ya cerró
             EnsureConfig(b.CloseEt, cmds);
             TimeSpan t = b.CloseEt.TimeOfDay;
@@ -1022,6 +1045,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 StopTicks = stopTicks, TargetTicks = targetTicks
             };
             _pendingEntry = pe;
+            _sentEntries[pe.TradeUuid] = pe;
             _tradesToday++;
             if (dir == Direction.Long) _longUsed = true; else _shortUsed = true;
             cmds.Add(new EngineCommand

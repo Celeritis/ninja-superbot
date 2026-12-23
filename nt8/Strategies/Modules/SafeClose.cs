@@ -50,10 +50,21 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
     /// </summary>
     public sealed class SafeClose
     {
+        /// <summary>Tope del presupuesto con el enlace conectado (docs/02 §7.1).</summary>
+        public const double BudgetSec = 48;
+
+        /// <summary>
+        /// Lecturas seguidas iguales, sin órdenes activas, antes de cerrar: NT8 puede informar una orden llena antes de
+        /// actualizar la posición de la cuenta, y cerrar sobre la lectura vieja abriría una inversa.
+        /// </summary>
+        public const int StableReads = 2;
+
         private DateTime _lastUtc = DateTime.MinValue;
         private double _elapsedSec;
         private int _attempt;
         private double _nextAtSec;
+        private int _stableReads;
+        private int _lastPosition;
         private bool _finished;
 
         /// <summary>Terminó (Done o Exhausted): los pasos siguientes devuelven None.</summary>
@@ -64,23 +75,33 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (_finished) return SafeCloseAction.Of(SafeCloseActionKind.None);
             double delta = _lastUtc == DateTime.MinValue ? 0 : Math.Max(0, (nowUtc - _lastUtc).TotalSeconds);
             _lastUtc = nowUtc;
-            if (!a.OrdersConnected) return SafeCloseAction.Of(SafeCloseActionKind.None);
+            if (!a.OrdersConnected)
+            {
+                _stableReads = 0;
+                return SafeCloseAction.Of(SafeCloseActionKind.None);
+            }
             _elapsedSec += delta;
+            bool idle = a.ActiveOrders == 0 && a.ActiveCloseOrders == 0;
+            _stableReads = !idle ? 0 : (_stableReads > 0 && a.Position == _lastPosition ? _stableReads + 1 : 1);
+            _lastPosition = a.Position;
 
-            if (a.Position == 0 && a.ActiveOrders == 0 && a.ActiveCloseOrders == 0)
+            if (a.Position == 0 && _stableReads >= StableReads)
             {
                 _finished = true;
                 return SafeCloseAction.Of(SafeCloseActionKind.Done);
             }
-            if (_elapsedSec < _nextAtSec) return SafeCloseAction.Of(SafeCloseActionKind.None);
-            if (_attempt >= OrbEngine.ExitRetryDelaysSec.Length)
+            if (_elapsedSec >= BudgetSec)
             {
                 _finished = true;
                 return SafeCloseAction.Of(SafeCloseActionKind.Exhausted);
             }
+            if (_elapsedSec < _nextAtSec || _attempt >= OrbEngine.ExitRetryDelaysSec.Length)
+                return SafeCloseAction.Of(SafeCloseActionKind.None);
+            if (idle && (a.Position == 0 || _stableReads < StableReads)) return SafeCloseAction.Of(SafeCloseActionKind.None);
 
             _nextAtSec = _elapsedSec + OrbEngine.ExitRetryDelaysSec[_attempt];
             _attempt++;
+            _stableReads = 0;
             if (a.ActiveOrders > 0) return SafeCloseAction.Of(SafeCloseActionKind.CancelOrders);
             // Un cierre propio en curso puede llenarse todavía: un segundo cierre abriría una inversa.
             if (a.ActiveCloseOrders > 0) return SafeCloseAction.Of(SafeCloseActionKind.None);
@@ -93,7 +114,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         None,
         /// <summary>Había una posición en la cuenta al arrancar ⇒ LOCKED/ORDER_REJECTED.</summary>
         PositionFound,
-        /// <summary>La cuenta está plana: se levanta el impedimento de entrada (el LOCKED, si hubo, sigue).</summary>
+        /// <summary>Cuenta plana con órdenes que siguen activas a los 30 s ⇒ LOCKED/ORDER_REJECTED y se cancelan.</summary>
+        OrdersFound,
+        /// <summary>La cuenta está plana y sin órdenes activas: se levanta el impedimento de entrada (el LOCKED, si hubo, sigue).</summary>
         AccountFlat,
         CancelOrders,
         ClosePosition,
@@ -161,12 +184,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (a.Position == 0)
             {
                 _flatSec = _flatSec < 0 ? 0 : _flatSec + delta;
-                if (_flatSec >= FlatConfirmSec && a.ActiveCloseOrders == 0)
+                bool idle = a.ActiveOrders == 0 && a.ActiveCloseOrders == 0;
+                if (_flatSec >= FlatConfirmSec && idle)
                 {
                     Active = false;
                     return Ev(StartupEventKind.AccountFlat);
                 }
-                if (_close == null || _closedOnce) return Ev(StartupEventKind.None);
+                if (_closedOnce && idle) return Ev(StartupEventKind.None);
+                // Una orden huérfana puede llenarse y abrir una posición sin stop: si NT8 no la cancela, se cancela acá.
+                if (_close == null && idle) return Ev(StartupEventKind.None);
             }
             else
             {
@@ -175,7 +201,6 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (_failed) return Ev(StartupEventKind.None);
             if (_closedOnce)
             {
-                if (a.Position == 0) return Ev(StartupEventKind.None);
                 // Reapareció después de un cierre completo: algo externo la abre. No se insiste a ciegas.
                 _failed = true;
                 return Ev(StartupEventKind.CloseFailed, a.Position);
@@ -185,6 +210,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             {
                 _waitSec += delta;
                 if (_waitSec < NtCloseSec) return Ev(StartupEventKind.None);
+                if (!_reported)
+                {
+                    _reported = true;
+                    return Ev(StartupEventKind.OrdersFound);
+                }
                 _close = new SafeClose();
             }
             SafeCloseAction act = _close.Step(nowUtc, a);

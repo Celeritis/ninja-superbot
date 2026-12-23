@@ -24,9 +24,29 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             File.WriteAllText(d.File(DayStateReader.FileName), json);
         }
 
-        private static DayStateReader Reader(TempDir d)
+        /// <summary>Lector con el reloj que fija cada Poll.</summary>
+        private sealed class Clocked
         {
-            return new DayStateReader(d.Path, new BusWriter(d.Path, null));
+            private readonly DayStateReader _r;
+            private DateTime _now;
+            public Clocked(string dir) { _r = new DayStateReader(dir, new BusWriter(dir, null), () => _now); }
+            public void Restart() { _r.Restart(); }
+            public DayStateResult Poll(DateTime day, DateTime nowUtc) { _now = nowUtc; return _r.Poll(day); }
+        }
+
+        private static Clocked Reader(TempDir d) { return new Clocked(d.Path); }
+
+        [Fact]
+        public void Si_el_reloj_retrocede_la_marca_se_renueva()
+        {
+            using (var d = new TempDir())
+            {
+                Clocked r = Reader(d);
+                r.Poll(Day, T0.AddMinutes(10));
+                r.Poll(Day, T0);
+                Write(d, Json(T0.AddSeconds(1)));
+                Assert.Equal(DayStateStatus.Valid, r.Poll(Day, T0.AddSeconds(5)).Status);
+            }
         }
 
         [Theory]
@@ -55,7 +75,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         {
             using (var d = new TempDir())
             {
-                DayStateReader r = Reader(d);
+                Clocked r = Reader(d);
                 Write(d, Json(T0));
                 DayStateResult x = r.Poll(Day, T0);          // mismo instante: no alcanza
                 Assert.Equal(DayStateStatus.Waiting, x.Status);
@@ -78,7 +98,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         {
             using (var d = new TempDir())
             {
-                DayStateReader r = Reader(d);
+                Clocked r = Reader(d);
                 File.WriteAllText(d.File(batch), "x");
                 Write(d, Json(T0.AddSeconds(1)));
                 Assert.Contains("sin archivar", r.Poll(Day, T0.AddSeconds(2)).Detail);
@@ -95,7 +115,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         {
             using (var d = new TempDir())
             {
-                DayStateReader r = Reader(d);
+                Clocked r = Reader(d);
                 File.WriteAllText(d.File("bars_1m_20270112T145959000Z.csv"), "x");
                 File.WriteAllText(d.File("signals_20270112T145959000Z.csv.tmp"), "x");
                 r.Poll(Day, T0);
@@ -109,7 +129,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         {
             using (var d = new TempDir())
             {
-                DayStateReader r = Reader(d);
+                Clocked r = Reader(d);
                 Assert.Contains("ausente", r.Poll(Day, T0).Detail);
                 DateTime now = T0.AddSeconds(5);
                 Write(d, Json(T0.AddSeconds(1), "2027-01-11"));
@@ -127,7 +147,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         {
             using (var d = new TempDir())
             {
-                DayStateReader r = Reader(d);
+                Clocked r = Reader(d);
                 Write(d, Json(T0.AddSeconds(1)));
                 using (new FileStream(d.File(DayStateReader.FileName), FileMode.Open, FileAccess.Read, FileShare.None))
                 {
@@ -142,7 +162,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             using (var d = new TempDir())
             {
                 string dir = d.File("no-existe");
-                DayStateResult x = new DayStateReader(dir, new BusWriter(dir, null)).Poll(Day, T0);
+                DayStateResult x = new Clocked(dir).Poll(Day, T0);
                 Assert.Equal(DayStateStatus.Invalid, x.Status);
                 Assert.DoesNotContain(d.Path, x.Detail);
             }
@@ -189,7 +209,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         {
             using (var d = new TempDir())
             {
-                DayStateReader r = Reader(d);
+                Clocked r = Reader(d);
                 File.WriteAllText(d.File(DayStateReader.FileName), Json(T0), new System.Text.UTF8Encoding(true));
                 Assert.Equal(DayStateStatus.Invalid, r.Poll(Day, T0).Status);
                 Write(d, new string(' ', DayStateReader.MaxBytes + 1));

@@ -16,7 +16,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             public int Polls;
             public DayStateResult Next = DayStateResult.Waiting("ausente.");
             public void Restart() { Restarts++; }
-            public DayStateResult Poll(DateTime sessionDateEt, DateTime nowUtc) { Polls++; return Next; }
+            public DayStateResult Poll(DateTime sessionDateEt) { Polls++; return Next; }
         }
 
         /// <summary>Motor en modo sim/vivo con reloj propio; las velas entran con la hora ET.</summary>
@@ -390,12 +390,81 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
 
             s.E.OnStartupCloseFailed();
             Assert.Contains("ATI", s.E.Detail);
+            s.E.OnControl(ControlCommand.Lock);              // un LOCK manual no tapa el bloqueo a medianoche
             s.Clock(Et(24, 0, 1));                           // sigue abierta: el bloqueo no vence a medianoche
             Assert.Equal(BotState.Locked, s.E.State);
             Assert.Contains("ATI", s.E.Detail);
+            s.E.OnControl(ControlCommand.Resume);
             s.E.OnStartupFlat();
             Assert.Equal(BotState.Locked, s.E.State);
             Assert.True((s.E.Impediments & EntryImpediments.StartupPosition) == 0);
+        }
+
+        private static Live InTrade()
+        {
+            var s = new Live();
+            s.State.Next = State();
+            s.Morning();
+            s.Bars(Et(9, 45), Et(9, 50), 5009, 5010);
+            s.E.OnEntryFilled(s.Enter.TradeUuid, Direction.Long, 5010, Et(9, 50), SessionFilter.EtToUtc(Et(9, 50)), 0.62);
+            Assert.Equal(BotState.InPosition, s.E.State);
+            return s;
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Trade_abierto_al_cambiar_de_dia_pide_un_cierre_y_queda_bloqueado(bool manual)
+        {
+            Live s = InTrade();
+            if (manual) s.E.OnControl(ControlCommand.Lock);
+            else Assert.Equal(1, s.E.Position);
+            s.Cmds.Clear();
+            s.Clock(Et(24, 0, 1));
+            s.Clock(Et(24, 0, 2));
+            Assert.Equal(manual ? 0 : 1, s.Cmds.Count(c => c.Kind == EngineCommandKind.Exit)); // con LOCK ya estaba pedido
+            Assert.Equal(StateReason.OrderRejected, s.E.Reason);
+            s.E.OnControl(ControlCommand.Resume);
+            Assert.Equal(BotState.Locked, s.E.State);
+
+            DateTime t = Et(24, 0, 3);
+            s.E.OnExitOrderFailed("rechazo", t, true);
+            Assert.Equal(EngineCommandKind.Exit, Assert.Single(s.E.OnTick(5009, t.AddSeconds(2), 500)).Kind);
+        }
+
+        [Fact]
+        public void Equity_ilegible_con_la_entrada_en_vuelo_no_cierra_el_trade()
+        {
+            var s = new Live();
+            s.State.Next = State();
+            s.Morning();
+            s.Bars(Et(9, 45), Et(9, 50), 5009, 5010);
+            Assert.True(s.E.HasPendingEntry);
+            s.Equity = double.NaN;
+            s.Clock(Et(9, 50, 3));
+            Assert.Empty(s.E.OnEntryFilled(s.Enter.TradeUuid, Direction.Long, 5010, Et(9, 50), SessionFilter.EtToUtc(Et(9, 50)), 0.62));
+            Assert.Equal(BotState.InPosition, s.E.State);
+        }
+
+        [Fact]
+        public void Fill_tardio_conserva_su_senal_y_uno_ajeno_no_escribe_trade()
+        {
+            var s = new Live();
+            s.State.Next = State();
+            s.Morning();
+            s.Bars(Et(9, 45), Et(9, 50), 5009, 5010);
+            Guid id = s.Enter.TradeUuid;
+            s.E.OnEntryCancelled(id);
+            DateTime utc = SessionFilter.EtToUtc(Et(9, 51));
+            s.E.OnEntryFilled(id, Direction.Long, 5010, Et(9, 51), utc, 0.62);
+            Assert.Equal(StateReason.OrderRejected, s.E.Reason);
+            s.E.OnExitFilled(5009, Et(9, 52), utc.AddMinutes(1), 0.62, ExitSource.Engine);
+            Assert.Equal(s.Bus.Signals.Single().SignalId, s.Bus.Trades.Single().SignalId);
+
+            s.E.OnEntryFilled(Guid.NewGuid(), Direction.Long, 5010, Et(9, 53), utc.AddMinutes(2), 0.62);
+            s.E.OnExitFilled(5009, Et(9, 54), utc.AddMinutes(3), 0.62, ExitSource.Engine);
+            Assert.Single(s.Bus.Trades);
+            Assert.Equal(2 * (-5 - 1.24), s.E.DailyPnlUsd, 6);
         }
 
         [Fact]

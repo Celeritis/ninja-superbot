@@ -51,14 +51,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private TimeZoneInfo _ntZone;
         private RunMode _runMode;
         private Timer _clockTimer;
-        private int _clockQueued;
+        private long _clockQueuedTicks; // 0 = nada encolado
+        private Order _closeOrder;
+        private bool _requireDayState;
         private StartupPosition _startup;
         private bool _startupPositionSeen;
         private DateTime _nextHeartbeatUtc = DateTime.MinValue;
         private DateTime _nextControlUtc = DateTime.MinValue;
         private string _heartbeatKey;
-        private volatile bool _connected = true;
-        private volatile bool _ordersConnected = true;
+        private volatile bool _connected; // false hasta tener evidencia: el equity y la cuenta pueden no ser válidos
         private readonly ConnectionGate _connectionGate = new ConnectionGate();
 
         protected override void OnStateChange()
@@ -116,7 +117,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 _runMode = ResolveRunMode(Account == null ? null : Account.Name);
                 _bus = new BusWriter(BusDirectory, () => DateTime.UtcNow);
                 _control = new ControlReader();
-                _engine = new OrbEngine(BuildSettings(), _bus, LoadDayConfig, new DayStateReader(BusDirectory, _bus),
+                _engine = new OrbEngine(BuildSettings(), _bus, LoadDayConfig, new DayStateReader(BusDirectory, _bus, null),
                                         msg => Log("OrbVwapMes: " + msg, LogLevel.Warning));
                 // En sim/vivo el histórico solo reconstruye el estado del día: sin filas al bus hasta Realtime.
                 _engine.EmitRows = _runMode == RunMode.Backtest;
@@ -130,6 +131,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             else if (State == State.Realtime)
             {
                 NoteStartupPosition();
+                _connected = LinkUp(true);
                 _startup = new StartupPosition(_startupPositionSeen);
                 _engine.OnRealtime(SessionFilter.UtcToEt(DateTime.UtcNow), true);
                 _clockTimer = new Timer(_ => QueueClock(), null, TimeSpan.Zero, TimeSpan.FromSeconds(ClockSeconds));
@@ -165,8 +167,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 // Con datos en vivo la conexión existe aunque NT8 no haya avisado "Connected" después del "Connecting" inicial.
                 if (State == State.Realtime && _connectionGate.MarkConnected())
                 {
-                    _connected = true;
-                    _ordersConnected = true;
+                    _connected = LinkUp(false); // la vela prueba los precios, no el enlace de órdenes
                 }
                 Apply(_engine.OnBar1m(et, utc, Open[0], High[0], Low[0], Close[0], (long)Volume[0], Equity()));
             }
@@ -245,12 +246,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         protected override void OnConnectionStatusUpdate(ConnectionStatusEventArgs connectionStatusUpdate)
         {
-            if (_engine == null || State != State.Realtime) return;
+            if (_engine == null) return;
             ConnectionStatus st = connectionStatusUpdate.Status;
             ConnectionStatus price = connectionStatusUpdate.PriceStatus;
             bool ok = st == ConnectionStatus.Connected && price == ConnectionStatus.Connected;
             _connected = ok;
-            _ordersConnected = st == ConnectionStatus.Connected;
+            if (State != State.Realtime) return;
             if (_connectionGate.ShouldLock(ToLink(st), ToLink(price)))
             {
                 // El motor no es thread-safe: se ejecuta en el hilo de la estrategia.
@@ -271,19 +272,23 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// <summary>Encola un paso del reloj en el hilo de la estrategia, sin acumular pasos si ese hilo está ocupado.</summary>
         private void QueueClock()
         {
-            if (Interlocked.Exchange(ref _clockQueued, 1) == 1) return;
+            long now = DateTime.UtcNow.Ticks;
+            long queued = Interlocked.Read(ref _clockQueuedTicks);
+            // Pasados 10 s se vuelve a encolar: si NT8 descartó el evento, el reloj no puede quedar muerto.
+            if (queued != 0 && Math.Abs(now - queued) < TimeSpan.TicksPerSecond * HeartbeatSeconds) return;
+            Interlocked.Exchange(ref _clockQueuedTicks, now);
             try
             {
                 TriggerCustomEvent(o =>
                 {
-                    Interlocked.Exchange(ref _clockQueued, 0);
+                    Interlocked.Exchange(ref _clockQueuedTicks, 0);
                     OnClock();
                 }, null);
             }
             catch (Exception ex)
             {
                 // Hilo del temporizador: una excepción sin capturar cierra NinjaTrader.
-                Interlocked.Exchange(ref _clockQueued, 0);
+                Interlocked.Exchange(ref _clockQueuedTicks, 0);
                 Log("OrbVwapMes: reloj: " + ex.GetType().Name, LogLevel.Warning);
             }
         }
@@ -294,8 +299,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             DateTime nowUtc = DateTime.UtcNow;
 
             // Primero el día de sesión: el heartbeat de las 00:00 ET no puede llevar un bloqueo vencido (docs/02 §1).
-            Apply(_engine.OnClock(SessionFilter.UtcToEt(nowUtc), nowUtc,
-                                  Position.MarketPosition == MarketPosition.Flat ? Equity() : double.NaN));
+            Apply(_engine.OnClock(SessionFilter.UtcToEt(nowUtc), nowUtc, Equity()));
             StepStartup(nowUtc);
             if (nowUtc >= _nextControlUtc || nowUtc < _nextControlUtc.AddSeconds(-HeartbeatSeconds))
             {
@@ -322,6 +326,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private void WriteHeartbeat(DateTime nowUtc, bool onlyIfChanged)
         {
             if (_engine == null || State != State.Realtime) return;
+            // Un evento justo después de las 00:00 ET no sella el estado de ayer con la fecha de hoy: lo hace OnClock.
+            if (_requireDayState && SessionFilter.UtcToEt(nowUtc).Date != _engine.SessionDateEt) return;
             string key = _engine.State + "|" + _engine.Reason + "|" + _engine.Detail;
             bool due = nowUtc >= _nextHeartbeatUtc || nowUtc < _nextHeartbeatUtc.AddSeconds(-HeartbeatSeconds);
             if (key == _heartbeatKey && (onlyIfChanged || !due)) return;
@@ -361,12 +367,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             ReadAccountPosition(out position, out avgPx);
             StartupEvent e = _startup.Step(nowUtc, new AccountSnapshot
             {
-                OrdersConnected = _ordersConnected, Position = position,
+                OrdersConnected = LinkUp(false), Position = position,
                 ActiveOrders = others.Count, ActiveCloseOrders = closes.Count
             });
             switch (e.Kind)
             {
                 case StartupEventKind.PositionFound: _engine.OnStartupPositionFound(); break;
+                case StartupEventKind.OrdersFound: _engine.OnStartupOrdersFound(); break;
                 case StartupEventKind.AccountFlat: _engine.OnStartupFlat(); break;
                 case StartupEventKind.CancelOrders: Account.Cancel(others); break;
                 case StartupEventKind.ClosePosition: SubmitAccountClose(e.Position); break;
@@ -377,10 +384,26 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// <summary>Cierre a mercado por la cuenta: la posición no es de la estrategia y ExitLong/ExitShort no la ven.</summary>
         private void SubmitAccountClose(int position)
         {
-            Order close = Account.CreateOrder(Instrument, position > 0 ? OrderAction.Sell : OrderAction.BuyToCover,
+            _closeOrder = Account.CreateOrder(Instrument, position > 0 ? OrderAction.Sell : OrderAction.BuyToCover,
                                               OrderType.Market, OrderEntry.Automated, TimeInForce.Day, Math.Abs(position),
                                               0, 0, string.Empty, SafeCloseName, Core.Globals.MaxDate, null);
-            Account.Submit(new[] { close });
+            Account.Submit(new[] { _closeOrder });
+        }
+
+        /// <summary>
+        /// Enlace de la cuenta consultado en la conexión, no deducido de eventos: puede haber caído antes de Realtime.
+        /// </summary>
+        private bool LinkUp(bool withPrices)
+        {
+            Connection c = Account == null ? null : Account.Connection;
+            return c != null && c.Status == ConnectionStatus.Connected &&
+                   (!withPrices || c.PriceStatus == ConnectionStatus.Connected);
+        }
+
+        /// <summary>Unknown es terminal para NT8, pero no confirma que la orden haya muerto (docs/02 §7.1).</summary>
+        private static bool IsActive(Order o)
+        {
+            return o.OrderState == OrderState.Unknown || !Order.IsTerminalState(o.OrderState);
         }
 
         /// <summary>Posición real de la cuenta en el instrumento (con signo), no la de la estrategia.</summary>
@@ -410,11 +433,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             {
                 foreach (Order o in Account.Orders)
                 {
-                    if (o.Instrument.FullName != Instrument.FullName || Order.IsTerminalState(o.OrderState)) continue;
+                    if (o.Instrument.FullName != Instrument.FullName || !IsActive(o)) continue;
                     if (o.Name == SafeCloseName) closes.Add(o);
                     else others.Add(o);
                 }
             }
+            // Recién enviada, puede no figurar todavía en la cuenta.
+            if (_closeOrder != null && IsActive(_closeOrder) && !closes.Contains(_closeOrder)) closes.Add(_closeOrder);
         }
 
         // ------------------------------------------------------------------ comandos del motor
@@ -493,6 +518,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 paramError = "La serie primaria debe ser de 5 minutos.";
             if (ORMinutes % 5 != 0) paramError = "ORMinutes debe ser múltiplo de 5.";
 
+            _requireDayState = _runMode != RunMode.Backtest && !IsPlayback(Account == null ? null : Account.Name);
             return new EngineSettings
             {
                 Params = p,
@@ -503,7 +529,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 ParamError = paramError,
                 Instrument = BusInstrumentName(),
                 RunMode = _runMode,
-                RequireDayState = _runMode != RunMode.Backtest && !IsPlayback(Account == null ? null : Account.Name),
+                RequireDayState = _requireDayState,
                 StrategyVersion = StrategyVersionValue
             };
         }
@@ -529,16 +555,24 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// </summary>
         private double Equity()
         {
-            double unrealized = Position.MarketPosition == MarketPosition.Flat
-                ? 0
-                : Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency,
-                                                   BarsInProgress == TickBip ? Closes[TickBip][0] : Closes[1][0]);
+            double price = BarsInProgress == TickBip ? Closes[TickBip][0] : CurrentBars[1] < 0 ? double.NaN : Closes[1][0];
             if (_runMode == RunMode.Backtest)
-                return BacktestAccountUsd + SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit + unrealized;
+            {
+                double open = Position.MarketPosition == MarketPosition.Flat
+                    ? 0
+                    : Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, price);
+                return BacktestAccountUsd + SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit + open;
+            }
             if (!_connected) return double.NaN;
             double cash = Account.Get(AccountItem.CashValue, Currency.UsDollar);
-            // Un efectivo ≤ 0 es una cuenta sin datos: sumarle el no realizado daría un equity falso.
-            return cash > 0 ? cash + unrealized : double.NaN;
+            if (!(cash > 0)) return double.NaN; // cuenta sin datos: sumarle el no realizado daría un equity falso
+            // No realizado de la posición de la CUENTA, no de la estrategia: si el efectivo ya descontó un stop que la
+            // estrategia todavía no procesó, la pérdida se contaría dos veces.
+            int position;
+            double avgPx;
+            ReadAccountPosition(out position, out avgPx);
+            if (position == 0) return cash;
+            return avgPx > 0 ? cash + (price - avgPx) * position * Instrument.MasterInstrument.PointValue : double.NaN;
         }
 
         private DateTime ToEt(DateTime ntTime)

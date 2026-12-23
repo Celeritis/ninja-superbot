@@ -88,7 +88,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         void Restart();
 
         /// <summary>Un intento, sin bloquear. Nunca lanza.</summary>
-        DayStateResult Poll(DateTime sessionDateEt, DateTime nowUtc);
+        DayStateResult Poll(DateTime sessionDateEt);
     }
 
     /// <summary>
@@ -123,14 +123,17 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         private readonly string _dir;
         private readonly IBusWriter _bus;
+        private readonly Func<DateTime> _utcNow;
         private DateTime? _drainedUtc;
 
-        public DayStateReader(string busDirectory, IBusWriter bus)
+        /// <param name="utcNow">Reloj UTC (inyectable para tests); null ⇒ DateTime.UtcNow.</param>
+        public DayStateReader(string busDirectory, IBusWriter bus, Func<DateTime> utcNow)
         {
             if (string.IsNullOrWhiteSpace(busDirectory)) throw new ArgumentException("busDirectory vacío.", "busDirectory");
             if (bus == null) throw new ArgumentNullException("bus");
             _dir = busDirectory;
             _bus = bus;
+            _utcNow = utcNow ?? (() => DateTime.UtcNow);
         }
 
         public void Restart()
@@ -138,11 +141,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _drainedUtc = null;
         }
 
-        public DayStateResult Poll(DateTime sessionDateEt, DateTime nowUtc)
+        public DayStateResult Poll(DateTime sessionDateEt)
         {
             try
             {
-                return PollCore(sessionDateEt, nowUtc);
+                return PollCore(sessionDateEt);
             }
             catch (Exception ex)
             {
@@ -151,7 +154,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             }
         }
 
-        private DayStateResult PollCore(DateTime sessionDateEt, DateTime nowUtc)
+        private DayStateResult PollCore(DateTime sessionDateEt)
         {
             if (!Directory.Exists(_dir))
                 return DayStateResult.Invalid("el directorio del bus no existe.");
@@ -167,7 +170,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 _drainedUtc = null;
                 return DayStateResult.Waiting("lotes sin archivar por el core.");
             }
-            if (!_drainedUtc.HasValue) _drainedUtc = nowUtc;
+            // La hora se toma después de ver el bus vacío. Si el reloj retrocedió, la marca vieja frenaría la lectura.
+            DateTime nowUtc = _utcNow();
+            if (!_drainedUtc.HasValue || nowUtc < _drainedUtc.Value) _drainedUtc = nowUtc;
 
             string text;
             bool notFound;
