@@ -611,7 +611,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _barsRequest = new BarsRequest(Instrument, Math.Max(10, minutes))
             {
                 BarsPeriod = new BarsPeriod { BarsPeriodType = BarsPeriodType.Minute, Value = 1 },
-                TradingHours = BarsArray[1].TradingHours
+                TradingHours = BarsArray[1].TradingHours,
+                MergePolicy = MergePolicy.DoNotMerge // van a bars_1m con el nombre de este contrato
             };
             _barsRequest.Request((req, code, message) =>
             {

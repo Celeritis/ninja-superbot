@@ -53,6 +53,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             public bool ExitLeavesNoTrace;
             public EngineCommand Entry;
             public int BarRequests;
+            public DateTime LastRequestFrom;
+            public Func<DateTime, bool> Closed = t => false; // feriados y fines de semana
             private readonly SortedDictionary<DateTime, EtBar> _market = new SortedDictionary<DateTime, EtBar>();
             private EtBar _forming;
             private bool _hasForming;
@@ -74,7 +76,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
                 Price = t => t <= Et(9, 45) ? 5000.5 + 8 * Math.Max(0, (t - Et(9, 30)).TotalSeconds) / 900 : 5008;
             }
 
-            private void Hist(DateTime et, double h, double l) { E.OnBar1m(et, Utc(et), 5000, h, l, 5000, 100, 500); }
+            private void Hist(DateTime et, double h, double l)
+            {
+                _market[et] = new EtBar(et, 5000, h, l, 5000, 100);
+                E.OnBar1m(et, Utc(et), 5000, h, l, 5000, 100, 500);
+            }
 
             public static DateTime Utc(DateTime et) { return SessionFilter.EtToUtc(et); }
 
@@ -247,7 +253,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             public bool IsTradingMinute(DateTime closeEt)
             {
                 TimeSpan t = closeEt.TimeOfDay;
-                return t <= new TimeSpan(17, 0, 0) || t > new TimeSpan(18, 0, 0);
+                return !Closed(closeEt) && (t <= new TimeSpan(17, 0, 0) || t > new TimeSpan(18, 0, 0));
             }
             public void CancelOrders()
             {
@@ -269,6 +275,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             public void RequestBars(DateTime fromEt, DateTime requestUtc)
             {
                 BarRequests++;
+                LastRequestFrom = fromEt;
                 if (!FeedAnswers) { R.OnBars(requestUtc, null, "sin datos"); return; }
                 var bars = _market.Values.Where(b => b.CloseEt > fromEt).ToList();
                 if (_hasForming && Now.Second != 0) bars.Add(_forming); // el proveedor incluye la vela en formación
@@ -390,8 +397,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         public void Al_arrancar_se_reenvian_la_sesion_en_curso_y_la_anterior_una_sola_vez()
         {
             var w = new World();
-            w.E.OnRealtime(w.Now, false); // idempotente: World ya lo llamó
+            Assert.True(w.E.ResendOnStart);
             w.To(Et(9, 46));
+            Assert.False(w.E.ResendOnStart);
+            Assert.Equal(Day.AddDays(-2).AddHours(18), w.LastRequestFrom); // sesión del lunes
+            Assert.Single(w.Logs, m => m.Contains("velas RTH de la sesión anterior"));
             DateTime[] sent = w.Bus.Bars.Select(b => b.StartUtc).ToArray();
             Assert.Equal(sent.Distinct().Count(), sent.Length);
             Assert.Equal(sent.OrderBy(t => t), sent);
@@ -409,27 +419,42 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
-        public void El_lunes_la_sesion_anterior_es_la_del_viernes_y_no_va_ninguna_mas_vieja()
+        public void El_pedido_de_arranque_saltea_los_dias_sin_mercado()
         {
-            DateTime monday = new DateTime(2027, 1, 11);
+            var w = new World();
+            // El martes 12, como si domingo y lunes hubieran sido feriado: la sesión anterior es la del viernes 8.
+            w.Closed = t => t > Day.AddDays(-4).AddHours(17) && t <= Day.AddDays(-1).AddHours(18);
+            w.To(Et(9, 46));
+            Assert.Equal(new DateTime(2027, 1, 7, 18, 0, 0), w.LastRequestFrom);
+            w.Prices = LinkState.Down;
+            w.To(Et(9, 47));
+            w.Prices = LinkState.Connected;
+            w.To(Et(9, 50));
+            Assert.Equal(Et(9, 30), w.LastRequestFrom); // los cortes siguientes piden solo el día
+        }
+
+        [Fact]
+        public void El_reenvio_de_arranque_usa_solo_lo_que_devuelve_el_proveedor()
+        {
+            // El histórico del gráfico puede traer el contrato anterior cerca del vencimiento.
             var bus = new FakeBus();
             var s = new EngineSettings { RequireDayState = true, RunMode = RunMode.Sim };
             var e = new OrbEngine(s, bus, d => DayConfigReader.Parse("{}", d), new ReadyState(), m => { })
                 { EmitRows = false, AllowEntries = false };
-            DateTime[] closes =
-            {
-                monday.AddDays(-4).AddHours(17),                // jueves: no va
-                monday.AddDays(-4).AddHours(18).AddMinutes(1),  // jueves 18:01 = sesión del viernes
-                monday.AddDays(-3).AddHours(16),                // viernes
-                monday.AddDays(-1).AddHours(18).AddMinutes(1),  // domingo 18:01 = sesión del lunes
-                monday.AddHours(8)
-            };
-            foreach (DateTime c in closes) e.OnBar1m(c, World.Utc(c), 5000, 5001, 4999, 5000, 10, 500);
-            e.OnRealtime(monday.AddHours(8).AddSeconds(30), false);
+            DateTime yesterday = Day.AddDays(-1).AddHours(10);
+            e.OnBar1m(yesterday, World.Utc(yesterday), 5000, 5001, 4999, 5000, 10, 500);
+            e.OnBar1m(yesterday.AddMinutes(1), World.Utc(yesterday.AddMinutes(1)), 5000, 5001, 4999, 5000, 10, 500);
+            e.OnRealtime(Et(8, 0), false);
             e.OnLinkCut();
-            DateTime now = monday.AddHours(8).AddMinutes(1).AddSeconds(5);
-            e.OnBarsRecovered(new EtBar[0], monday.AddHours(8).AddSeconds(30), monday.AddHours(8).AddSeconds(30), now);
-            Assert.Equal(closes.Skip(1).Select(c => World.Utc(c.AddMinutes(-1))), bus.Bars.Select(b => b.StartUtc));
+            e.SuspendBars();
+            var bars = new[]
+            {
+                new EtBar(yesterday, 5050, 5051, 5049, 5050, 3), new EtBar(Et(8, 1), 5050, 5051, 5049, 5050, 3),
+                new EtBar(Et(8, 2), 5050, 5051, 5049, 5050, 3) // en formación
+            };
+            e.OnBarsRecovered(bars, Et(8, 0), Et(8, 0), Et(8, 1, 5));
+            Assert.Equal(new[] { World.Utc(yesterday.AddMinutes(-1)), World.Utc(Et(8, 0)) }, bus.Bars.Select(b => b.StartUtc));
+            Assert.Equal(5050, bus.Bars[0].C);
         }
 
         [Fact]

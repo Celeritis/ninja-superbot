@@ -308,6 +308,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             }
         }
 
+        /// <summary>
+        /// Las próximas velas recuperadas son las primeras desde el arranque: se reenvían todas las recibidas, que deben
+        /// abarcar la sesión en curso y la anterior (docs/02 §7.1).
+        /// </summary>
+        public bool ResendOnStart { get { return _resendOnStart; } }
+
         // ------------------------------------------------------------------ reloj (sim/vivo)
 
         /// <summary>
@@ -696,14 +702,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (gapStartEt.TimeOfDay >= _p.LastEntryEt) _barsLostAtFlat = false;
             _recoveredToEt = requestEt;
 
-            // Tras arrancar, el core puede tener huecos de cuando la estrategia no corría: va todo en un lote.
-            IList<EtBar> send = _resendOnStart ? CurrentAndPreviousSession() : fresh;
+            // Tras arrancar, el core puede tener huecos de cuando la estrategia no corría: va todo en un lote. Solo lo que
+            // devolvió el proveedor: el histórico del gráfico puede traer velas del contrato anterior.
+            var send = new SortedDictionary<DateTime, EtBar>();
+            if (_resendOnStart)
+                foreach (EtBar b in bars) if (b.CloseEt <= requestEt) send[b.CloseEt] = b;
             _resendOnStart = false;
-            for (int i = 0; i < send.Count; i++)
-            {
-                EtBar b = send[i];
+            for (int i = 0; i < fresh.Count; i++) send[fresh[i].CloseEt] = fresh[i];
+            foreach (EtBar b in send.Values)
                 EmitBar(SessionFilter.EtToUtc(b.CloseEt), b.Open, b.High, b.Low, b.Close, b.Volume);
-            }
             for (int i = 0; i < fresh.Count; i++)
             {
                 EtBar b = fresh[i];
@@ -712,27 +719,6 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             }
             Rebuild();
             if (EmitRows) Report(_bus.Flush());
-        }
-
-        /// <summary>Velas de la sesión de CME (18:00–17:00 ET) de la última vela y de la anterior con velas.</summary>
-        private List<EtBar> CurrentAndPreviousSession()
-        {
-            var result = new List<EtBar>();
-            var bars = new List<EtBar>(_history.Values);
-            DateTime session = DateTime.MaxValue;
-            int sessions = 0;
-            for (int i = bars.Count - 1; i >= 0; i--)
-            {
-                DateTime own = bars[i].CloseEt.AddHours(6).AddTicks(-1).Date; // la vela que cierra 18:00 es de la que termina
-                if (own != session)
-                {
-                    if (++sessions > 2) break;
-                    session = own;
-                }
-                result.Add(bars[i]);
-            }
-            result.Reverse();
-            return result;
         }
 
         private void Rebuild()

@@ -601,7 +601,40 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _nextBarsUtc = nowUtc + LinkLimits.BarsRetry;
             DateTime gapEt = SessionFilter.UtcToEt(_guard.GapStartUtc);
             DateTime openEt = SessionFilter.UtcToEt(nowUtc).Date + SessionFilter.RthOpenEt;
-            _host.RequestBars(FloorMinute(gapEt < openEt ? gapEt : openEt), nowUtc);
+            DateTime fromEt = FloorMinute(gapEt < openEt ? gapEt : openEt);
+            if (_engine.ResendOnStart)
+            {
+                DateTime startEt = PreviousSessionStart(SessionFilter.UtcToEt(nowUtc));
+                if (startEt < fromEt) fromEt = startEt;
+            }
+            _host.RequestBars(fromEt, nowUtc);
+        }
+
+        /// <summary>
+        /// Inicio (18:00 ET) de la sesión de CME anterior a la que está en curso, sin contar días sin mercado.
+        /// </summary>
+        private DateTime PreviousSessionStart(DateTime nowEt)
+        {
+            DateTime day = nowEt.AddHours(6).Date; // desde las 18:00 rige la sesión del día siguiente
+            int found = 0;
+            for (int i = 0; i < 10; i++, day = day.AddDays(-1))
+                if (_host.IsTradingMinute(day.AddHours(12)) && ++found == 2) break; // también abre al mediodía con cierre temprano
+            return day.AddHours(-6);
+        }
+
+        /// <summary>De la sesión anterior no se exige nada para operar, pero un hueco en la base no puede pasar en silencio.</summary>
+        private void LogMissingBefore(IList<EtBar> bars, DateTime requestEt)
+        {
+            var have = new HashSet<DateTime>();
+            foreach (EtBar b in bars) have.Add(b.CloseEt);
+            int missing = 0;
+            for (DateTime day = PreviousSessionStart(requestEt).AddHours(6); day < requestEt.Date; day = day.AddDays(1))
+                for (DateTime t = day + SessionFilter.RthOpenEt; t < day + PreMarketLevels.RthCloseEt; )
+                {
+                    t = t.AddMinutes(1);
+                    if (!have.Contains(t) && _host.IsTradingMinute(t)) missing++;
+                }
+            if (missing > 0) _host.Log("Enlace: faltan " + missing + " velas RTH de la sesión anterior en el reenvío de arranque.");
         }
 
         /// <summary>Respuesta de <see cref="IRecoveryHost.RequestBars"/>; <paramref name="bars"/> null si falló.</summary>
@@ -624,6 +657,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 return;
             }
             if (!_guard.BarsPassed(requestUtc)) return;
+            if (_engine.ResendOnStart) LogMissingBefore(r.Bars, requestEt);
             _engine.OnBarsRecovered(r.Bars, gapEt, backEt, requestEt);
             _host.Log("Enlace: velas recuperadas hasta las " + requestEt.ToString("HH:mm") + " ET.");
         }

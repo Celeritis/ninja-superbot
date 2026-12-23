@@ -314,6 +314,19 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
+        public void Tras_el_corte_inicial_la_primera_caida_no_suma()
+        {
+            var s = new Sim(Ten);
+            s.Run(17);
+            s.G.AccountPassed();
+            Assert.True(s.G.AccountVerified);
+            s.Orders = LinkState.Down;
+            s.Run(3);
+            Assert.Equal(CutCause.Orders, s.G.Cause);
+            Assert.Equal(0, s.G.CutsToday);
+        }
+
+        [Fact]
         public void Tras_feed_mudo_la_primera_caida_no_suma_y_la_siguiente_si()
         {
             Sim s = Sim.Ok();
