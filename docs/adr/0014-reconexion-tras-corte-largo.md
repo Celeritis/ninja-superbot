@@ -1,6 +1,6 @@
 # 0014 · Reconexión tras un corte largo
 
-**Estado:** Propuesto · **Fecha:** 2026-12-23
+**Estado:** Propuesto · **Fecha:** 2026-12-23 · Modifica las decisiones 1 y 4 del ADR 0011
 
 ## Contexto
 Pruebas del ADR 0011 en la VM (Sim101, datos en vivo, NT8 8.1.9.3), con una regla de firewall solo para NinjaTrader:
@@ -22,9 +22,10 @@ No se encontró un ajuste de NT8 para alargar los reintentos. `Connection.Connec
 ## Decisión
 La regla completa está en `docs/03` §4.1 y `docs/02` §7.1.
 - **Reconecta** un AddOn (`SuperBotLink`); **reactiva** el RPA por UI y comprueba el heartbeat (elegido por René, 23/12/2026).
-- `link.json` lleva el estado del enlace y la posición real de la cuenta: con la estrategia deshabilitada no hay heartbeat que los informe. Es un cambio de contrato (v1.4.0): `bus_schema/` se modifica en su propio PR, una vez aprobado este.
+- `link.json` lleva el estado del enlace y la posición y las órdenes reales de la cuenta: con la estrategia deshabilitada no hay heartbeat que los informe. Es un cambio de contrato (v1.4.0): `bus_schema/` se modifica en su propio PR, una vez aprobado este.
 - Precios y órdenes del mismo incidente cuentan como un corte. El tope sigue en 3.
-- Tras cada arranque se reenvían las velas de la sesión.
+- Tras cada arranque se reenvían las velas de la sesión en curso y de la anterior.
+- El RPA no reactiva a ciegas: ni tras un FLATTEN, ni con un segundo `Panic` en la ventana de entrada, ni si la estrategia se detuvo por otra causa.
 
 ## Alternativas consideradas
 | Alternativa | Pros | Contras |
@@ -34,12 +35,14 @@ La regla completa está en `docs/03` §4.1 y `docs/02` §7.1.
 | Reiniciar NT8 | Estado limpio | Tarda más, pide iniciar sesión y apaga el modo de simulación global |
 
 ## Consecuencias
-- (+) Un corte de cualquier duración se recupera sin intervención, si la sesión de NT8 sigue vigente.
-- (−) Hasta que exista el RPA (F1b) la reactivación es manual. **Sin esto no se opera en vivo.**
+- (+) Un corte sin posición, de cualquier duración, se recupera sin intervención si la sesión de NT8 sigue vigente.
+- (−) Hasta que exista el RPA (F1b) la reactivación es manual. El gate de F1b lo exige.
 - (−) Con posición y un corte largo, solo protege el stop del bróker. En simulación no hay ninguno.
-- (−) La estrategia reactivada arranca con el conteo de cortes en cero; lo acota el tope de 3 reactivaciones por día.
+- (−) La estrategia reactivada arranca con el conteo de cortes en cero; en la ventana de entrada se admite una sola reactivación, así que el máximo real pasa de 2 a 4 cortes sin bloquear.
 
 ## Por comprobar
+- **Bloquea F4:** que el stop y el target sigan activos en el bróker después de que el `Panic` deshabilite la estrategia y después de reconectar, y con qué valor de la opción de NT8 que cancela órdenes al deshabilitar.
+- Si `FLATTENEVERYTHING` deshabilita estrategias.
 - El tiempo hasta el `Panic` cuando la red no responde en lugar de rechazar (failover del router).
 - Que la sesión de NT8 permita reconectar después de su renovación horaria.
 - Que cerrar el aviso de error no sea necesario para que `Connect` funcione.

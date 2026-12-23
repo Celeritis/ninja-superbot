@@ -16,7 +16,7 @@
 |---|---|---|
 | **F1c** | Migraciones SQL + core Go con ingesta | Reprocesar el mismo `bus/` 2 veces ⇒ 0 duplicados |
 | F1a | Estrategia + BusIO en Playback | Heartbeat cada 10 s y lectura de `day_config` |
-| F1b | RPA básico: scheduler, watchdog, ATI, Telegram | FLATTEN por ATI en sim ante heartbeat caído |
+| F1b | RPA básico: scheduler, watchdog, ATI, Telegram | FLATTEN por ATI en sim ante heartbeat caído; corte de 180 s en sim, sin y con posición: reconexión sin intervención, sin posición inversa ni órdenes huérfanas, y reactivación cuando `docs/03` §4.1 la permite |
 | F1d | Dashboard vistas 1–3 | Playback visible de punta a punta |
 | F2 | Backtest (MES desde 2019 si hay ticks) + validación | **Todos** los gates E1–E9 de §2 |
 | F2-K | Viabilidad de capital | Gates K1–K2 de §3 con el capital disponible |

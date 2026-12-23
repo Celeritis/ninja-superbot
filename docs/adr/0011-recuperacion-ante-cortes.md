@@ -1,6 +1,6 @@
 # 0011 · Recuperación ante cortes
 
-**Estado:** Aceptado · **Fecha:** 2026-12-22
+**Estado:** Aceptado; decisiones 1 y 4 modificadas por el ADR 0014 (propuesto) · **Fecha:** 2026-12-22
 
 ## Contexto
 Cualquier estado no conectado, tras la primera conexión, bloquea el día ET sin mirar hora, duración ni posición. Con posición abierta, el cierre se envía durante el corte: si el stop se ejecuta en el bróker, ese cierre puede abrir una posición inversa. Con `ConnectionLossHandling.KeepRunning` NT8 [sigue como si no hubiera habido corte](https://docs.ninjatrader.com/ninjascript/connectionlosshandling), sin que se validen los huecos de velas.
