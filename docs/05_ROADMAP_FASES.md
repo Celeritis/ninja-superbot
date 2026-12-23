@@ -1,4 +1,6 @@
-# 05 · Roadmap y gates — v0.2.1
+# 05 · Roadmap y gates — v0.2.2
+
+> **Cambios v0.2.2 (22/12/2026):** E1–E8 se corren sin límites en USD (`docs/02` §7.2, `docs/adr/0012`); umbrales sin cambios, pero la muestra evaluada incluye trades que la cuenta de USD 500 no operaría.
 
 > **Cambios v0.2.1 (21/12/2026):** el registro de intentos (§5) va a la tabla `backtest_runs` (`docs/adr/0004`); sin cambios en gates ni umbrales.
 
@@ -25,6 +27,7 @@ Precondiciones del backtest (si no se cumplen, el resultado no es evaluable):
 - MES 2–3 años, roll por fecha, costos reales (comisión + fees del plan vigente) y slippage 1 tick por lado en entradas a mercado y stops.
 - **Tick Replay o serie de 1 tick** para resolver stop/target/BE/time stop. Prohibido resolver salidas sobre velas de 1 min cuando stop y target caen en la misma vela.
 - Ventanas de noticias por día desde el CSV histórico de `econ_events` (no la lista de hoy). Días `NO_TRADE` excluidos igual que en vivo.
+- Límites de RiskGuard en USD sin efecto (`docs/02` §7.2): el edge se mide en R. El informe suma, sin ser gate, los resultados con los límites de vivo.
 - Variante y parámetros **congelados antes** de mirar el OOS; cada corrida registrada (ver §5).
 
 | # | Métrica | Umbral |
@@ -52,6 +55,7 @@ Se evalúan **solo si F2 pasa**. Monte Carlo por **bootstrap con reposición** (
 Lectura:
 - F2 pasa y F2-K falla ⇒ **la estrategia tiene edge pero el capital no alcanza**. No se pasa a F4 con $500. Opciones: aumentar capital hasta cumplir K1–K2, o seguir en sim. **Nunca** achicar el stop, cambiar parámetros ni subir el riesgo para pasar K1–K2.
 - Capital requerido de referencia: `floor + DD_P95(bootstrap)`; documentarlo en el informe de F2.
+- Nota (22/12/2026): con `docs/02` v0.9 la R operable pasa a USD 30–45, así que la racha de la nota siguiente cuesta entre USD 310 y 445.
 - Nota (14/12/2026): con R de $15–30, ~$4 de fricción y winrate ~40%, la racha esperada más larga en ~300 trades es ~9 trades (≈ $230). Es probable que K1–K2 fallen con $500 aunque F2 pase.
 
 ## 4. Gates operativos (F3)
