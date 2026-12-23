@@ -1,4 +1,6 @@
-# 02 · Estrategia ORB + VWAP — Especificación v0.9.1
+# 02 · Estrategia ORB + VWAP — Especificación v0.9.2
+
+> **Cambios v0.9.2:** precios y órdenes que caen en el mismo incidente cuentan como un solo corte, y al arrancar se reenvían las velas de la sesión (§7.1). Si NT8 cierra la conexión y deshabilita la estrategia, la reactiva el RPA (`docs/03` §4.1). **Pendiente de implementar** en `nt8/`. Ver `docs/adr/0014`.
 
 > **Cambios v0.9.1:** se define la salida `VwapTrail` (§6) y se agregan `BreakEvenOn` y `TimeStopOn` (§9) para las pruebas de F2 (`docs/05` §2.1). Los valores para sim/vivo no cambian. Ver `docs/adr/0013`.
 
@@ -125,7 +127,7 @@ CORTE ⇄ VERIFICANDO → OK → CORTE
 
 Los pasos 1 y 2 dependen solo del enlace de **órdenes** y empiezan a los 15 s de que esté estable, aunque no haya precios. Volver a `OK` exige los tres pasos y 15 s seguidos con órdenes y precios `Connected`, el temporizador corriendo y, entre 09:30 y 16:00 ET, al menos un tick posterior al inicio del corte. Una excepción: con un trade retomado, la gestión del trade no espera a las velas, que solo condicionan nuevas entradas.
 
-**Plazo de los pasos 1 y 2:** 60 s contados desde la primera vez que vuelve el enlace de órdenes. No se reinicia si vuelve a caer antes de completarlos: es el mismo corte. Se cumple al completar los pasos 1 y 2; si el enlace de órdenes cae después, antes de volver a `OK`, es un corte nuevo, con plazo nuevo, y suma al conteo. Vencido con posición o con una entrada sin confirmar en el motor ⇒ `LOCKED` (`DISCONNECTED`) aunque no haya enlace, y se cierra lo que haya en la cuenta en cuanto vuelva el de órdenes. Vencido con el motor plano y sin entradas pendientes no bloquea si la cuenta también está plana y sin órdenes: sigue sin operar y verificando.
+**Plazo de los pasos 1 y 2:** 60 s contados desde la primera vez que vuelve el enlace de órdenes. No se reinicia si vuelve a caer antes de completarlos: es el mismo corte. Se cumple al completar los pasos 1 y 2; si el enlace de órdenes cae después, antes de volver a `OK`, es un corte nuevo, con plazo nuevo. Suma al conteo solo si órdenes y precios habían vuelto a estar `Connected` a la vez desde el inicio del corte anterior: al perder la red, NT8 informa primero la caída de precios y ~2 s después la de órdenes, y eso es un solo corte. Vencido con posición o con una entrada sin confirmar en el motor ⇒ `LOCKED` (`DISCONNECTED`) aunque no haya enlace, y se cierra lo que haya en la cuenta en cuanto vuelva el de órdenes. Vencido con el motor plano y sin entradas pendientes no bloquea si la cuenta también está plana y sin órdenes: sigue sin operar y verificando.
 
 **Corte solo de datos** (precios caídos o feed mudo, con el enlace de órdenes conectado) **y posición abierta:** los pasos 1 y 2 se repiten en cada ciclo del temporizador. Si coinciden, se mantiene el trade; si no, rige la tabla de abajo. El time stop a los `TimeStopMin` (sin precio, el PnL es desconocido ⇒ salir) y el cierre de `FlatET` corren por reloj.
 
@@ -135,6 +137,7 @@ Los pasos 1 y 2 dependen solo del enlace de **órdenes** y empiezan a los 15 s d
 - Solo generan señal las velas de 5 min que cierran después del rearme: una señal ocurrida durante el corte no se persigue ni se registra.
 - Si un filtro de día falla con los datos corregidos ⇒ `DONE` (`FILTER_FAIL`); con un trade abierto, al quedar plano. El recálculo no cambia stop, target ni R de un trade abierto, ni el cupo, ni revierte un `DONE`.
 - Las velas corregidas se reenvían a `bars_1m` en un lote nuevo.
+- Al terminar la verificación inicial, tras cualquier arranque, se envían a `bars_1m` todas las velas cerradas de la sesión en curso (desde las 18:00 ET). La ingesta es idempotente, así que solo completa las que falten.
 
 **Al terminar los pasos 1 y 2:**
 
@@ -167,8 +170,10 @@ Los pasos 1 y 2 dependen solo del enlace de **órdenes** y empiezan a los 15 s d
 
 **Cuándo termina el día:**
 - Las velas no se completan antes de `LastEntryET` ⇒ `DONE` (`WINDOW_CLOSED`, `state_detail` = "Velas del corte sin recuperar"), sin bloqueo; con un trade abierto, al quedar plano: hasta entonces sigue `IN_POSITION` con toda la gestión de §6 y RiskGuard.
-- Tercer corte iniciado entre 09:30 y `LastEntryET` del mismo día ET ⇒ `LOCKED` (`DISCONNECTED`); con un trade retomado, al quedar plano. El `CORTE` inicial no cuenta y el contador se pierde si NT8 reinicia.
+- Tercer corte contado entre 09:30 y `LastEntryET` del mismo día ET ⇒ `LOCKED` (`DISCONNECTED`); con un trade retomado, al quedar plano. El `CORTE` inicial no cuenta y el contador se pierde si NT8 reinicia.
 - Fuera de esa ventana, un corte sin posición ni órdenes nunca bloquea por su duración.
+
+**Corte largo:** NT8 deja de reintentar (~105 s en la prueba del 23/12/2026), cierra la conexión y deshabilita la estrategia. Desde ahí la estrategia no puede actuar: rige `docs/03` §4.1. Al reactivarla se aplican §1 y §7 como en cualquier arranque.
 
 La recuperación nunca levanta un `LOCKED` ni un `DONE`. Tras un reinicio de NT8 rigen §1 y §7: el estado sale de `day_state.json` y una posición abierta se cierra. Cada corte deja en el log inicio, fin, signo que lo disparó y resultado.
 
