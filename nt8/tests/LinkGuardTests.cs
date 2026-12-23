@@ -252,6 +252,86 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Assert.True(s.G.AccountDeadlineExpired);
         }
 
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void Precios_que_caen_antes_que_ordenes_son_un_solo_corte(int outages)
+        {
+            Sim s = Sim.Ok();
+            for (int i = 0; i < outages; i++)
+            {
+                s.Prices = LinkState.Down;
+                for (int k = 0; k < 2; k++) { s.Run(1); s.G.AccountPassed(); }
+                Assert.True(s.G.AccountVerified); // el enlace de órdenes seguía estable
+                s.Orders = LinkState.Down;
+                s.Run(10);
+                Assert.Equal(CutCause.Orders, s.G.Cause);
+                s.Orders = LinkState.Connected; // órdenes vuelven antes que precios
+                s.Run(6);
+                s.Prices = LinkState.Connected;
+                Assert.True(s.RunToOk() > 0);
+            }
+            Assert.Equal(outages, s.G.CutsToday);
+            Assert.Equal(outages == 3, s.G.CutLimitReached);
+        }
+
+        [Fact]
+        public void Dos_cortes_seguidos_sin_llegar_a_ok_cuentan_dos()
+        {
+            // Prueba del 23/12/2026: 10 s de corte, 20 s de enlace y otros 10 s.
+            Sim s = Sim.Ok();
+            for (int i = 0; i < 2; i++)
+            {
+                s.Prices = LinkState.Down;
+                for (int k = 0; k < 2; k++) { s.Run(1); s.G.AccountPassed(); }
+                s.Orders = LinkState.Down;
+                s.Run(8);
+                s.Orders = LinkState.Connected;
+                s.Run(6);
+                s.Prices = LinkState.Connected;
+                for (int k = 0; k < 14; k++) { s.Run(1); s.G.AccountPassed(); }
+                Assert.NotEqual(LinkPhase.Ok, s.G.Phase);
+                Assert.True(s.G.AccountVerified);
+            }
+            Assert.Equal(2, s.G.CutsToday);
+        }
+
+        [Fact]
+        public void Caidas_de_ordenes_sin_que_vuelvan_los_precios_son_un_corte()
+        {
+            Sim s = Sim.Ok();
+            s.Prices = LinkState.Down;
+            for (int i = 0; i < 4; i++)
+            {
+                s.Orders = LinkState.Connected;
+                for (int k = 0; k < 17; k++) { s.Run(1); s.G.AccountPassed(); }
+                Assert.True(s.G.AccountVerified);
+                s.Orders = LinkState.Down;
+                s.Run(3);
+            }
+            Assert.Equal(1, s.G.CutsToday);
+        }
+
+        [Fact]
+        public void Tras_feed_mudo_la_primera_caida_no_suma_y_la_siguiente_si()
+        {
+            Sim s = Sim.Ok();
+            s.Mute = true;
+            s.Run(200);
+            Assert.Equal(CutCause.MuteFeed, s.G.Cause);
+            s.G.AccountPassed();
+            s.Orders = s.Prices = LinkState.Down;
+            s.Run(5);
+            Assert.Equal(1, s.G.CutsToday);
+            s.Orders = s.Prices = LinkState.Connected;
+            s.Run(17);
+            s.G.AccountPassed();
+            s.Orders = LinkState.Down;
+            s.Run(1);
+            Assert.Equal(2, s.G.CutsToday);
+        }
+
         [Fact]
         public void Feed_mudo_corta_a_los_90s_y_exige_un_tick_nuevo()
         {

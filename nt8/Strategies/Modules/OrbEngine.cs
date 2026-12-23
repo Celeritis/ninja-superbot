@@ -175,6 +175,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private bool _phantom;             // NT8 cree tener una posición que la cuenta no tiene: tampoco vence
         private readonly List<EtBar> _heldBars = new List<EtBar>();
         private DateTime _recoveredToEt = DateTime.MinValue;
+        private bool _resendOnStart;       // falta reenviar a bars_1m la sesión en curso y la anterior
         private string _filterFailAtFlat;  // un filtro del día falló al recalcular con un trade abierto
         private bool _barsLostAtFlat;      // LastEntryET sin recuperar las velas, con un trade abierto
 
@@ -322,6 +323,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (!_s.RequireDayState) return;
             EnsureSession(nowEt, new List<EngineCommand>()); // todavía no hay trade propio: no genera comandos
             _startRead = true;
+            _resendOnStart = true;
             // Arranque después de la última entrada: hoy no hay nada que esperar ni archivo que falte.
             if (nowEt.TimeOfDay >= _p.LastEntryEt)
                 DayVerdict(StateReason.WindowClosed, "Arranque después de LastEntryET.");
@@ -694,15 +696,43 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (gapStartEt.TimeOfDay >= _p.LastEntryEt) _barsLostAtFlat = false;
             _recoveredToEt = requestEt;
 
+            // Tras arrancar, el core puede tener huecos de cuando la estrategia no corría: va todo en un lote.
+            IList<EtBar> send = _resendOnStart ? CurrentAndPreviousSession() : fresh;
+            _resendOnStart = false;
+            for (int i = 0; i < send.Count; i++)
+            {
+                EtBar b = send[i];
+                EmitBar(SessionFilter.EtToUtc(b.CloseEt), b.Open, b.High, b.Low, b.Close, b.Volume);
+            }
             for (int i = 0; i < fresh.Count; i++)
             {
                 EtBar b = fresh[i];
-                EmitBar(SessionFilter.EtToUtc(b.CloseEt), b.Open, b.High, b.Low, b.Close, b.Volume);
                 // La vela que contiene la entrada incluye precios anteriores a ella.
                 if (_trade != null && b.CloseEt.AddMinutes(-1) >= _trade.EntryEt) _trade.ObserveRange(b.High, b.Low);
             }
             Rebuild();
             if (EmitRows) Report(_bus.Flush());
+        }
+
+        /// <summary>Velas de la sesión de CME (18:00–17:00 ET) de la última vela y de la anterior con velas.</summary>
+        private List<EtBar> CurrentAndPreviousSession()
+        {
+            var result = new List<EtBar>();
+            var bars = new List<EtBar>(_history.Values);
+            DateTime session = DateTime.MaxValue;
+            int sessions = 0;
+            for (int i = bars.Count - 1; i >= 0; i--)
+            {
+                DateTime own = bars[i].CloseEt.AddHours(6).AddTicks(-1).Date; // la vela que cierra 18:00 es de la que termina
+                if (own != session)
+                {
+                    if (++sessions > 2) break;
+                    session = own;
+                }
+                result.Add(bars[i]);
+            }
+            result.Reverse();
+            return result;
         }
 
         private void Rebuild()

@@ -33,7 +33,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
     public class OrbVwapMes : Strategy
     {
         /// <summary>Versión semver de la estrategia (strategy_version en el bus).</summary>
-        public const string StrategyVersionValue = "0.3.0";
+        public const string StrategyVersionValue = "0.3.1";
 
         /// <summary>Cuenta de referencia para el piso de equity en backtest (docs/02 §7, "cuenta $500").</summary>
         private const double BacktestAccountUsd = 500.0;

@@ -387,6 +387,52 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
+        public void Al_arrancar_se_reenvian_la_sesion_en_curso_y_la_anterior_una_sola_vez()
+        {
+            var w = new World();
+            w.E.OnRealtime(w.Now, false); // idempotente: World ya lo llamó
+            w.To(Et(9, 46));
+            DateTime[] sent = w.Bus.Bars.Select(b => b.StartUtc).ToArray();
+            Assert.Equal(sent.Distinct().Count(), sent.Length);
+            Assert.Equal(sent.OrderBy(t => t), sent);
+            Assert.Equal(World.Utc(Day.AddDays(-1).AddHours(9).AddMinutes(59)), sent[0]); // sesión anterior
+            Assert.Contains(World.Utc(Day.AddDays(-1).AddHours(18)), sent);                // noche de la sesión en curso
+            Assert.Contains(World.Utc(Et(8, 59)), sent);
+            Assert.Empty(w.Bus.Signals);
+
+            int before = w.Bus.Bars.Count;
+            w.Prices = LinkState.Down;
+            w.To(Et(9, 47, 10));
+            w.Prices = LinkState.Connected;
+            w.To(Et(9, 50, 30));
+            Assert.All(w.Bus.Bars.Skip(before), b => Assert.True(b.StartUtc >= World.Utc(Et(9, 45)))); // solo el corte
+        }
+
+        [Fact]
+        public void El_lunes_la_sesion_anterior_es_la_del_viernes_y_no_va_ninguna_mas_vieja()
+        {
+            DateTime monday = new DateTime(2027, 1, 11);
+            var bus = new FakeBus();
+            var s = new EngineSettings { RequireDayState = true, RunMode = RunMode.Sim };
+            var e = new OrbEngine(s, bus, d => DayConfigReader.Parse("{}", d), new ReadyState(), m => { })
+                { EmitRows = false, AllowEntries = false };
+            DateTime[] closes =
+            {
+                monday.AddDays(-4).AddHours(17),                // jueves: no va
+                monday.AddDays(-4).AddHours(18).AddMinutes(1),  // jueves 18:01 = sesión del viernes
+                monday.AddDays(-3).AddHours(16),                // viernes
+                monday.AddDays(-1).AddHours(18).AddMinutes(1),  // domingo 18:01 = sesión del lunes
+                monday.AddHours(8)
+            };
+            foreach (DateTime c in closes) e.OnBar1m(c, World.Utc(c), 5000, 5001, 4999, 5000, 10, 500);
+            e.OnRealtime(monday.AddHours(8).AddSeconds(30), false);
+            e.OnLinkCut();
+            DateTime now = monday.AddHours(8).AddMinutes(1).AddSeconds(5);
+            e.OnBarsRecovered(new EtBar[0], monday.AddHours(8).AddSeconds(30), monday.AddHours(8).AddSeconds(30), now);
+            Assert.Equal(closes.Skip(1).Select(c => World.Utc(c.AddMinutes(-1))), bus.Bars.Select(b => b.StartUtc));
+        }
+
+        [Fact]
         public void Velas_sin_recuperar_a_LastEntry_termina_el_dia_sin_bloquear()
         {
             var w = new World().Armed();
