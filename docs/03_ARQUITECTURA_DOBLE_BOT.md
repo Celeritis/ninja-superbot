@@ -1,6 +1,6 @@
 # 03 · Arquitectura del doble bot — v0.10
 
-> **Cambios v0.10:** reconexión cuando NT8 deja de reintentar: el complemento `SuperBotLink` reconecta y el RPA reactiva la estrategia (§4.1). Contrato v1.4.0: `link.json` (NT → RPA). **Pendiente de implementar.** Ver `docs/adr/0014`.
+> **Cambios v0.10:** reconexión cuando NT8 deja de reintentar: el complemento `SuperBotLink` reconecta y el RPA reactiva la estrategia (§4.1). Contrato v1.4.0: `link.json` (NT → RPA). El complemento está en `nt8/AddOns`; la parte del RPA, **pendiente de implementar** (F1b). Ver `docs/adr/0014`.
 >
 > **Cambios v0.9:** el watchdog avisa ante un enlace caído y solo hace FLATTEN en los casos de §4; vigía externo para avisar sin internet (§4). Sin cambio de contrato. Ver `docs/adr/0011`.
 >
@@ -89,7 +89,7 @@ NT8 reintenta durante un rato (~105 s medidos). Después registra `Panic`, cierr
 
 **1. Complemento `SuperBotLink` (AddOn de NT8): reconecta.**
 - Actúa solo sobre la conexión de la cuenta configurada y solo si se cerró con `Panic`. Llama a `Connection.Connect` a los 10, 20 y 40 s, y después cada 60 s, sin tope; no lo hace si NT8 ya está conectando.
-- Una conexión o desconexión manual durante los reintentos termina el ciclo hasta el próximo `Panic`.
+- Una conexión o desconexión manual durante los reintentos termina el ciclo hasta el próximo `Panic`. Excepción: NT8 no distingue quién inició una conexión, así que la que empieza dentro de los 30 s de un intento propio, o de su última señal de conexión, se toma como de ese intento.
 - No envía órdenes, no toca estrategias y no guarda ni registra credenciales: usa la sesión abierta en NT8.
 - Escribe `link.json`:
   - `ts`, `down_since`, `gave_up_ts`: UTC con `Z`. `down_since` es el inicio de la caída actual (o del complemento, si NT8 aún no conectó), null si `CONNECTED`.
@@ -101,7 +101,7 @@ NT8 reintenta durante un rato (~105 s medidos). Después registra `Panic`, cierr
     - `SESSION_EXPIRED`: NT8 pide iniciar sesión. Los reintentos terminan y el RPA avisa.
   - `orders_connected`, `prices_connected`: booleanos, por separado.
   - `gave_up_ts`: el **primer** `Panic` desde que la estrategia estuvo viva, o null. No cambia con intentos fallidos ni con otra caída antes de reactivarla. Vuelve a null cuando `heartbeat.json` trae un `ts` más de 5 s posterior y de menos de 60 s de antigüedad. Se guarda en disco y sobrevive a un reinicio de NT8. El RPA cuenta un `Panic` por cada valor distinto.
-  - `attempts`: entero, llamadas a `Connect` desde el último `Panic`; vuelve a 0 al quedar `CONNECTED`.
+  - `attempts`: entero, intentos desde el `Panic` que abrió el ciclo; vuelve a 0 al quedar `CONNECTED`.
   - `instrument`: nombre NT8. `account_position` (entero, positivo long y negativo short) y `active_orders` (entero, órdenes no terminales) son los reales de la cuenta en ese instrumento; null sin lectura válida y siempre que `orders_connected = false`. Si `instrument` difiere del de `day_config`, el RPA los trata como null.
 
 **2. RPA: ordena la cuenta.** Con el heartbeat detenido (más de 60 s sin actualizarse) y `orders_connected = true` durante 30 s, corresponda o no reactivar:

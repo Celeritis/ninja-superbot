@@ -153,6 +153,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 _connected = LinkUp(true);
                 _startup = new StartupPosition(_startupPositionSeen);
                 _engine.OnRealtime(SessionFilter.UtcToEt(DateTime.UtcNow), true);
+                if (_requireDayState) PublishLinkTarget();
                 if (_requireDayState)
                     _recovery = new LinkRecovery(_engine, new RecoveryHost(this), _params, _runMode, () => DateTime.UtcNow);
                 _clockTimer = new Timer(_ => QueueClock(), null, TimeSpan.Zero, TimeSpan.FromSeconds(ClockSeconds));
@@ -311,6 +312,17 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         }
 
         // ------------------------------------------------------------------ reloj, heartbeat y control
+
+        /// <summary>Le dice al complemento SuperBotLink qué cuenta vigilar si después un corte deshabilita la estrategia.</summary>
+        private void PublishLinkTarget()
+        {
+            BusResult r = LinkFiles.SaveTarget(Path.Combine(Core.Globals.UserDataDir, "SuperBot"), new LinkTarget
+            {
+                Account = Account.Name, Instrument = BusInstrumentName(), NtInstrument = Instrument.FullName,
+                BusDirectory = BusDirectory
+            });
+            if (!r.Ok) Log("OrbVwapMes: " + r.Error, LogLevel.Warning);
+        }
 
         private bool StartupActive { get { return _startup != null && _startup.Active; } }
 

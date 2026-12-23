@@ -5,6 +5,8 @@ Skill obligatoria: `.claude/skills/ninjascript-dev/SKILL.md`. Spec: `docs/02_EST
 ## Estructura
 ```
 nt8/
+├─ AddOns/
+│  └─ SuperBotLink.cs          # Complemento: reconecta tras el Panic y escribe link.json (docs/03 §4.1). No envía órdenes
 ├─ Strategies/
 │  ├─ OrbVwapMes.cs            # Strategy delgada: series, ET/UTC, órdenes gestionadas, heartbeat (depende de NT8)
 │  └─ Modules/
@@ -18,6 +20,7 @@ nt8/
 │     ├─ LinkGuard.cs          # puro (estado del enlace, docs/02 §7.1)
 │     ├─ AccountReconciler.cs  # puro (tabla motor/cuenta al volver de un corte)
 │     ├─ LinkRecovery.cs       # puro (une enlace, cuenta, velas y cierre seguro con el motor; ciclo de 1 s)
+│     ├─ LinkSupervisor.cs     # puro (cuándo reconectar tras el Panic y contenido de link.json)
 │     ├─ BarRecovery.cs        # puro (velas del corte: completas, sin look-ahead, 5m desde 1m)
 │     ├─ NewsBlock.cs          # puro (parseo/evaluación de ventanas ET)
 │     ├─ BusIO.cs              # puro (System.IO, escritura atómica)
