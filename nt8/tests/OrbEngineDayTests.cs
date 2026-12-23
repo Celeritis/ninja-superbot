@@ -480,6 +480,34 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
+        public void Pedido_de_ATI_sobrevive_a_un_bloqueo_mas_grave_y_a_la_medianoche()
+        {
+            var s = new Live();
+            s.History();
+            s.E.OnRealtime(Et(9, 20), true);
+            s.E.OnStartupPositionFound();
+            s.E.OnStartupCloseFailed();
+            s.Equity = 300;
+            s.Clock(Et(9, 21));
+            Assert.Equal(StateReason.EquityFloor, s.E.Reason);
+            Assert.Contains("ATI", s.E.Detail);
+            s.Clock(Et(24, 0, 1));
+            Assert.Equal(StateReason.EquityFloor, s.E.Reason);
+            Assert.Contains("ATI", s.E.Detail);
+        }
+
+        [Fact]
+        public void Ordenes_al_arrancar_sin_cerrar_siguen_bloqueando_al_dia_siguiente()
+        {
+            var s = new Live();
+            s.History();
+            s.E.OnRealtime(Et(23, 59), true);
+            s.E.OnStartupOrdersFound();
+            s.Clock(Et(24, 0, 1));
+            Assert.Equal(StateReason.OrderRejected, s.E.Reason);
+        }
+
+        [Fact]
         public void Historico_no_evalua_el_piso_con_la_cuenta_de_hoy()
         {
             var s = new Live { Equity = 100 };

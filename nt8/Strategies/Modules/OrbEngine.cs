@@ -121,6 +121,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private DateTime _readyAtEt = DateTime.MinValue;
         private DateTime _last5mEt = DateTime.MinValue;
         private bool _startupPosition;  // cuenta sin confirmar plana: impedimento de entrada
+        private bool _startupFailed;    // no se pudo cerrar: el detalle pide ATI hasta quedar plana
         private bool _startupOpen;      // se vio una posición u orden abierta: el bloqueo no vence a medianoche
         private NewsBlock _news = NewsBlock.None;
         private RiskLimits _limits;
@@ -421,6 +422,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         {
             _startupPosition = false;
             _startupOpen = false;
+            _startupFailed = false;
         }
 
         /// <summary>No se pudo cerrar: el detalle pide FLATTEN por ATI (docs/03 §4 capa 3).</summary>
@@ -428,12 +430,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         {
             _startupPosition = true;
             _startupOpen = true;
-            const string msg = "Posición al arrancar sin cerrar: requiere FLATTEN por ATI.";
-            _log(msg);
-            if (_state == BotState.Locked) SetState(BotState.Locked, _reason, msg);
-            else Lock(StateReason.OrderRejected, msg, new List<EngineCommand>());
+            _startupFailed = true;
+            _log(StartupFailedDetail);
+            if (_state == BotState.Locked) SetState(BotState.Locked, _reason, StartupFailedDetail);
+            else Lock(StateReason.OrderRejected, StartupFailedDetail, new List<EngineCommand>());
         }
 
+        private const string StartupFailedDetail = "Posición u órdenes al arrancar sin cerrar: requiere FLATTEN por ATI.";
         private const string StartupLockDetail = "Posición abierta en la cuenta al arrancar: se cierra.";
 
         // ------------------------------------------------------------------ eventos de mercado
@@ -444,7 +447,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         {
             var cmds = new List<EngineCommand>();
             if (closeEt <= _lastBarEt) return cmds; // repetida o fuera de orden
-            _lastEquityUsd = equityUsd;
+            // Con la entrada en vuelo, una lectura vacía es la cuenta a medio actualizar: no puede cerrar un trade sano.
+            if (_pendingEntry == null || RiskGuard.IsEquityKnown(equityUsd)) _lastEquityUsd = equityUsd;
 
             // Una 5m pendiente cuya 1m de cierre no llegó: procesarla antes de que entre un minuto posterior.
             if (_pending5m != null && closeEt > _pending5m.CloseEt) ProcessPending5m(cmds);
@@ -1140,6 +1144,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         private void Lock(StateReason reason, string detail, List<EngineCommand> cmds)
         {
+            // Un motivo más grave no puede tapar el pedido de ATI con la posición todavía abierta.
+            if (_startupFailed) detail = StartupFailedDetail;
             if (_state != BotState.Locked)
             {
                 SetBeforeLock(_state, _reason, _detail);

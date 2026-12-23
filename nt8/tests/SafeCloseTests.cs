@@ -164,6 +164,31 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
+        public void Los_segundos_planos_previos_a_la_posicion_no_cuentan()
+        {
+            var s = new StartupPosition(false);
+            Run(s, 0, 4, A(0));
+            Assert.Equal(StartupEventKind.PositionFound, s.Step(T0.AddSeconds(5), A(-1)).Kind);
+            Assert.Equal(StartupEventKind.None, Run(s, 6, 10, A(0)));
+            Assert.True(s.Active);
+            Assert.Equal(StartupEventKind.AccountFlat, s.Step(T0.AddSeconds(11), A(0)).Kind);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Orden_que_aparece_tras_el_cierre_se_cancela_y_si_sigue_viva_pide_ATI(bool dies)
+        {
+            var s = new StartupPosition(false);
+            s.Step(T0, A(1));
+            Assert.Equal(StartupEventKind.ClosePosition, Run(s, 1, 31, A(1)));
+            Run(s, 32, 33, A(0));
+            Assert.Equal(StartupEventKind.CancelOrders, s.Step(T0.AddSeconds(34), A(0, 1)).Kind);
+            Assert.Equal(StartupEventKind.None, Run(s, 35, 43, A(0, 1)));
+            Assert.Equal(dies ? StartupEventKind.AccountFlat : StartupEventKind.CloseFailed, Run(s, 44, 49, A(0, dies ? 0 : 1)));
+        }
+
+        [Fact]
         public void Orden_que_sigue_activa_al_quedar_plana_mantiene_la_regla()
         {
             var s = new StartupPosition(false);

@@ -143,6 +143,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// <summary>La cuenta tiene que leerse plana durante este lapso: al conectar, la posición puede llegar tarde.</summary>
         public const double FlatConfirmSec = 5;
 
+        /// <summary>Espera del estado terminal de una orden que aparece después del cierre.</summary>
+        public const double LateCancelSec = 10;
+
         private DateTime _lastUtc = DateTime.MinValue;
         private bool _seen;
         private bool _reported;
@@ -150,6 +153,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private double _flatSec = -1;
         private SafeClose _close;
         private bool _closedOnce;
+        private double _lateOrderSec = -1;
         private bool _failed;
 
         /// <summary>La regla sigue vigente: la cuenta todavía no se confirmó plana.</summary>
@@ -168,7 +172,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             double delta = _lastUtc == DateTime.MinValue ? 0 : Math.Max(0, (nowUtc - _lastUtc).TotalSeconds);
             _lastUtc = nowUtc;
 
-            if (a.Position != 0) _seen = true;
+            if (a.Position != 0)
+            {
+                _seen = true;
+                _flatSec = -1; // también si este paso termina informando PositionFound
+            }
             if (_seen && !_reported)
             {
                 _reported = true;
@@ -202,6 +210,17 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (_failed) return Ev(StartupEventKind.None);
             if (_closedOnce)
             {
+                if (a.Position == 0)
+                {
+                    // Orden que apareció tras el cierre: se cancela una vez y se le da tiempo a quedar terminal.
+                    if (_lateOrderSec < 0)
+                    {
+                        _lateOrderSec = 0;
+                        return Ev(StartupEventKind.CancelOrders);
+                    }
+                    _lateOrderSec += delta;
+                    if (_lateOrderSec < LateCancelSec) return Ev(StartupEventKind.None);
+                }
                 // Reapareció después de un cierre completo: algo externo la abre. No se insiste a ciegas.
                 _failed = true;
                 return Ev(StartupEventKind.CloseFailed, a.Position);
