@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Celeritis/ninja-superbot/bus_schema/day_state.schema.json",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "title": "day_state.json",
-  "description": "core → NT. Estado del día y de la semana ET reconstruido desde PostgreSQL, para que un reinicio de NT8 no devuelva el cupo ni borre bloqueos (docs/02 §1, docs/04 §2, docs/adr/0010). Escritura atómica .tmp → rename. No lo escribe el RPA.",
+  "description": "core → NT, RPA. Estado del día y de la semana ET reconstruido desde PostgreSQL, para que un reinicio de NT8 no devuelva el cupo ni borre bloqueos (docs/02 §1, docs/04 §2, docs/adr/0010). Escritura atómica .tmp → rename. El RPA solo lo lee, para decidir si reactiva la estrategia (docs/03 §4.1).",
   "type": "object",
   "additionalProperties": false,
   "required": [

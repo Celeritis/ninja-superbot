@@ -1,6 +1,6 @@
 # 0014 · Reconexión tras un corte largo
 
-**Estado:** Propuesto · **Fecha:** 2026-12-23 · Modifica las decisiones 1 y 4 del ADR 0011
+**Estado:** Aceptado (PR 39, 23/12/2026) · **Fecha:** 2026-12-23 · Modifica las decisiones 1 y 4 del ADR 0011
 
 ## Contexto
 Pruebas del ADR 0011 en la VM (Sim101, datos en vivo, NT8 8.1.9.3), con una regla de firewall solo para NinjaTrader:
