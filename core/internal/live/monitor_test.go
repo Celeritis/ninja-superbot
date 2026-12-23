@@ -31,6 +31,17 @@ func (f *fakeStore) RecordEvent(_ context.Context, e ingest.SystemEvent) error {
 	return nil
 }
 
+// RecordEquityFloor: como la base sin RISK_ACK, una sola fila.
+func (f *fakeStore) RecordEquityFloor(ctx context.Context, e ingest.SystemEvent) (bool, error) {
+	for _, x := range f.events {
+		if x.Component == componentNT8 && x.Code == e.Code {
+			return false, f.fail
+		}
+	}
+	err := f.RecordEvent(ctx, e)
+	return err == nil, err
+}
+
 func (f *fakeStore) LastEventCode(_ context.Context, comp string, from, to time.Time) (string, bool, error) {
 	if f.fail != nil {
 		return "", false, f.fail
@@ -174,6 +185,18 @@ func TestNewETDayResetsComparison(t *testing.T) {
 	}
 }
 
+func TestEquityFloorNotRenewedAtMidnight(t *testing.T) {
+	st := &fakeStore{}
+	m := newMonitor(t, st)
+	notified := 0
+	m.OnReason = func() { notified++ }
+	m.step(t, hb("2027-01-12T16:00:00.000Z", "LOCKED", "EQUITY_FLOOR", ""))
+	m.step(t, hb("2027-01-13T05:00:05.000Z", "LOCKED", "EQUITY_FLOOR", "")) // día ET nuevo
+	if len(st.events) != 1 || st.events[0].Level != "CRITICAL" || notified != 1 {
+		t.Fatalf("eventos %+v, avisos %d", st.events, notified)
+	}
+}
+
 func TestLevels(t *testing.T) {
 	want := map[string]string{
 		"EQUITY_FLOOR": "CRITICAL", "CONFIG_INVALID": "ERROR", "ORDER_REJECTED": "ERROR", "DISCONNECTED": "ERROR",
@@ -273,5 +296,29 @@ func TestRunPicksUpChanges(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSync(t *testing.T) {
+	st := &fakeStore{}
+	m := newMonitor(t, st)
+	ctx := context.Background()
+	if err := m.Sync(ctx); err != nil {
+		t.Fatalf("sin heartbeat: %v", err)
+	}
+	m.write(t, hb("2027-01-12T15:00:00.000Z", "LOCKED", "DISCONNECTED", ""))
+	st.fail = errors.New("base caída")
+	if m.Sync(ctx) == nil {
+		t.Fatal("un bloqueo sin asentar debe fallar")
+	}
+	st.fail = nil
+	if err := m.Sync(ctx); err != nil || len(st.events) != 1 {
+		t.Fatalf("%v %+v", err, st.events)
+	}
+	m.write(t, "{")
+	for i := 0; i < 2; i++ { // también si el archivo inválido no cambió
+		if m.Sync(ctx) == nil {
+			t.Fatal("heartbeat inválido debe fallar")
+		}
 	}
 }

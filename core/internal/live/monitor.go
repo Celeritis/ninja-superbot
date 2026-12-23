@@ -25,7 +25,8 @@ import (
 
 const (
 	// Component de los eventos de estado de la estrategia (docs/04 §2).
-	componentNT8 = "nt8"
+	componentNT8      = "nt8"
+	reasonEquityFloor = "EQUITY_FLOOR"
 	// componentLive: errores propios del monitor.
 	componentLive = "core.live"
 	// maxHeartbeatBytes: el heartbeat real ronda 250 bytes.
@@ -52,6 +53,9 @@ type Store interface {
 	RecordEvent(ctx context.Context, e ingest.SystemEvent) error
 	// LastEventCode: code del último evento de component con ts en [from, to).
 	LastEventCode(ctx context.Context, component string, from, to time.Time) (string, bool, error)
+	// RecordEquityFloor inserta el evento solo si no hay otro EQUITY_FLOOR
+	// posterior al último RISK_ACK. Devuelve si insertó.
+	RecordEquityFloor(ctx context.Context, e ingest.SystemEvent) (bool, error)
 }
 
 // Snapshot es el último heartbeat válido.
@@ -70,12 +74,16 @@ type Monitor struct {
 	Poll           time.Duration // sondeo de respaldo; 0 ⇒ 2 s
 	MaxSubscribers int           // 0 ⇒ DefaultMaxSubscribers
 	Now            func() time.Time
+	// OnReason se llama tras registrar un state_reason (day_state.json,
+	// docs/04 §2). No debe bloquear. Puede ser nil.
+	OnReason func()
 
 	mu     sync.Mutex
 	latest *Snapshot
 	subs   map[chan Snapshot]struct{}
 
-	// Estado del worker (Check no es concurrente).
+	checkMu sync.Mutex // Check lo llaman Run y Sync
+	// Estado de Check, protegido por checkMu.
 	lastHash    [32]byte
 	haveHash    bool
 	invalidSent bool   // HEARTBEAT_INVALID ya registrado en esta racha
@@ -141,6 +149,26 @@ func (m *Monitor) checkLogged(ctx context.Context) {
 // falla la base, el contenido no se marca como visto y se reintenta en el
 // próximo sondeo.
 func (m *Monitor) Check(ctx context.Context) error {
+	m.checkMu.Lock()
+	defer m.checkMu.Unlock()
+	return m.check(ctx)
+}
+
+// Sync procesa el heartbeat actual y falla si no quedó asentado (base caída
+// o archivo inválido). Sin heartbeat.json no hay nada que asentar.
+func (m *Monitor) Sync(ctx context.Context) error {
+	m.checkMu.Lock()
+	defer m.checkMu.Unlock()
+	if err := m.check(ctx); err != nil {
+		return err
+	}
+	if m.invalidSent {
+		return errors.New("heartbeat inválido")
+	}
+	return nil
+}
+
+func (m *Monitor) check(ctx context.Context) error {
 	raw, err := readLimited(m.Path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil // sin heartbeat todavía: /api/live lo informa como stale
@@ -220,6 +248,19 @@ func (m *Monitor) trackReason(ctx context.Context, ts time.Time, v map[string]an
 	reason, _ := v["state_reason"].(string)
 	etTS := ts.In(marketTZ)
 	day := etTS.Format(time.DateOnly)
+	if reason == reasonEquityFloor {
+		// Deduplicación propia contra la base, en cada heartbeat: una fila
+		// hasta el próximo RISK_ACK, sin importar el día ni la memoria.
+		inserted, err := m.Store.RecordEquityFloor(ctx, reasonEvent(ts, reason, v))
+		if err != nil {
+			return err
+		}
+		m.reasonKnown, m.reasonDay, m.lastReason = true, day, reason
+		if inserted {
+			m.recorded(v["state"], reason)
+		}
+		return nil
+	}
 	if !m.reasonKnown || m.reasonDay != day {
 		if reason == "" {
 			m.reasonKnown, m.reasonDay, m.lastReason = true, day, ""
@@ -241,26 +282,37 @@ func (m *Monitor) trackReason(ctx context.Context, ts time.Time, v map[string]an
 		return nil
 	}
 
-	detail, _ := v["state_detail"].(string)
-	msg := detail
-	if msg == "" {
-		msg = reason
-	}
-	if err := m.Store.RecordEvent(ctx, ingest.SystemEvent{
-		TS: ts.UTC(), Component: componentNT8, Level: ReasonLevel(reason), Code: reason,
-		Message: msg, Payload: v,
-	}); err != nil {
+	if err := m.Store.RecordEvent(ctx, reasonEvent(ts, reason, v)); err != nil {
 		return err
 	}
 	m.reasonKnown, m.reasonDay, m.lastReason = true, day, reason
-	m.Log.Info("state_reason", "state", v["state"], "reason", reason)
+	m.recorded(v["state"], reason)
 	return nil
+}
+
+func (m *Monitor) recorded(state any, reason string) {
+	m.Log.Info("state_reason", "state", state, "reason", reason)
+	if m.OnReason != nil {
+		m.OnReason()
+	}
+}
+
+// reasonEvent arma la fila de system_events de un heartbeat con motivo.
+func reasonEvent(ts time.Time, reason string, v map[string]any) ingest.SystemEvent {
+	msg, _ := v["state_detail"].(string)
+	if msg == "" {
+		msg = reason
+	}
+	return ingest.SystemEvent{
+		TS: ts.UTC(), Component: componentNT8, Level: ReasonLevel(reason), Code: reason,
+		Message: msg, Payload: v,
+	}
 }
 
 // ReasonLevel: nivel de system_events por state_reason (docs/04 §2).
 func ReasonLevel(reason string) string {
 	switch reason {
-	case "EQUITY_FLOOR":
+	case reasonEquityFloor:
 		return "CRITICAL"
 	case "CONFIG_INVALID", "ORDER_REJECTED", "DISCONNECTED":
 		return "ERROR"
