@@ -120,7 +120,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private string _stateWait;
         private DateTime _readyAtEt = DateTime.MinValue;
         private DateTime _last5mEt = DateTime.MinValue;
-        private bool _startupPosition;
+        private bool _startupPosition;  // cuenta sin confirmar plana: impedimento de entrada
+        private bool _startupOpen;      // se vio una posición u orden abierta: el bloqueo no vence a medianoche
         private NewsBlock _news = NewsBlock.None;
         private RiskLimits _limits;
         private OpeningRange _or;
@@ -403,6 +404,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public void OnStartupPositionFound()
         {
             _startupPosition = true;
+            _startupOpen = true;
             Lock(StateReason.OrderRejected, StartupLockDetail, new List<EngineCommand>());
         }
 
@@ -410,6 +412,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public void OnStartupOrdersFound()
         {
             _startupPosition = true;
+            _startupOpen = true;
             Lock(StateReason.OrderRejected, "Órdenes activas en la cuenta al arrancar: se cancelan.", new List<EngineCommand>());
         }
 
@@ -417,12 +420,14 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public void OnStartupFlat()
         {
             _startupPosition = false;
+            _startupOpen = false;
         }
 
         /// <summary>No se pudo cerrar: el detalle pide FLATTEN por ATI (docs/03 §4 capa 3).</summary>
         public void OnStartupCloseFailed()
         {
             _startupPosition = true;
+            _startupOpen = true;
             const string msg = "Posición al arrancar sin cerrar: requiere FLATTEN por ATI.";
             _log(msg);
             if (_state == BotState.Locked) SetState(BotState.Locked, _reason, msg);
@@ -792,7 +797,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 return;
             // Una posición que sigue abierta no es un bloqueo vencido de ayer. Va antes que el LOCK manual: un RESUME no
             // tiene que habilitar el día.
-            bool foreignOpen = _startupPosition && prevLocked;
+            bool foreignOpen = _startupOpen && prevLocked;
             if (foreignOpen || _trade != null)
             {
                 SetState(BotState.PreMarket, StateReason.None, null);

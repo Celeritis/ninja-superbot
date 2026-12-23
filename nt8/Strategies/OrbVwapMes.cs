@@ -572,6 +572,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             double avgPx;
             ReadAccountPosition(out position, out avgPx);
             if (position == 0) return cash;
+            // Recién llenada, la cuenta puede no informar todavía el precio medio: vale el de la estrategia si coincide.
+            int own = Position.MarketPosition == MarketPosition.Long ? Position.Quantity
+                    : Position.MarketPosition == MarketPosition.Short ? -Position.Quantity : 0;
+            if (!(avgPx > 0) && own == position) avgPx = Position.AveragePrice;
             return avgPx > 0 ? cash + (price - avgPx) * position * Instrument.MasterInstrument.PointValue : double.NaN;
         }
 

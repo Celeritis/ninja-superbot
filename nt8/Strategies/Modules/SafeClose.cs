@@ -183,9 +183,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
             if (a.Position == 0)
             {
-                _flatSec = _flatSec < 0 ? 0 : _flatSec + delta;
+                // Los 5 s cuentan sin órdenes: una que acaba de llenarse puede no figurar todavía en la posición.
                 bool idle = a.ActiveOrders == 0 && a.ActiveCloseOrders == 0;
-                if (_flatSec >= FlatConfirmSec && idle)
+                _flatSec = !idle ? -1 : (_flatSec < 0 ? 0 : _flatSec + delta);
+                if (_flatSec >= FlatConfirmSec)
                 {
                     Active = false;
                     return Ev(StartupEventKind.AccountFlat);

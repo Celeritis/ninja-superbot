@@ -154,6 +154,16 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
+        public void Orden_que_se_llena_antes_de_verse_en_la_posicion_no_apaga_la_regla()
+        {
+            var s = new StartupPosition(false);
+            Assert.Equal(StartupEventKind.None, Run(s, 0, 10, A(0, 1)));
+            Assert.Equal(StartupEventKind.None, s.Step(T0.AddSeconds(11), A(0)).Kind); // orden terminal, posición vieja
+            Assert.True(s.Active);
+            Assert.Equal(StartupEventKind.PositionFound, s.Step(T0.AddSeconds(12), A(1)).Kind);
+        }
+
+        [Fact]
         public void Orden_que_sigue_activa_al_quedar_plana_mantiene_la_regla()
         {
             var s = new StartupPosition(false);

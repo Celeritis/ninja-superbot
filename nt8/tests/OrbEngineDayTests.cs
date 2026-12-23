@@ -468,6 +468,18 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
+        public void Cuenta_sin_confirmar_no_arrastra_el_bloqueo_de_ayer()
+        {
+            var s = new Live();
+            s.History();
+            s.E.OnRealtime(Et(23, 30), true);
+            s.E.OnConnectionLost("sin enlace");
+            s.Clock(Et(24, 0, 1));
+            Assert.Equal(BotState.PreMarket, s.E.State);
+            Assert.True((s.E.Impediments & EntryImpediments.StartupPosition) != 0);
+        }
+
+        [Fact]
         public void Historico_no_evalua_el_piso_con_la_cuenta_de_hoy()
         {
             var s = new Live { Equity = 100 };
