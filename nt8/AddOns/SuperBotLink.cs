@@ -47,6 +47,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (_timer != null) return;
                 _localDir = Path.Combine(Core.Globals.UserDataDir, "SuperBot");
                 _savedGaveUp = LinkFiles.LoadGaveUp(_localDir);
+                if (LinkFiles.StateIsBroken(_localDir)) LogOnce(LinkFiles.StateFileName + " ilegible: se ignora.");
                 _link = new LinkSupervisor(DateTime.UtcNow, _savedGaveUp);
                 Connection.ConnectionStatusUpdate += OnConnectionStatus;
                 _timer = new Timer(_ => OnTimer(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
@@ -183,6 +184,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             ConnectOptions options = _options;
             int attempt = _link.Attempts;
             int cycle = _link.CycleId;
+            DateTime askedUtc = DateTime.UtcNow;
             if (options == null)
             {
                 LogOnce("no se conoce la conexión de la cuenta: hay que conectarla a mano.");
@@ -196,7 +198,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             {
                 try
                 {
-                    if (_cycleNow != cycle) return; // la serie terminó mientras la interfaz estaba ocupada
+                    // La interfaz estuvo ocupada, la serie terminó o hay un evento sin procesar: decide el próximo ciclo.
+                    if (_cycleNow != cycle || !_events.IsEmpty || Math.Abs((DateTime.UtcNow - askedUtc).TotalSeconds) > 10) return;
                     lock (Connection.Connections)
                     {
                         foreach (Connection c in Connection.Connections)

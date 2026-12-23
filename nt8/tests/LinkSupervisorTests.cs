@@ -201,6 +201,21 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
+        public void Un_intento_propio_largo_con_un_cierre_en_medio_sigue_siendo_propio()
+        {
+            World w = new World().Panic();
+            w.Run(10);
+            w.Event(Wait, Wait);
+            w.Run(40);
+            w.Closed();
+            w.Event(Wait, Wait);
+            Assert.Equal(LinkFileStatus.Reconnecting, w.L.Status);
+            w.Closed();
+            w.Run(70);
+            Assert.True(w.Connects.Count >= 2);
+        }
+
+        [Fact]
         public void Con_connection_lost_espera_a_que_nt8_termine()
         {
             World w = new World().Panic();
@@ -352,10 +367,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
                 LinkTarget r = LinkFiles.LoadTarget(dir);
                 Assert.Equal(t.Account, r.Account);
                 Assert.Equal(t.BusDirectory, r.BusDirectory);
+                Assert.False(LinkFiles.StateIsBroken(dir));
                 Assert.True(LinkFiles.SaveGaveUp(dir, T0).Ok);
+                Assert.False(LinkFiles.StateIsBroken(dir));
                 Assert.Equal(T0, LinkFiles.LoadGaveUp(dir));
                 Assert.True(LinkFiles.SaveGaveUp(dir, null).Ok);
                 Assert.Null(LinkFiles.LoadGaveUp(dir));
+                Assert.False(LinkFiles.StateIsBroken(dir));
+                File.WriteAllText(Path.Combine(dir, LinkFiles.StateFileName), "{\"gave");
+                Assert.True(LinkFiles.StateIsBroken(dir));
                 File.WriteAllText(Path.Combine(dir, LinkFiles.TargetFileName), "{\"account\":1}");
                 Assert.Null(LinkFiles.LoadTarget(dir));
                 File.Copy(RepoPaths.Example("heartbeat", "armed_flat.json"), Path.Combine(dir, "heartbeat.json"));

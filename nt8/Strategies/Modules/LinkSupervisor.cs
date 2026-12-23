@@ -38,7 +38,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public static readonly TimeSpan AliveAfter = TimeSpan.FromSeconds(5);
         public static readonly TimeSpan HeartbeatMaxAge = TimeSpan.FromSeconds(60);
         /// <summary>
-        /// Un Connecting en este plazo desde el Connect propio es de ese intento, aunque NT8 haya informado un cierre en el
+        /// Un Connecting en este plazo desde el Connect propio, o desde su último Connecting, es de ese intento, aunque NT8 haya informado un cierre en el
         /// medio: tomarlo por manual pararía la serie para siempre.
         /// </summary>
         public static readonly TimeSpan OwnAttemptWindow = TimeSpan.FromSeconds(30);
@@ -183,6 +183,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             {
                 _own = true;
                 _ownSeen = true;
+                _ownUtc = nowUtc; // un intento puede pasar minutos conectando
             }
             else
             {
@@ -293,6 +294,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             bool ok = !string.IsNullOrEmpty(t.Account) && BusFormat.IsInstrument(t.Instrument) &&
                       !string.IsNullOrEmpty(t.NtInstrument) && !string.IsNullOrWhiteSpace(t.BusDirectory);
             return ok ? t : null;
+        }
+
+        /// <summary>El archivo existe y no trae un estado legible: se perdió la marca de un Panic anterior.</summary>
+        public static bool StateIsBroken(string directory)
+        {
+            string path = Path.Combine(directory, StateFileName);
+            if (!File.Exists(path)) return false;
+            Dictionary<string, object> o = Read(path);
+            return o == null || !o.ContainsKey("gave_up_ts") || (o["gave_up_ts"] != null && !Time(o, "gave_up_ts").HasValue);
         }
 
         public static BusResult SaveGaveUp(string directory, DateTime? gaveUpUtc)
