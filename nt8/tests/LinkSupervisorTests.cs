@@ -184,6 +184,20 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
+        public void Sesion_vencida_y_caida_enseguida_no_reconecta()
+        {
+            var w = new World();
+            w.Event(Up, Up, LinkSignal.LoginExpired);
+            w.Run(30);
+            w.Event(Down, Down);
+            w.Event(Down, Down, LinkSignal.Panic);
+            w.Closed();
+            w.Run(600);
+            Assert.Empty(w.Connects);
+            Assert.Equal(LinkFileStatus.SessionExpired, w.L.Status);
+        }
+
+        [Fact]
         public void Gave_up_futuro_se_limita_a_la_hora_actual()
         {
             var w = new World(T0.AddYears(1));
@@ -310,6 +324,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             w.Run(61);
             Assert.Equal(4, w.Connects.Count);
             Assert.True(w.L.DownSinceUtc <= w.Now);
+            Assert.True(w.L.GaveUpUtc <= w.Now);
             w.Now = w.Now.AddHours(6);
             w.Run(5);
             Assert.Equal(5, w.Connects.Count);
@@ -403,7 +418,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
                 foreach (string bus in new[] { @"\\srv\bus", "//srv/bus", "bus", @"C:bus", @"\\?\C:\bus", "" })
                 {
                     t.BusDirectory = bus;
+                    Assert.False(LinkFiles.TargetIsDisabled(dir));
                     Assert.False(LinkFiles.SaveTarget(dir, t).Ok);
+                    Assert.True(LinkFiles.TargetIsDisabled(dir)); // el destino anterior deja de valer
+                    Assert.Null(LinkFiles.LoadTarget(dir));
                     File.WriteAllText(Path.Combine(dir, LinkFiles.TargetFileName),
                                       "{\"account\":\"Sim101\",\"instrument\":\"MES 03-27\",\"nt_instrument\":\"MES MAR27\",\"bus_directory\":\"" +
                                       bus.Replace("\\", "\\\\") + "\"}");

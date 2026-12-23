@@ -113,8 +113,13 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (_target != null && t.Account != _target.Account) _options = null;
                     _target = t;
                 }
+                else if (_target != null && LinkFiles.TargetIsDisabled(_localDir))
+                {
+                    _target = null; // link.json queda viejo y el RPA lo descarta
+                    _options = null;
+                }
             }
-            if (_target == null) // la estrategia nunca corrió en sim/vivo en esta PC
+            if (_target == null) // la estrategia nunca corrió en sim/vivo en esta PC, o deshabilitó el destino
             {
                 LinkEvent drop;
                 while (_events.TryDequeue(out drop)) { }

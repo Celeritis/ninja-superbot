@@ -89,7 +89,7 @@ NT8 reintenta durante un rato (~105 s medidos). Después registra `Panic`, cierr
 
 **1. Complemento `SuperBotLink` (AddOn de NT8): reconecta.**
 - Actúa solo sobre la conexión de la cuenta configurada y solo si se cerró con `Panic`. Llama a `Connection.Connect` a los 10, 20 y 40 s, y después cada 60 s, sin tope; no lo hace si NT8 ya está conectando.
-- Una conexión o desconexión manual durante los reintentos termina el ciclo hasta el próximo `Panic`. Excepción: NT8 no distingue quién inició una conexión, así que la que empieza dentro de los 30 s de un intento propio se toma como de ese intento.
+- Una conexión o desconexión manual durante los reintentos termina el ciclo hasta el próximo `Panic`. Excepción: NT8 no distingue quién inició una conexión, así que la que empieza dentro de los 30 s de un intento propio, o de su última señal de conexión, se toma como de ese intento.
 - No envía órdenes, no toca estrategias y no guarda ni registra credenciales: usa la sesión abierta en NT8.
 - Escribe `link.json`:
   - `ts`, `down_since`, `gave_up_ts`: UTC con `Z`. `down_since` es el inicio de la caída actual (o del complemento, si NT8 aún no conectó), null si `CONNECTED`.

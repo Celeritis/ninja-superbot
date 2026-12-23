@@ -293,7 +293,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public static BusResult SaveTarget(string directory, LinkTarget t)
         {
             if (!IsLocalPath(t.BusDirectory))
-                return BusResult.Failure(TargetFileName + ": BusDirectory debe ser una ruta local con unidad; SuperBotLink no publica.");
+            {
+                // El destino anterior no puede seguir vigente: publicaría la cuenta vieja, quizá plana.
+                BusResult off = SaveLocal(directory, TargetFileName, "{\"disabled\":true}");
+                return off.Ok
+                    ? BusResult.Failure(TargetFileName + ": BusDirectory debe ser una ruta local con unidad; SuperBotLink no publica.")
+                    : off;
+            }
             var sb = new StringBuilder("{\"account\":");
             BusFormat.AppendJsonString(sb, t.Account);
             sb.Append(",\"instrument\":");
@@ -318,6 +324,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             bool ok = !string.IsNullOrEmpty(t.Account) && BusFormat.IsInstrument(t.Instrument) &&
                       !string.IsNullOrEmpty(t.NtInstrument) && IsLocalPath(t.BusDirectory);
             return ok ? t : null;
+        }
+
+        /// <summary>La estrategia arrancó con una configuración que el complemento no puede vigilar.</summary>
+        public static bool TargetIsDisabled(string directory)
+        {
+            Dictionary<string, object> o = Read(Path.Combine(directory, TargetFileName));
+            return o != null && o.ContainsKey("disabled");
         }
 
         /// <summary>Ruta absoluta con unidad (<c>C:\...</c>): una de red colgaría el reloj y enviaría credenciales de Windows.</summary>
