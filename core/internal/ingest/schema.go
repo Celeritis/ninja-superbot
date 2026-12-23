@@ -25,6 +25,8 @@ const (
 	// internal/live (heartbeat.json) e internal/api (POST /api/events).
 	KindHeartbeat Kind = "heartbeat"
 	KindAPIEvent  Kind = "api_event"
+	// KindDayState lo escribe el core (internal/daystate) y lo lee NT.
+	KindDayState Kind = "day_state"
 )
 
 // processOrder es el orden de proceso dentro de un barrido: los padres de
@@ -32,7 +34,7 @@ const (
 var processOrder = []Kind{KindDayConfig, KindBars1m, KindSignals, KindTrades}
 
 // registryKinds son todos los esquemas que el core carga al arrancar.
-var registryKinds = append(append([]Kind{}, processOrder...), KindHeartbeat, KindAPIEvent)
+var registryKinds = append(append([]Kind{}, processOrder...), KindHeartbeat, KindAPIEvent, KindDayState)
 
 // colType son los tipos JSON admitidos por una columna según el esquema.
 type colType struct {

@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	archiveDir  = "archive"
-	rejectedDir = "rejected"
-	dayConfig   = "day_config.json"
+	archiveDir = "archive"
+	dayConfig  = "day_config.json"
+	// RejectedDir: subdirectorio del bus con los archivos inválidos.
+	RejectedDir = "rejected"
 )
 
 // batchName: lotes CSV que escribe el productor con tmp → rename
@@ -82,7 +83,7 @@ func archive(busDir, path string, now time.Time) (string, error) {
 
 // reject mueve un archivo inválido a bus/rejected/.
 func reject(busDir, path string) (string, error) {
-	return moveUnique(path, filepath.Join(busDir, rejectedDir))
+	return moveUnique(path, filepath.Join(busDir, RejectedDir))
 }
 
 // moveUnique renombra path dentro de dir sin pisar archivos existentes:
