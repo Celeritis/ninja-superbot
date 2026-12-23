@@ -210,7 +210,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             Order order = execution.Order;
             if (order.OrderState != OrderState.Filled) return; // 1 contrato: se procesa el fill completo
             // Puede llegar tarde, cuando la recuperación ya la leyó de la cuenta.
-            if (executionId != null && !_seenExecutions.Add(executionId)) return;
+            if (_recovery != null && !string.IsNullOrEmpty(executionId) && !_seenExecutions.Add(executionId)) return;
 
             DateTime et = ToEt(time);
             DateTime utc = ToUtc(time);
@@ -556,7 +556,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
             public void OnExitFillUsed(string executionId)
             {
-                if (executionId != null) _s._seenExecutions.Add(executionId);
+                if (!string.IsNullOrEmpty(executionId)) _s._seenExecutions.Add(executionId);
             }
 
             public bool IsTradingMinute(DateTime closeEt)
@@ -654,6 +654,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 {
                     if (c.Kind == EngineCommandKind.Enter) _engine.OnEntryCancelled(c.TradeUuid);
                     else if (c.Kind == EngineCommandKind.Exit) _engine.OnExitNotSent();
+                    else if (c.Kind == EngineCommandKind.MoveStop) _engine.OnMoveStopNotSent();
                     Log("OrbVwapMes: orden no enviada, enlace caído: " + c.Kind + ".", LogLevel.Warning);
                     continue;
                 }
@@ -689,7 +690,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         {
             if (orderName == StopName) return ExitSource.StopLoss;
             if (orderName == TargetName) return ExitSource.ProfitTarget;
-            if (orderName == "Exit on session close") return ExitSource.SessionClose;
+            // NT8 traduce este nombre con la interfaz en español (sin tilde, así figura en sus recursos).
+            if (orderName == "Exit on session close" || orderName == "Salir al cerrar sesion") return ExitSource.SessionClose;
             if (IsOwnExit(orderName)) return ExitSource.Engine;
             return ExitSource.External;
         }
@@ -762,7 +764,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// </summary>
         private double Equity()
         {
-            double price = BarsInProgress == TickBip ? Closes[TickBip][0] : CurrentBars[1] < 0 ? double.NaN : Closes[1][0];
+            // Con recuperación, siempre el último tick: tras un corte, el último cierre de 1 min puede ser anterior a él.
+            bool tick = BarsInProgress == TickBip || (_recovery != null && CurrentBars[TickBip] >= 0);
+            double price = tick ? Closes[TickBip][0] : CurrentBars[1] < 0 ? double.NaN : Closes[1][0];
             if (_runMode == RunMode.Backtest)
             {
                 double open = Position.MarketPosition == MarketPosition.Flat

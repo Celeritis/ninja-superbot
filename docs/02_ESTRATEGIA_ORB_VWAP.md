@@ -1,6 +1,6 @@
 # 02 · Estrategia ORB + VWAP — Especificación v0.8.4
 
-> **Cambios v0.8.4:** precisiones de §7.1 al implementarla: una contradicción con la cuenta se confirma con dos lecturas seguidas, una orden en transición no cuenta como contradicción, hasta 3 cierres seguros por día, y en Playback se mantiene la regla anterior. Sin cambios de valores en §9.
+> **Cambios v0.8.4:** precisiones de §7.1 al implementarla: una contradicción con la cuenta se confirma con dos lecturas seguidas, una orden en transición no cuenta como contradicción, hasta 3 cierres seguros por día, una posición interna de NT8 desfasada bloquea a los 60 s, y en Playback se mantiene la regla anterior. Sin cambios de valores en §9.
 
 > **Cambios v0.8.3:** precisión de §1 al implementarla: un arranque posterior a `LastEntryET` termina en `WINDOW_CLOSED`, no en `CONFIG_INVALID`. Sin cambios de valores.
 
@@ -139,10 +139,13 @@ Los pasos 1 y 2 dependen solo del enlace de **órdenes** y empiezan a los 15 s d
 
 **Precisiones de implementación:**
 - Una contradicción cierra y bloquea si se repite en dos lecturas seguidas (~1 s): un fill puede estar a medio informar.
-- Con una orden en un estado de transición (enviada, cambiando, cancelándose, desconocida), o si la posición interna de NT8 no coincide con la del motor, no se da por comprobada la cuenta: se vuelve a leer hasta el plazo de 60 s y después rige lo dicho para el plazo vencido.
+- Los pasos 1 y 2 se repiten en cada ciclo hasta volver a `OK`, también con el motor plano; con un trade retomado se detienen hasta que se cierra. Si una lectura posterior ya no confirma la cuenta, deja de estar comprobada y corre un plazo nuevo de 60 s.
+- Con una orden en un estado de transición (enviada, cambiando, cancelándose, desconocida), o si la posición interna de NT8 no coincide con la del motor, no se da por comprobada la cuenta: se vuelve a leer hasta el plazo de 60 s. Vencido con posición o entrada pendiente en el motor, rige lo dicho para el plazo vencido; con el motor plano y una posición u orden en la cuenta ⇒ cierre seguro + `LOCKED` (`ORDER_REJECTED`).
+- **Posición interna desfasada:** cuenta y motor planos, y la Strategy de NT8 conserva una posición. No se envían entradas; a los 60 s ⇒ `LOCKED` (`ORDER_REJECTED`) con el aviso de reiniciar la estrategia. Se vigila también con el enlace en `OK`, y el bloqueo no vence al cambiar de día mientras dure.
+- Un precio fuera del bracket se confirma con dos ticks distintos.
 - Una orden sobrante del bracket se cancela y se espera hasta 60 s; si sigue activa, rige la fila "Planos, con órdenes activas".
 - Un trade cerrado sin ejecución identificada no se escribe en el bus y cuenta como −1R en el PnL del día.
-- El cierre seguro usa la salida de la propia estrategia si su posición coincide con la de la cuenta, y si falla dos veces, una orden de la cuenta. Hasta 3 cierres seguros por día ET: si la posición reaparece otra vez, algo externo la abre y se pide FLATTEN por ATI.
+- El cierre seguro usa la salida de la propia estrategia si su posición coincide con la de la cuenta, y si falla dos veces, una orden de la cuenta. Hasta 3 cierres seguros por día ET: si la posición reaparece otra vez, algo externo la abre y se pide FLATTEN por ATI. Ese pedido no vence al cambiar de día. El cierre no espera los 15 s de enlace estable, pero se da por terminado recién entonces: recién reconectada, la cuenta puede figurar plana sin estarlo.
 - Playback no usa §7.1: su reloj no es el real. Ahí un corte sigue bloqueando el día.
 
 **Cierre seguro.** Se pide cancelar las órdenes activas y se espera a que cada una quede en estado terminal; recién ahí se lee la posición de la cuenta y se cierra solo ese lado y cantidad. Con una orden sin estado terminal no se envía el cierre: se vuelve a consultar con la espera creciente de las salidas. La cancelación y el cierre comparten un único presupuesto de reintentos (48 s en total, que se pausan sin reiniciarse si cae el enlace); agotado, la estrategia no envía más órdenes y `state_detail` pide FLATTEN por ATI. A las 15:50 ET, una verificación en curso pasa directo al cierre seguro, sin esperar el resto del plazo. Si el enlace cae con las protecciones ya canceladas, el cierre es lo primero que se ejecuta al volver el de órdenes, sin esperar los 15 s. Una entrada que se llena después del `LOCKED` se cierra igual.

@@ -46,6 +46,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             public bool Settled = true;
             public bool CancelWorks = true;
             public ExitFill Fill;
+            public bool NtReportsFill = true; // con el enlace arriba, NT8 pone al día la posición de la Strategy
+            private bool _ntPending;
             public EngineCommand Entry;
             public int BarRequests;
             private readonly SortedDictionary<DateTime, EtBar> _market = new SortedDictionary<DateTime, EtBar>();
@@ -100,6 +102,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
 
             public void Clock()
             {
+                if (_ntPending && NtReportsFill && Orders == LinkState.Connected)
+                {
+                    StrategyPosition = 0;
+                    _ntPending = false;
+                }
                 R.Observe(Utc(Now));
                 Apply(E.OnClock(Now, Utc(Now), Equity));
                 Apply(R.Step(Utc(Now), Equity, false));
@@ -182,6 +189,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
                 double px = source == ExitSource.StopLoss ? E.StopPx : E.TargetPx;
                 Fill = new ExitFill { ExecutionId = "x1", Price = px, TimeUtc = Utc(Now), CommissionUsd = 0.94, Source = source };
                 Position = 0;
+                _ntPending = true;
                 Working.RemoveAt(source == ExitSource.StopLoss ? 0 : 1);
                 if (!leaveOther) Working.Clear();
             }
@@ -218,7 +226,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
                 };
             }
             public ExitFill FindExitFill(Guid uuid) { return Fill; }
-            public void OnExitFillUsed(string id) { Fill = null; StrategyPosition = 0; }
+            public void OnExitFillUsed(string id) { Fill = null; }
             public bool IsTradingMinute(DateTime closeEt)
             {
                 TimeSpan t = closeEt.TimeOfDay;
@@ -401,7 +409,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             w.Prices = LinkState.Down;
             w.To(Et(9, 46, 30));
             w.Prices = LinkState.Connected;
-            w.E.OnBarsRecovered(new[] { new EtBar(Et(9, 45), 5008, 5030, 5007, 5008, 100) }, Et(9, 44), Et(9, 46));
+            w.E.OnBarsRecovered(new[] { new EtBar(Et(9, 45), 5008, 5030, 5007, 5008, 100) }, Et(9, 44), Et(9, 46), Et(9, 46));
             Assert.Equal(BotState.Done, w.E.State);
             Assert.Equal(StateReason.FilterFail, w.E.Reason);
         }
@@ -421,7 +429,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
-        public void Posicion_interna_de_NT8_distinta_no_rearma()
+        public void Posicion_interna_de_NT8_distinta_no_rearma_y_bloquea()
         {
             var w = new World().Armed();
             w.Orders = LinkState.Down;
@@ -430,7 +438,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             w.Orders = LinkState.Connected;
             w.To(Et(10, 5));
             Assert.NotEqual(LinkPhase.Ok, w.R.Phase);
-            Assert.Equal(BotState.Armed, w.E.State);
+            Assert.Equal(BotState.Locked, w.E.State);
         }
 
         // ------------------------------------------------------------------ con posición
@@ -636,7 +644,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             w.To(Et(15, 49, 58));
             w.Orders = w.Prices = LinkState.Connected;
             w.To(Et(15, 50, 10));
-            Assert.Equal(0, w.Position);
+            Assert.Equal(0, w.Position); // el cierre no espera los 15 s; darlo por terminado, sí
+            w.To(Et(15, 50, 20));
             Assert.Equal(ExitReason.FlatEod, w.Bus.Trades.Single().ExitReason);
             Assert.Equal(BotState.Done, w.E.State);
         }
@@ -661,6 +670,207 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             w.To(w.Now.AddSeconds(10));
             Assert.Equal(0, w.E.Position);
             Assert.Equal(BotState.Locked, w.E.State);
+        }
+
+        // ------------------------------------------------------------------ cuenta que deja de coincidir tras comprobarla
+
+        [Fact]
+        public void Stop_ejecutado_en_un_corte_de_datos_cancela_la_otra_pata()
+        {
+            var w = new World().InTrade();
+            w.Prices = LinkState.Down;
+            w.To(w.Now.AddSeconds(5));
+            Assert.True(w.R.Guard.AccountVerified);
+            w.BrokerFill(ExitSource.StopLoss, true);
+            w.To(w.Now.AddSeconds(1));
+            Assert.Equal(0, w.E.Position);
+            Assert.False(w.R.Guard.AccountVerified);
+            w.To(w.Now.AddSeconds(5));
+            Assert.Contains("Cancel", w.Sent);
+            Assert.Empty(w.Working);
+            Assert.Equal(BotState.Armed, w.E.State);
+        }
+
+        [Fact]
+        public void Una_orden_sin_asentar_despues_de_comprobada_impide_volver_a_OK()
+        {
+            var w = new World().InTrade();
+            w.Prices = LinkState.Down;
+            w.To(w.Now.AddSeconds(5));
+            w.Prices = LinkState.Connected;
+            w.Mute = true;
+            w.Settled = false;
+            w.To(w.Now.AddSeconds(30));
+            Assert.False(w.R.Guard.AccountVerified);
+            Assert.NotEqual(LinkPhase.Ok, w.R.Phase);
+            Assert.Equal(BotState.InPosition, w.E.State);
+            w.Mute = false;
+            w.Settled = true;
+            w.To(w.Now.AddSeconds(100));
+            Assert.Equal(LinkPhase.Ok, w.R.Phase); // con un plazo nuevo: no bloquea un trade sano
+            Assert.Equal(BotState.InPosition, w.E.State);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Posicion_interna_fantasma_bloquea_y_no_vence_a_medianoche(bool cleared)
+        {
+            var w = new World().InTrade();
+            w.NtReportsFill = false;
+            w.Orders = w.Prices = LinkState.Down;
+            w.Price = t => 5005;
+            w.To(w.Now.AddSeconds(5));
+            w.BrokerFill(ExitSource.StopLoss, false);
+            w.Orders = w.Prices = LinkState.Connected;
+            w.To(w.Now.AddSeconds(60));
+            Assert.Equal(BotState.Armed, w.E.State);
+            Assert.NotEqual(LinkPhase.Ok, w.R.Phase);
+            w.To(w.Now.AddSeconds(30));
+            Assert.Equal(BotState.Locked, w.E.State);
+            Assert.Contains("desfasada", w.E.Detail);
+            if (cleared) w.NtReportsFill = true;
+            w.To(w.Now.AddSeconds(5));
+            Assert.Equal(BotState.Locked, w.E.State);
+            // La salida de sesión de NT8 abre una inversa: se cierra.
+            w.Position = -1;
+            w.StrategyPosition = 0;
+            w.To(w.Now.AddSeconds(10));
+            Assert.Equal(0, w.Position);
+            if (!cleared) w.StrategyPosition = 1;
+            w.To(w.Now.AddSeconds(70));
+            w.E.OnClock(Day.AddDays(1).AddSeconds(1), World.Utc(Day.AddDays(1).AddSeconds(1)), 500);
+            Assert.Equal(cleared ? BotState.PreMarket : BotState.Locked, w.E.State);
+        }
+
+        [Fact]
+        public void Fantasma_con_el_enlace_en_OK_impide_entrar_y_bloquea()
+        {
+            var w = new World().Armed();
+            w.To(Et(9, 49, 30));
+            w.StrategyPosition = 1;
+            w.Price = t => 5010;
+            w.To(Et(9, 50, 5));
+            Assert.Equal(LinkPhase.Ok, w.R.Phase);
+            Assert.Null(w.Entry);
+            w.To(Et(9, 50, 40));
+            Assert.Equal(StateReason.OrderRejected, w.E.Reason);
+        }
+
+        [Fact]
+        public void Motor_plano_con_posicion_y_una_orden_sin_asentar_se_cierra_a_los_60_s()
+        {
+            var w = new World().Armed();
+            w.Orders = LinkState.Down;
+            w.To(w.Now.AddSeconds(5));
+            w.Working.Add(new ActiveOrder(ProtectionKind.Other, 0));
+            w.Settled = false;
+            w.Position = 1;
+            w.Orders = LinkState.Connected;
+            w.To(w.Now.AddSeconds(70));
+            Assert.Equal(BotState.Armed, w.E.State);
+            w.To(w.Now.AddSeconds(20));
+            Assert.Equal(StateReason.OrderRejected, w.E.Reason);
+            Assert.Contains("Cancel", w.Sent);
+            Assert.Equal(0, w.Position);
+        }
+
+        [Fact]
+        public void Pata_sobrante_que_no_termina_de_cancelarse_bloquea()
+        {
+            var w = new World().InTrade();
+            w.CancelWorks = false;
+            w.Orders = w.Prices = LinkState.Down;
+            w.Price = t => 5005;
+            w.To(w.Now.AddSeconds(5));
+            w.BrokerFill(ExitSource.StopLoss, true);
+            w.Orders = w.Prices = LinkState.Connected;
+            w.To(w.Now.AddSeconds(20));
+            w.Settled = false; // cancelándose para siempre
+            w.To(w.Now.AddSeconds(50));
+            Assert.Equal(BotState.Armed, w.E.State);
+            w.To(w.Now.AddSeconds(20));
+            Assert.Equal(StateReason.OrderRejected, w.E.Reason);
+        }
+
+        [Fact]
+        public void Break_even_no_enviado_se_deshace_y_se_reintenta()
+        {
+            var w = new World().InTrade();
+            double stop = w.E.StopPx;
+            Assert.Equal(EngineCommandKind.MoveStop, w.E.OnTick(5014.25, w.Now, 500).Single().Kind);
+            Assert.NotEqual(stop, w.E.StopPx);
+            w.E.OnMoveStopNotSent();
+            Assert.Equal(stop, w.E.StopPx);
+            Assert.Equal(EngineCommandKind.MoveStop, w.E.OnTick(5014.25, w.Now, 500).Single().Kind);
+        }
+
+        [Fact]
+        public void Cierre_agotado_conserva_el_pedido_de_ATI_al_cambiar_de_dia()
+        {
+            var w = new World().Armed();
+            w.CancelWorks = false;
+            w.Orders = LinkState.Down;
+            w.Working.Add(new ActiveOrder(ProtectionKind.Other, 0));
+            w.To(w.Now.AddSeconds(5));
+            w.Orders = LinkState.Connected;
+            w.To(w.Now.AddSeconds(90));
+            Assert.Contains("ATI", w.E.Detail);
+            w.E.OnClock(Day.AddDays(1).AddSeconds(1), World.Utc(Day.AddDays(1).AddSeconds(1)), 500);
+            Assert.Equal(BotState.Locked, w.E.State);
+            Assert.Contains("ATI", w.E.Detail);
+        }
+
+        [Fact]
+        public void Cuenta_vacia_recien_reconectada_no_termina_el_cierre()
+        {
+            var w = new World().InTrade();
+            w.Orders = LinkState.Down;
+            w.To(w.Now.AddSeconds(5));
+            w.Orders = LinkState.Connected;
+            w.To(w.Now.AddSeconds(5));
+            w.Orders = LinkState.Down;
+            w.To(w.Now.AddSeconds(70)); // vence el plazo con las órdenes caídas
+            Assert.Equal(StateReason.Disconnected, w.E.Reason);
+            w.Position = 0;             // NT8 todavía no repobló la cuenta
+            w.Orders = LinkState.Connected;
+            w.To(w.Now.AddSeconds(8));
+            Assert.Equal(1, w.E.Position);
+            w.Position = 1;
+            w.To(w.Now.AddSeconds(30));
+            Assert.Equal(0, w.Position);
+            Assert.Single(w.Bus.Trades);
+        }
+
+        [Fact]
+        public void De_noche_se_conserva_la_vela_en_vivo_que_el_proveedor_no_publico()
+        {
+            var w = new World().Armed();
+            w.E.SuspendBars();
+            w.E.OnBar1m(Et(9, 48), World.Utc(Et(9, 48)), 5008, 5009, 5007, 5008, 10, 500); // incompleta: abrió antes de volver
+            w.E.OnBar1m(Et(9, 49), World.Utc(Et(9, 49)), 5008, 5009, 5007, 5008, 10, 500);
+            int before = w.Bus.Bars.Count;
+            w.E.OnBarsRecovered(new EtBar[0], Et(9, 47), Et(9, 47, 30), Et(9, 49, 2));
+            DateTime[] sent = w.Bus.Bars.Skip(before).Select(b => b.StartUtc).ToArray();
+            Assert.Equal(new[] { World.Utc(Et(9, 48)) }, sent);
+        }
+
+        [Fact]
+        public void Precio_fuera_del_bracket_exige_dos_ticks()
+        {
+            var w = new World().InTrade();
+            w.Prices = LinkState.Down;
+            w.To(w.Now.AddSeconds(5));
+            w.Prices = LinkState.Connected;
+            w.Price = t => 5017; // toca el target sin llenar
+            w.To(w.Now.AddSeconds(1));
+            Assert.Equal(BotState.InPosition, w.E.State);
+            w.Mute = true;       // no llega otro tick
+            w.To(w.Now.AddSeconds(5));
+            Assert.Equal(BotState.InPosition, w.E.State);
+            w.Mute = false;
+            w.To(w.Now.AddSeconds(3));
+            Assert.Equal(StateReason.Disconnected, w.E.Reason);
         }
 
         [Fact]

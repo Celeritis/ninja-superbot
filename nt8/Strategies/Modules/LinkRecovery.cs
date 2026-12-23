@@ -101,6 +101,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private int _fillReads;
         private int _closeAttempts;
         private int _closesToday;
+        private DateTime? _phantomSince; // cuenta y motor planos, posición interna de NT8 distinta de cero
+        private bool _phantomLocked;
+        private DateTime? _priceMismatchTick;
         private bool _watch;            // hubo un cierre seguro: una entrada tardía se cierra igual
         private DateTime _dayEt = DateTime.MinValue;
         private bool _limitLocked;
@@ -140,7 +143,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _host.RefreshLink();
             bool gap = _lastObserveUtc != DateTime.MinValue && nowUtc - _lastObserveUtc > LinkLimits.Frozen;
             bool down = _host.OrdersLink != LinkState.Connected || _host.PricesLink != LinkState.Connected;
-            if (gap || (down && _guard.Phase == LinkPhase.Ok)) Observe(nowUtc);
+            bool managing = _guard.Phase == LinkPhase.Ok || (_engine.Position != 0 && _engine.TradeLink == TradeLink.Live);
+            if (gap || (down && managing)) Observe(nowUtc);
         }
 
         public void OnBarReceived(DateTime nowUtc) { _lastBarUtc = nowUtc; }
@@ -203,7 +207,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _host.RefreshLink();
             bool ok = _guard.AllowEntry(Sample(_utcNow()), signalCloseUtc);
             SyncEngine();
-            return ok && !Closing;
+            // Con la posición interna de NT8 desfasada, la entrada abriría otra cantidad.
+            return ok && !Closing && !_phantomSince.HasValue;
         }
 
         private void SyncEngine()
@@ -216,6 +221,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 _mismatches = 0;
                 _unsettledSince = null;
                 _leftoverSince = null;
+                _priceMismatchTick = null;
                 _tradeInCut = null;
                 _missing = null;
                 _nextBarsUtc = DateTime.MinValue;
@@ -258,7 +264,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             bool exposed = _engine.Position != 0 || _engine.HasPendingEntry;
             if (_guard.Phase == LinkPhase.Ok)
             {
-                if (_watch && !exposed) WatchFlat(nowUtc);
+                if (!exposed) WatchFlat(nowUtc);
                 return;
             }
             // 15:50 con la verificación en curso: directo al cierre seguro.
@@ -274,8 +280,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 LockAndClose(nowUtc, StateReason.Disconnected, "Cuenta sin comprobar en 60 s con posición o entrada pendiente.");
                 return;
             }
+            if (!exposed) _resumed = false; // el trade retomado se cerró: se comprueba la cuenta plana hasta volver a OK
             if (_host.OrdersLink != LinkState.Connected || !_guard.CanCheckAccount || _resumed) return;
-            if (!exposed && _guard.AccountVerified) return;
             Reconcile(nowUtc, nowEt, equityUsd, cmds);
         }
 
@@ -285,6 +291,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (a == null || !a.Settled || a.CloseOrders > 0)
             {
                 Unsettled(nowUtc);
+                bool flat = _engine.Position == 0 && !_engine.HasPendingEntry;
+                if (flat && a != null && (a.Position != 0 || a.Orders.Count > 0 || a.CloseOrders > 0) &&
+                    nowUtc - _unsettledSince.Value >= LinkLimits.AccountDeadline)
+                    LockAndClose(nowUtc, StateReason.OrderRejected, "Posición u órdenes sin asentar en 60 s con el motor plano.");
                 return;
             }
             // El trade se cerró durante el corte y quedó viva la otra pata del bracket (OCO local).
@@ -297,6 +307,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                     _leftoverSince = nowUtc;
                     _host.CancelOrders();
                 }
+                _guard.AccountRevoked();
                 return;
             }
 
@@ -305,33 +316,36 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             double? price = _guard.LinkBackUtc.HasValue && _lastTickUtc.HasValue && _lastTickUtc.Value >= _guard.LinkBackUtc.Value
                 ? _lastTickPx
                 : (double?)null;
-            ReconcileResult r = AccountReconciler.Evaluate(
-                new EngineView
-                {
-                    Position = _engine.Position, StopPx = _engine.StopPx, TargetPx = _engine.TargetPx,
-                    PendingEntry = _engine.HasPendingEntry
-                },
-                new AccountView { Position = a.Position, Orders = a.Orders, ExitFillFound = fill != null, Price = price },
-                !(_live && _guard.OrdersWereDown), _p.TickSize);
+            ReconcileResult r = Evaluate(a, fill, price);
 
             if (r.Action == ReconcileAction.CloseAndLock)
             {
+                _guard.AccountRevoked();
+                if (price.HasValue && Evaluate(a, fill, null).Action != ReconcileAction.CloseAndLock)
+                {
+                    // Solo contradice el precio: la segunda lectura tiene que ser de otro tick.
+                    if (_mismatches > 0 && _priceMismatchTick == _lastTickUtc) return;
+                    _priceMismatchTick = _lastTickUtc;
+                }
                 if (++_mismatches >= MismatchReads) LockAndClose(nowUtc, r.LockReason, r.Detail);
                 return;
             }
             _mismatches = 0;
             if (r.Action == ReconcileAction.RegisterExit)
             {
+                _guard.AccountRevoked();
                 RegisterExit(fill, cmds);
                 return; // la cuenta se vuelve a leer en el próximo ciclo, ya con el motor plano
             }
             // Con la posición interna de NT8 distinta, una entrada o una salida gestionada abriría otra cantidad.
+            if (_engine.Position == 0) CheckPhantom(nowUtc, a);
             if (a.StrategyPosition != _engine.Position)
             {
                 Unsettled(nowUtc);
                 return;
             }
             _unsettledSince = null;
+            _leftoverSince = null;
             _guard.AccountPassed();
             if (r.Action == ReconcileAction.Hold)
             {
@@ -343,8 +357,42 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (_resumed) _host.Log("Enlace: trade retomado a " + price + ".");
         }
 
+        private ReconcileResult Evaluate(AccountReading a, ExitFill fill, double? price)
+        {
+            return AccountReconciler.Evaluate(
+                new EngineView
+                {
+                    Position = _engine.Position, StopPx = _engine.StopPx, TargetPx = _engine.TargetPx,
+                    PendingEntry = _engine.HasPendingEntry
+                },
+                new AccountView { Position = a.Position, Orders = a.Orders, ExitFillFound = fill != null, Price = price },
+                !(_live && _guard.OrdersWereDown), _p.TickSize);
+        }
+
+        /// <summary>
+        /// Con la cuenta y el motor planos, la posición interna de NT8 tiene que volver a cero cuando llega la ejecución.
+        /// Si a los 60 s no volvió, ninguna orden gestionada es segura: LOCKED hasta reiniciar la estrategia.
+        /// </summary>
+        private void CheckPhantom(DateTime nowUtc, AccountReading a)
+        {
+            if (a.StrategyPosition == 0)
+            {
+                _phantomSince = null;
+                if (_phantomLocked) _engine.OnPhantomCleared();
+                _phantomLocked = false;
+                return;
+            }
+            if (a.Position != 0) return;
+            if (!_phantomSince.HasValue) _phantomSince = nowUtc;
+            if (_phantomLocked || nowUtc - _phantomSince.Value < LinkLimits.AccountDeadline) return;
+            _phantomLocked = true;
+            _watch = true; // el cierre de sesión de NT8 puede abrir una inversa: se cierra
+            _engine.OnPhantomPosition(a.StrategyPosition);
+        }
+
         private void Unsettled(DateTime nowUtc)
         {
+            _guard.AccountRevoked();
             _mismatches = 0;
             if (!_unsettledSince.HasValue) _unsettledSince = nowUtc;
         }
@@ -424,7 +472,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 _flatReads = flat ? _flatReads + 1 : 0;
                 if (_flatReads < SafeClose.StableReads) return;
             }
-            FinishClose();
+            if (!snap.OrdersConnected) return;
+            if (snap.Position != 0 || snap.ActiveOrders > 0 || snap.ActiveCloseOrders > 0)
+            {
+                // Se leyó plana y la posición o una orden reapareció antes de terminar: otro cierre.
+                StartClose(nowUtc, ExitReason.RiskFlatten);
+                return;
+            }
+            // Recién reconectada, la cuenta puede figurar plana sin estarlo: se da por terminado a los 15 s estable.
+            if (_guard.CanCheckAccount) FinishClose();
         }
 
         private void FinishClose()
@@ -448,7 +504,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private void WatchFlat(DateTime nowUtc)
         {
             AccountReading a = _host.ReadAccount(null);
-            if (a == null || a.Position == 0 || a.CloseOrders > 0)
+            if (a != null) CheckPhantom(nowUtc, a);
+            if (!_watch || a == null || a.Position == 0 || a.CloseOrders > 0)
             {
                 _mismatches = 0;
                 return;
@@ -492,7 +549,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 return;
             }
             if (!_guard.BarsPassed(requestUtc)) return;
-            _engine.OnBarsRecovered(r.Bars, gapEt, requestEt);
+            _engine.OnBarsRecovered(r.Bars, gapEt, backEt, requestEt);
             _host.Log("Enlace: velas recuperadas hasta las " + requestEt.ToString("HH:mm") + " ET.");
         }
 

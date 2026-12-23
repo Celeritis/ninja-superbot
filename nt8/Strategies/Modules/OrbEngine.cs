@@ -171,6 +171,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private bool _barsLive = true;
         private TradeLink _tradeLink = TradeLink.Live;
         private readonly SortedDictionary<DateTime, EtBar> _history = new SortedDictionary<DateTime, EtBar>();
+        private bool _closeFailed;         // cierre seguro agotado: el bloqueo y el pedido de ATI no vencen a medianoche
+        private bool _phantom;             // NT8 cree tener una posición que la cuenta no tiene: tampoco vence
         private readonly List<EtBar> _heldBars = new List<EtBar>();
         private DateTime _recoveredToEt = DateTime.MinValue;
         private string _filterFailAtFlat;  // un filtro del día falló al recalcular con un trade abierto
@@ -562,6 +564,33 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (!_retryExit.HasValue) _retryExit = _exitReason;
         }
 
+        /// <summary>
+        /// El break-even no se envió porque el enlace cayó en ese instante. Sin deshacerlo, el stop real no coincidiría con
+        /// el del motor y la verificación cerraría un trade sano.
+        /// </summary>
+        public void OnMoveStopNotSent()
+        {
+            if (_trade != null) _trade.UndoBreakeven();
+        }
+
+        /// <summary>
+        /// La cuenta y el motor están planos, pero la Strategy conserva una posición interna: la próxima orden gestionada
+        /// abriría otra cantidad. LOCKED que no vence hasta <see cref="OnPhantomCleared"/>.
+        /// </summary>
+        public void OnPhantomPosition(int strategyPosition)
+        {
+            _phantom = true;
+            Lock(StateReason.OrderRejected,
+                 "Posición interna de NT8 desfasada (" + strategyPosition + "), cuenta plana: reiniciar la estrategia.",
+                 new List<EngineCommand>());
+        }
+
+        /// <summary>La posición interna volvió a coincidir. El LOCKED dura el día.</summary>
+        public void OnPhantomCleared()
+        {
+            _phantom = false;
+        }
+
         /// <summary>Enlace en OK. Solo generan señal las velas de 5 min que cierran después.</summary>
         public void OnLinkRestored(DateTime okEt)
         {
@@ -590,11 +619,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// <summary>Presupuesto agotado: el detalle pide FLATTEN por ATI (docs/03 §4 capa 3).</summary>
         public void OnSafeCloseFailed()
         {
-            const string msg = "Cierre seguro sin completar: requiere FLATTEN por ATI.";
-            _log(msg);
-            if (_state == BotState.Locked) SetState(BotState.Locked, _reason, msg);
-            else Lock(StateReason.Disconnected, msg, new List<EngineCommand>());
+            _closeFailed = true;
+            _log(CloseFailedDetail);
+            if (_state == BotState.Locked) SetState(BotState.Locked, _reason, CloseFailedDetail);
+            else Lock(StateReason.Disconnected, CloseFailedDetail, new List<EngineCommand>());
         }
+
+        private const string CloseFailedDetail = "Cierre seguro sin completar: requiere FLATTEN por ATI.";
 
         /// <summary>
         /// Cuenta plana al terminar el cierre seguro. Un trade sin ejecución de salida identificada no se escribe en el
@@ -602,6 +633,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// </summary>
         public void OnSafeCloseDone()
         {
+            _closeFailed = false;
             _pendingEntry = null;
             if (_trade != null)
             {
@@ -625,7 +657,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// <paramref name="gapStartEt"/> y se recalculan OR, VWAP, niveles y filtros. No cambia stop, target, R ni cupo, ni
         /// revierte un DONE o un LOCKED.
         /// </summary>
-        public void OnBarsRecovered(IEnumerable<EtBar> bars, DateTime gapStartEt, DateTime requestEt)
+        /// <param name="linkBackEt">Vuelta de los datos: una vela en vivo que abrió después está completa.</param>
+        public void OnBarsRecovered(IEnumerable<EtBar> bars, DateTime gapStartEt, DateTime linkBackEt, DateTime requestEt)
         {
             DateTime gap = new DateTime(gapStartEt.Ticks - gapStartEt.Ticks % TimeSpan.TicksPerMinute, gapStartEt.Kind);
             var stale = new List<DateTime>();
@@ -640,15 +673,20 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 else if (_history.ContainsKey(b.CloseEt)) continue;
                 _history[b.CloseEt] = b;
             }
-            // Cerradas después del pedido, con el enlace ya de vuelta: son las de tiempo real.
+            // Las de tiempo real posteriores al pedido, y las que el proveedor todavía no había publicado (de noche esa
+            // falta no se detecta: un minuto puede no tener operaciones).
             foreach (EtBar b in _heldBars)
             {
-                if (b.CloseEt <= requestEt || b.CloseEt <= gap) continue;
+                if (b.CloseEt <= gap || _history.ContainsKey(b.CloseEt)) continue;
+                if (b.CloseEt <= requestEt && b.CloseEt.AddMinutes(-1) < linkBackEt) continue;
                 _history[b.CloseEt] = b;
                 fresh.Add(b);
             }
+            fresh.Sort((x, y) => x.CloseEt.CompareTo(y.CloseEt));
             _heldBars.Clear();
             _barsLive = true;
+            // Un corte que empezó después de LastEntryET no le quitó entradas al día.
+            if (gapStartEt.TimeOfDay >= _p.LastEntryEt) _barsLostAtFlat = false;
             _recoveredToEt = requestEt;
 
             for (int i = 0; i < fresh.Count; i++)
@@ -1098,7 +1136,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 return;
             // Una posición que sigue abierta no es un bloqueo vencido de ayer. Va antes que el LOCK manual: un RESUME no
             // tiene que habilitar el día.
-            bool foreignOpen = _startupOpen && prevLocked;
+            bool foreignOpen = (_startupOpen || _closeFailed || _phantom) && prevLocked;
             if (foreignOpen || _trade != null)
             {
                 SetState(BotState.PreMarket, StateReason.None, null);
@@ -1466,6 +1504,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         {
             // Un motivo más grave no puede tapar el pedido de ATI con la posición todavía abierta.
             if (_startupFailed) detail = StartupFailedDetail;
+            else if (_closeFailed) detail = CloseFailedDetail;
             if (_state != BotState.Locked)
             {
                 SetBeforeLock(_state, _reason, _detail);

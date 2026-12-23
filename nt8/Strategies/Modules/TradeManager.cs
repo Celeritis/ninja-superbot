@@ -106,6 +106,13 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (-worst > Mae) Mae = -worst;
         }
 
+        /// <summary>El movimiento a break-even no se envió: el stop real sigue siendo el inicial y se vuelve a intentar.</summary>
+        public void UndoBreakeven()
+        {
+            _beDone = false;
+            StopPx = InitialStopPx;
+        }
+
         /// <summary>Pasó TimeStopMin desde la entrada. Sin precio, el PnL es desconocido y se sale (docs/02 §7.1).</summary>
         public bool TimeStopReached(DateTime etTime)
         {
