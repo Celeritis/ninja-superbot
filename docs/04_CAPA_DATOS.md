@@ -1,5 +1,7 @@
-# 04 · Capa de datos y análisis — v0.9.1
+# 04 · Capa de datos y análisis — v0.9.2
 
+> **Cambios v0.9.2:** aviso `BUS_STALLED` cuando un lote de velas frena a los posteriores (§2). Sin migración.
+>
 > **Cambios v0.9.1:** un lote de velas rechazado no frena a los posteriores; sello nuevo al reingestar a mano (§2). Sin migración.
 >
 > **Cambios v0.9:** correcciones de `bars_1m` tras un corte (§2). Sin migración. Ver `docs/adr/0011`.
@@ -63,7 +65,7 @@ Implementado en `db/migrations/0001_init.up.sql` (fuente de verdad del DDL). Enu
   - `week_pnl_before_today_usd`: suma de `pnl_net` desde el lunes ET hasta ayer; cada señal tomada sin trade resta 1R = `filters.stop_pts` × `tick_value / tick_size` (5 USD por punto en MES).
   - `lock_reason`: el más grave de los eventos `component='nt8'` vigentes: `DAILY_LOSS`, `ORDER_REJECTED` y `DISCONNECTED` del día ET; `WEEKLY_LOSS` desde el lunes ET; `EQUITY_FLOOR` posterior al último `RISK_ACK`, sin límite de antigüedad.
   - `complete = false` si quedan lotes de `signals`/`trades` en `bus/`, o si hay en `bus/rejected/` alguno de la semana ET (por el sello del nombre, también en `<nombre>.1.csv`; sin sello cuenta siempre). Se resuelve corrigiendo y reingestando el lote, o retirándolo a mano de la carpeta tras revisarlo; lo mismo para un trade que queda en `bus/` sin su señal. Un lote de hoy se retira recién terminado el día ET: antes devolvería cupo.
-- `bars_1m` admite correcciones: tras un corte, NT8 reenvía las velas recuperadas en un lote nuevo (`docs/02` §7.1) y vale la del lote con sello más reciente. Si un lote de `bars_1m` falla, los posteriores del mismo tipo esperan al siguiente barrido, para que uno viejo no pise la corrección. Uno rechazado ya salió de `bus/` y no los frena. Para reingestar velas a mano, usar un sello nuevo: con el original pisarían correcciones ya aplicadas.
+- `bars_1m` admite correcciones: tras un corte, NT8 reenvía las velas recuperadas en un lote nuevo (`docs/02` §7.1) y vale la del lote con sello más reciente. Si un lote de `bars_1m` falla, los posteriores del mismo tipo esperan al siguiente barrido, para que uno viejo no pise la corrección. Uno rechazado ya salió de `bus/` y no los frena. Si el freno dura 2 minutos o más, un único `system_events` `BUS_STALLED` (`core.ingest`, `ERROR`) por cada freno (se repite si el lote vuelve a trabarse o el core reinicia), con el lote trabado y cuántos esperan. Para reingestar velas a mano, usar un sello nuevo: con el original pisarían correcciones ya aplicadas.
 - `EQUITY_FLOOR` tiene su propia deduplicación, contra la base: una sola fila hasta el próximo `RISK_ACK`, sin importar el día ni los reinicios del core. Así no se renueva a medianoche y un bloqueo posterior al ack siempre queda registrado.
 - `superbot-core risk ack`: exige la estrategia deshabilitada (si hay un heartbeat de menos de 60 s con `EQUITY_FLOOR`, falla y lo dice). Registra `system_events` (`component='core.risk'`, `code='RISK_ACK'`, `WARN`) y levanta `EQUITY_FLOOR`. Es manual, tras la revisión que pide `docs/02` §7. No levanta los demás bloqueos; si el equity sigue bajo el piso, NT8 vuelve a bloquear. Un heartbeat con `ts` anterior o igual al último ack se ignora: es el archivo que dejó la estrategia detenida.
 - Señales rechazadas se guardan siempre (permiten simular filtros alternativos sin NT8).
