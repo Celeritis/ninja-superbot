@@ -5,6 +5,7 @@
 //
 //	superbot-core [flags]                 servicio: ingesta + /api/events + /api/live
 //	superbot-core token init|rotate       crea o rota el token de /api/events
+//	superbot-core db rotate [flags]       cambia y guarda la contraseña de PostgreSQL
 //	superbot-core risk ack [flags]        levanta EQUITY_FLOOR tras la revisión
 package main
 
@@ -26,6 +27,7 @@ import (
 	"github.com/Celeritis/ninja-superbot/core/internal/db"
 	"github.com/Celeritis/ninja-superbot/core/internal/ingest"
 	"github.com/Celeritis/ninja-superbot/core/internal/live"
+	"github.com/Celeritis/ninja-superbot/core/internal/pgcred"
 	"github.com/Celeritis/ninja-superbot/core/internal/token"
 )
 
@@ -35,6 +37,8 @@ func main() {
 	switch {
 	case len(os.Args) > 1 && os.Args[1] == "token":
 		err = tokenCmd(os.Args[2:], token.CredMan{})
+	case len(os.Args) > 1 && os.Args[1] == "db":
+		err = dbCmd(os.Args[2:], pgcred.CredMan{})
 	case len(os.Args) > 1 && os.Args[1] == "risk":
 		err = riskCmd(os.Args[2:])
 	default:
@@ -75,6 +79,39 @@ func tokenCmd(args []string, store token.Store) error {
 	}
 }
 
+// dbCmd: "db rotate" cambia la contraseña del rol de pg-url y la guarda en
+// Credential Manager. La primera vez entra con PGPASSWORD o pgpass.
+func dbCmd(args []string, store pgcred.Store) error {
+	if len(args) == 0 || args[0] != "rotate" {
+		return errors.New("uso: superbot-core db rotate [flags]")
+	}
+	cfg, err := config.Load(args[1:], os.Getenv)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	role, err := pgcred.Rotate(ctx, store, cfg.PGURL)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("contraseña de %s cambiada y guardada en Credential Manager (%s): reiniciar superbot-core\n", role, pgcred.Target)
+	return nil
+}
+
+// openStore abre la base con la contraseña de Credential Manager.
+func openStore(ctx context.Context, dsn string) (*db.Store, error) {
+	pw, err := pgcred.Resolve(pgcred.CredMan{}, dsn)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: %w", err)
+	}
+	store, err := db.Open(ctx, dsn, pw)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: %w", err)
+	}
+	return store, nil
+}
+
 // riskCmd: "risk ack" levanta EQUITY_FLOOR (docs/04 §2). Usa la misma
 // configuración que el servicio.
 func riskCmd(args []string) error {
@@ -91,9 +128,9 @@ func riskCmd(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	store, err := db.Open(ctx, cfg.PGURL)
+	store, err := openStore(ctx, cfg.PGURL)
 	if err != nil {
-		return fmt.Errorf("postgres: %w", err)
+		return err
 	}
 	defer store.Close()
 	acked, err := daystate.Ack(ctx, cfg.BusDir, reg, store, time.Now())
@@ -130,9 +167,9 @@ func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	store, err := db.Open(ctx, cfg.PGURL)
+	store, err := openStore(ctx, cfg.PGURL)
 	if err != nil {
-		return fmt.Errorf("postgres: %w", err)
+		return err
 	}
 	defer store.Close()
 

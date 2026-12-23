@@ -16,7 +16,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"unicode/utf16"
+
+	"github.com/Celeritis/ninja-superbot/core/internal/credman"
 )
 
 const (
@@ -33,8 +34,33 @@ const (
 // ErrNotFound: no hay credencial guardada (ejecutar `superbot-core token init`).
 var ErrNotFound = errors.New("token no encontrado en Credential Manager (ejecutar: superbot-core token init)")
 
-// ErrUnsupported: el sistema no tiene Credential Manager.
-var ErrUnsupported = errors.New("el Credential Manager solo está disponible en Windows")
+// CredMan es el Store sobre Windows Credential Manager del usuario actual.
+// Fuera de Windows no hay almacén: el core no arranca la API sin token
+// (fail-closed) y los tests usan un doble.
+type CredMan struct{}
+
+// Load lee el token y valida que la credencial sea la esperada.
+func (CredMan) Load() (string, error) {
+	tok, err := credman.Read(Target, User)
+	if errors.Is(err, credman.ErrNotFound) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return tok, Validate(tok)
+}
+
+// Exists informa si la credencial ya existe, aunque sea inválida.
+func (CredMan) Exists() (bool, error) { return credman.Exists(Target) }
+
+// Save crea o reemplaza la credencial.
+func (CredMan) Save(tok string) error {
+	if err := Validate(tok); err != nil {
+		return err
+	}
+	return credman.Write(Target, User, tok, "superbot-core: token de POST /api/events")
+}
 
 // Store lee y escribe el token. La implementación real es Credential
 // Manager (Windows); los tests usan un doble.
@@ -65,29 +91,6 @@ func Validate(tok string) error {
 		return errors.New("token mal formado (regenerar con: superbot-core token rotate)")
 	}
 	return nil
-}
-
-// EncodeBlob codifica el token como lo guarda python-keyring: UTF-16LE.
-func EncodeBlob(tok string) []byte {
-	u := utf16.Encode([]rune(tok))
-	b := make([]byte, 2*len(u))
-	for i, c := range u {
-		b[2*i] = byte(c)
-		b[2*i+1] = byte(c >> 8)
-	}
-	return b
-}
-
-// DecodeBlob es la inversa de EncodeBlob.
-func DecodeBlob(b []byte) (string, error) {
-	if len(b)%2 != 0 {
-		return "", errors.New("blob de credencial con longitud impar (no es UTF-16LE)")
-	}
-	u := make([]uint16, len(b)/2)
-	for i := range u {
-		u[i] = uint16(b[2*i]) | uint16(b[2*i+1])<<8
-	}
-	return string(utf16.Decode(u)), nil
 }
 
 // Verifier compara tokens en tiempo constante. Guarda solo el hash SHA-256

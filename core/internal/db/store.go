@@ -38,11 +38,15 @@ type Store struct {
 
 var _ ingest.Store = (*Store)(nil)
 
-// Open crea el pool y verifica la conexión.
-func Open(ctx context.Context, url string) (*Store, error) {
+// Open crea el pool y verifica la conexión. Con password vacía, pgx la busca
+// en PGPASSWORD o pgpass.
+func Open(ctx context.Context, url, password string) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, err
+	}
+	if password != "" {
+		cfg.ConnConfig.Password = password
 	}
 	cfg.ConnConfig.RuntimeParams["application_name"] = "superbot-core"
 	cfg.ConnConfig.RuntimeParams["timezone"] = "UTC"

@@ -148,7 +148,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := db.Open(ctx, ingestURL)
+	store, err := db.Open(ctx, ingestURL, "")
 	if err != nil {
 		t.Fatal(err)
 	}
