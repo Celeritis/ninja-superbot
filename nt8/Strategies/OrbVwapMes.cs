@@ -589,7 +589,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
             public void RequestBars(DateTime fromEt, DateTime requestUtc) { _s.RequestBars(fromEt, requestUtc); }
 
-            public void Log(string message) { _s.Log("OrbVwapMes: " + message, LogLevel.Warning); }
+            public void Log(string message) { OrbVwapMes.Log("OrbVwapMes: " + message, LogLevel.Warning); }
         }
 
         private int SignedPosition()
