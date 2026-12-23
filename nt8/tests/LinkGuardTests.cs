@@ -124,6 +124,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             s.Orders = s.Prices = LinkState.Connected;
             int secs = s.RunToOk();
             Assert.InRange(secs, 15, 80);
+            s.Run(1);
             Assert.True(s.G.AllowEntry(s.Sample(), s.Now));
         }
 
@@ -298,7 +299,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             s.Now = s.Now.AddSeconds(31);
             Assert.Equal(LinkPhase.Cut, s.G.Update(s.Sample()));
             Assert.Equal(CutCause.Frozen, s.G.Cause);
-            Assert.Equal(before, s.G.GapStartUtc);
+            Assert.True(s.G.GapStartUtc <= before);
             Assert.False(s.G.CanCheckAccount); // la estabilidad previa no vale
             Assert.True(s.RunToOk() > 0);
             s.Now = s.Now.AddSeconds(-5);
@@ -318,12 +319,16 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             s.G.Update(s.Sample());
             Assert.False(s.G.AccountVerified);
             Assert.False(s.G.CanCheckAccount);
+            Assert.False(s.G.AccountDeadlineExpired); // plazo nuevo
+            s.Run(61);
+            Assert.True(s.G.AccountDeadlineExpired);
         }
 
         [Fact]
         public void Entrada_con_señal_vieja_no_se_envia_y_corta()
         {
             Sim s = Sim.Ok();
+            s.Run(60);
             Assert.True(s.G.AllowEntry(s.Sample(), s.Now.AddSeconds(-30)));
             Assert.False(s.G.AllowEntry(s.Sample(), s.Now.AddSeconds(-31)));
             Assert.Equal(CutCause.Frozen, s.G.Cause);
@@ -355,6 +360,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
                 Assert.Equal(i, s.G.CutsToday);
             }
             Assert.True(s.G.CutLimitReached);
+            s.Run(1);
+            Assert.Equal(LinkPhase.Ok, s.G.Phase);
+            Assert.False(s.G.AllowEntry(s.Sample(), s.Now));
             s.Rth = false;
             s.Now = s.Now.Date.AddDays(1).AddHours(6);
             s.G.Update(s.Sample());
@@ -375,6 +383,144 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             s.Orders = LinkState.Down;
             s.Run(1);
             Assert.Equal(expected, s.G.CutsToday);
+        }
+
+        [Fact]
+        public void Señal_cerrada_durante_el_corte_no_se_persigue()
+        {
+            Sim s = Sim.Ok();
+            s.Orders = s.Prices = LinkState.Down;
+            s.Run(5);
+            s.Orders = s.Prices = LinkState.Connected;
+            Assert.True(s.RunToOk() > 0);
+            DateTime ok = s.G.OkSinceUtc;
+            Assert.Equal(s.Now, ok);
+            s.Run(5);
+            Assert.False(s.G.AllowEntry(s.Sample(), ok.AddSeconds(-10)));
+            Assert.False(s.G.AllowEntry(s.Sample(), ok));
+            Assert.Equal(LinkPhase.Ok, s.G.Phase); // se descarta sin abrir otro corte
+            Assert.True(s.G.AllowEntry(s.Sample(), ok.AddSeconds(1)));
+        }
+
+        [Theory]
+        [InlineData(CutCause.Startup)]
+        [InlineData(CutCause.Frozen)]
+        [InlineData(CutCause.Prices)]
+        public void El_plazo_corre_desde_que_vuelven_las_ordenes(CutCause cause)
+        {
+            Sim s = cause == CutCause.Startup ? new Sim(Ten) : Sim.Ok();
+            if (cause == CutCause.Frozen) s.Now = s.Now.AddSeconds(40);
+            if (cause == CutCause.Prices) s.Prices = LinkState.Down;
+            s.G.Update(s.Sample());
+            s.Run(3);
+            Assert.Equal(cause, s.G.Cause);
+            s.Orders = LinkState.Down;
+            s.Run(300);
+            Assert.False(s.G.AccountDeadlineExpired);
+            s.Orders = LinkState.Connected;
+            s.Run(60);
+            Assert.False(s.G.AccountDeadlineExpired);
+            s.Run(1);
+            Assert.True(s.G.AccountDeadlineExpired);
+        }
+
+        [Fact]
+        public void Precios_conectados_sin_ticks_no_fijan_la_vuelta()
+        {
+            Sim s = Sim.Ok();
+            s.Prices = LinkState.Down;
+            s.Run(5);
+            s.Prices = LinkState.Connected;
+            s.Mute = true;
+            s.Run(120);
+            Assert.Null(s.G.LinkBackUtc);
+            Assert.False(s.G.BarsPassed(s.Now));
+            s.Mute = false;
+            s.Run(1);
+            Assert.Equal(s.Now, s.G.LinkBackUtc);
+        }
+
+        [Fact]
+        public void Un_tick_de_una_reconexion_anterior_no_alcanza()
+        {
+            Sim s = Sim.Ok();
+            s.Prices = LinkState.Down;
+            s.Run(5);
+            s.Prices = LinkState.Connected;
+            s.Run(5); // llega un tick
+            s.Prices = LinkState.Down;
+            s.Run(5);
+            s.Prices = LinkState.Connected;
+            s.Mute = true;
+            s.Run(30);
+            Assert.Null(s.G.LinkBackUtc);
+            Assert.Equal(-1, s.RunToOk(200));
+        }
+
+        [Fact]
+        public void Si_enmudece_esperando_la_cuenta_caducan_las_velas()
+        {
+            Sim s = Sim.Ok();
+            s.Prices = LinkState.Down;
+            s.Run(5);
+            s.Prices = LinkState.Connected;
+            for (int i = 0; i < 90; i++) { s.Run(1); s.G.BarsPassed(s.Now); }
+            Assert.True(s.G.BarsVerified);
+            s.Mute = true;
+            s.Run(160);
+            Assert.False(s.G.BarsVerified);
+            Assert.Null(s.G.LinkBackUtc);
+        }
+
+        [Fact]
+        public void Congelado_y_caido_a_la_vez_conserva_el_hueco()
+        {
+            Sim s = Sim.Ok();
+            s.Rth = false;
+            s.Run(1);
+            DateTime before = s.Now;
+            s.Now = s.Now.AddMinutes(20);
+            s.Orders = s.Prices = LinkState.Down;
+            s.G.Update(s.Sample());
+            Assert.Equal(CutCause.Orders, s.G.Cause);
+            Assert.Equal(before, s.G.GapStartUtc);
+        }
+
+        [Fact]
+        public void En_rth_el_hueco_empieza_en_la_ultima_vela()
+        {
+            Sim s = Sim.Ok();
+            while (s.Now.Second != 0) s.Run(1);
+            DateTime bar = s.Now;
+            s.Run(40);
+            s.Prices = LinkState.Down;
+            s.Run(1);
+            Assert.Equal(bar, s.G.GapStartUtc);
+        }
+
+        [Fact]
+        public void Reloj_hacia_atras_con_feed_mudo_no_usa_marcas_futuras()
+        {
+            Sim s = Sim.Ok();
+            s.Run(60);
+            s.Mute = true;
+            s.Now = s.Now.AddMinutes(-5);
+            s.G.Update(s.Sample());
+            Assert.Equal(-1, s.RunToOk(600)); // el último tick "futuro" no sirve ni al alcanzarlo el reloj
+        }
+
+        [Fact]
+        public void Reloj_hacia_atras_en_un_corte_no_alarga_el_plazo()
+        {
+            Sim s = Sim.Ok();
+            s.Orders = LinkState.Down;
+            s.Run(5);
+            s.Orders = LinkState.Connected;
+            s.Run(30);
+            s.Now = s.Now.AddMinutes(-5);
+            s.G.Update(s.Sample());
+            s.Run(32);
+            Assert.True(s.G.AccountDeadlineExpired);
         }
 
         [Fact]

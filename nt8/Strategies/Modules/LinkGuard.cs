@@ -59,6 +59,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private DateTime _okSinceUtc;
         private DateTime _cutStartUtc;
         private DateTime _gapStartUtc;
+        private DateTime _tickFloorUtc;
+        private DateTime? _staleTickUtc;
+        private DateTime? _staleBarUtc;
         private DateTime? _linkBackUtc;
         private CutCause _cause = CutCause.Startup;
         private bool _ordersWereDown;
@@ -80,9 +83,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public CutCause Cause { get { return _cause; } }
         /// <summary>Inicio (UTC) del corte en curso o del último.</summary>
         public DateTime CutStartUtc { get { return _cutStartUtc; } }
+        /// <summary>Último rearme (UTC). Una señal cerrada antes o en ese instante no se opera.</summary>
+        public DateTime OkSinceUtc { get { return _okSinceUtc; } }
         /// <summary>
-        /// Desde cuándo pueden faltar o ser falsas las velas (UTC): la última señal de vida antes del corte. En un feed
-        /// mudo o un congelamiento es anterior a <see cref="CutStartUtc"/>.
+        /// Desde cuándo pueden faltar o ser falsas las velas (UTC): la última señal de vida antes del corte
+        /// (en RTH, la última vela 1m recibida). Suele ser anterior a <see cref="CutStartUtc"/>.
         /// </summary>
         public DateTime GapStartUtc { get { return _gapStartUtc; } }
         /// <summary>Vuelta de los datos (UTC), o null si todavía no volvieron.</summary>
@@ -132,6 +137,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
             bool orders = s.Orders == LinkState.Connected;
             bool prices = s.Prices == LinkState.Connected;
+            // Una marca en el futuro es anterior a un salto de reloj hacia atrás: no prueba nada, tampoco cuando el reloj
+            // la alcance.
+            if (s.LastTickUtc > s.NowUtc) _staleTickUtc = s.LastTickUtc;
+            if (s.LastBarUtc > s.NowUtc) _staleBarUtc = s.LastBarUtc;
+            if (_staleTickUtc.HasValue && s.LastTickUtc == _staleTickUtc) s.LastTickUtc = null;
+            if (_staleBarUtc.HasValue && s.LastBarUtc == _staleBarUtc) s.LastBarUtc = null;
 
             if (!_started)
             {
@@ -143,7 +154,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 CutCause? sign = Sign(s, orders, prices, frozen);
                 if (sign.HasValue)
                 {
-                    BeginCut(s.NowUtc, sign.Value, GapStart(s, sign.Value));
+                    BeginCut(s.NowUtc, sign.Value, GapStart(s));
                     Count(nowEt);
                 }
             }
@@ -160,6 +171,16 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 _ordersStableSince = null;
                 _linkStableSince = null;
                 _linkBackUtc = null;
+                _tickFloorUtc = s.NowUtc;
+                // Si la cuenta ya estaba comprobada, el plazo se había cumplido: hay que repetirla con un plazo nuevo.
+                if (_accountOk) _ordersBackUtc = null;
+                if (s.NowUtc < _lastUtc)
+                {
+                    // Las marcas propias se corren con el reloj para no quedar en el futuro.
+                    if (_ordersBackUtc.HasValue) _ordersBackUtc = _ordersBackUtc.Value + (s.NowUtc - _lastUtc);
+                    if (_cutStartUtc > s.NowUtc) _cutStartUtc = s.NowUtc;
+                    if (_gapStartUtc > s.NowUtc) _gapStartUtc = s.NowUtc;
+                }
                 _accountOk = false;
                 _barsOk = false;
             }
@@ -172,6 +193,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             else
             {
                 _ordersStableSince = null;
+                // Primera caída de órdenes del corte: el plazo corre desde que vuelvan, no desde antes.
+                if (!_ordersWereDown) _ordersBackUtc = null;
                 _ordersWereDown = true;
             }
 
@@ -189,10 +212,20 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _lastUtc = s.NowUtc;
             if (_phase == LinkPhase.Ok) return _phase;
 
-            // En RTH, "Connected" no alcanza: hace falta un tick posterior al inicio del corte (feed mudo).
-            bool ticks = !s.RthOpenUtc.HasValue || (s.LastTickUtc.HasValue && s.LastTickUtc.Value > _cutStartUtc);
+            if (_linkBackUtc.HasValue && s.RthOpenUtc.HasValue && IsMute(s, _linkBackUtc.Value))
+            {
+                // Los datos volvieron y enmudecieron antes del OK: lo recuperado ya no llega hasta ahora.
+                _barsOk = false;
+                _linkBackUtc = null;
+                _tickFloorUtc = s.NowUtc;
+            }
+
+            // En RTH, "Connected" no alcanza: hace falta un tick de esta reconexión y posterior al corte (feed mudo).
+            bool ticks = !s.RthOpenUtc.HasValue ||
+                         (s.LastTickUtc.HasValue && _linkStableSince.HasValue && s.LastTickUtc.Value > _tickFloorUtc &&
+                          s.LastTickUtc.Value >= _linkStableSince.Value);
             if (_linkStableSince.HasValue && ticks && !_linkBackUtc.HasValue)
-                _linkBackUtc = _linkStableSince.Value > _cutStartUtc ? _linkStableSince.Value : s.NowUtc;
+                _linkBackUtc = s.RthOpenUtc.HasValue ? s.LastTickUtc.Value : s.NowUtc;
 
             _phase = CanCheckAccount ? LinkPhase.Verifying : LinkPhase.Cut;
             if (_accountOk && _barsOk && ticks && _linkStableSince.HasValue &&
@@ -232,9 +265,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// </summary>
         public bool AllowEntry(LinkSample s, DateTime signalCloseUtc)
         {
-            if (Update(s) != LinkPhase.Ok) return false;
+            if (Update(s) != LinkPhase.Ok || CutLimitReached) return false;
+            // Señal cerrada durante el corte o la verificación: no se persigue.
+            if (signalCloseUtc <= _okSinceUtc) return false;
             if (s.NowUtc - signalCloseUtc <= LinkLimits.Frozen) return true;
-            BeginCut(s.NowUtc, CutCause.Frozen, signalCloseUtc);
+            BeginCut(s.NowUtc, CutCause.Frozen, GapStart(s) < signalCloseUtc ? GapStart(s) : signalCloseUtc);
             Count(SessionFilter.UtcToEt(s.NowUtc));
             _ordersStableSince = s.NowUtc;
             _linkStableSince = s.NowUtc;
@@ -247,21 +282,29 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (!orders) return CutCause.Orders;
             if (!prices) return CutCause.Prices;
             if (frozen) return CutCause.Frozen;
-            if (s.RthOpenUtc.HasValue)
-            {
-                DateTime since = s.RthOpenUtc.Value;
-                if (_okSinceUtc > since) since = _okSinceUtc;
-                if (s.LastBarUtc.HasValue && s.LastBarUtc.Value > since) since = s.LastBarUtc.Value;
-                if (s.NowUtc - since > LinkLimits.MuteFeed) return CutCause.MuteFeed;
-            }
+            if (s.RthOpenUtc.HasValue && IsMute(s, _okSinceUtc)) return CutCause.MuteFeed;
             return null;
         }
 
-        private DateTime GapStart(LinkSample s, CutCause cause)
+        /// <summary>Más de 90 s sin vela 1m desde lo último que ocurra: la apertura, la vuelta del enlace o una vela.</summary>
+        private static bool IsMute(LinkSample s, DateTime backUtc)
         {
-            if (cause == CutCause.Frozen) return _lastUtc;
-            if (cause == CutCause.MuteFeed) return s.LastBarUtc ?? s.RthOpenUtc ?? s.NowUtc;
-            return s.NowUtc;
+            DateTime since = s.RthOpenUtc.Value;
+            if (backUtc > since) since = backUtc;
+            if (s.LastBarUtc.HasValue && s.LastBarUtc.Value > since) since = s.LastBarUtc.Value;
+            return s.NowUtc - since > LinkLimits.MuteFeed;
+        }
+
+        /// <summary>Lo más viejo entre el ciclo anterior y, en RTH, la última vela: vale para signos simultáneos.</summary>
+        private DateTime GapStart(LinkSample s)
+        {
+            DateTime gap = _lastUtc < s.NowUtc ? _lastUtc : s.NowUtc;
+            if (s.RthOpenUtc.HasValue)
+            {
+                DateTime bar = s.LastBarUtc ?? s.RthOpenUtc.Value;
+                if (bar < gap) gap = bar;
+            }
+            return gap;
         }
 
         private void BeginCut(DateTime nowUtc, CutCause cause, DateTime gapStartUtc)
@@ -269,6 +312,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _phase = LinkPhase.Cut;
             _cause = cause;
             _cutStartUtc = nowUtc;
+            _tickFloorUtc = nowUtc;
             _gapStartUtc = gapStartUtc < nowUtc ? gapStartUtc : nowUtc;
             _linkBackUtc = null;
             _ordersWereDown = false;

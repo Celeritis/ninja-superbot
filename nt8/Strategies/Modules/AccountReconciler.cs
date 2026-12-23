@@ -14,7 +14,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         Resume,
         /// <summary>Sin precio válido: mantener el trade con su bracket y repetir la comprobación en cada ciclo.</summary>
         Hold,
-        /// <summary>El stop o el target se ejecutó: registrar el trade y cancelar la orden sobrante.</summary>
+        /// <summary>El stop o el target se ejecutó: registrar el trade y cancelar la orden sobrante. La cuenta queda comprobada
+        /// recién cuando esa cancelación llega a un estado terminal; hasta entonces no se vuelve a evaluar.</summary>
         RegisterExit,
         /// <summary>Cierre seguro de lo que haya en la cuenta (cancelar, esperar, releer, cerrar) y LOCKED.</summary>
         CloseAndLock
@@ -75,7 +76,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (engine == null) throw new ArgumentNullException("engine");
             if (account == null) throw new ArgumentNullException("account");
             if (!(tickSize > 0)) throw new ArgumentOutOfRangeException("tickSize");
-            int orders = account.Orders == null ? 0 : account.Orders.Count;
+            // Consulta fallida ≠ sin órdenes: no hay evidencia, el llamador sigue verificando.
+            if (account.Orders == null) throw new ArgumentException("Órdenes de la cuenta desconocidas.", "account");
+            int orders = account.Orders.Count;
 
             if (engine.PendingEntry)
                 return Lock(StateReason.Disconnected, "Entrada sin confirmar al volver del corte.");
@@ -91,7 +94,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
             if (account.Position == 0)
             {
-                if (account.ExitFillFound) return Do(ReconcileAction.RegisterExit);
+                // A lo sumo queda la otra pata del bracket (con OCO local puede seguir viva).
+                bool leftoverOk = orders == 0 || (orders == 1 && account.Orders[0].Kind != ProtectionKind.Other);
+                if (account.ExitFillFound && leftoverOk) return Do(ReconcileAction.RegisterExit);
+                if (account.ExitFillFound)
+                    return Lock(StateReason.Disconnected, "Cuenta plana con órdenes que no son del bracket.");
                 return Lock(StateReason.Disconnected, "Cuenta plana sin ejecución de salida identificada.");
             }
             if (account.Position != engine.Position)
@@ -114,7 +121,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         private static bool HasExactBracket(EngineView e, AccountView a, double tick)
         {
-            if (a.Orders == null || a.Orders.Count != 2) return false;
+            if (a.Orders.Count != 2) return false;
             bool stop = false, target = false;
             foreach (ActiveOrder o in a.Orders)
             {

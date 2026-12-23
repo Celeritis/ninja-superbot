@@ -98,6 +98,20 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Check(Long(), found, ReconcileAction.RegisterExit, StateReason.None);
             Check(Long(), found, ReconcileAction.RegisterExit, StateReason.None, canResume: false);
             Check(Long(), Account(0, 7005), ReconcileAction.CloseAndLock, StateReason.Disconnected);
+
+            AccountView two = Account(0, 7010, Stop(7000), Stop(7000));
+            two.ExitFillFound = true;
+            Check(Long(), two, ReconcileAction.CloseAndLock, StateReason.Disconnected);
+            AccountView other = Account(0, 7010, new ActiveOrder(ProtectionKind.Other, 7005));
+            other.ExitFillFound = true;
+            Check(Long(), other, ReconcileAction.CloseAndLock, StateReason.Disconnected);
+        }
+
+        [Fact]
+        public void Ordenes_desconocidas_no_son_evidencia()
+        {
+            Assert.Throws<ArgumentException>(
+                () => AccountReconciler.Evaluate(Flat(), new AccountView { Orders = null }, true, 0.25));
         }
 
         [Theory]
@@ -204,6 +218,28 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         {
             Assert.False(BarRecovery.Check(new[] { Bar(Et(2, 59)), Bar(Et(3, 31)) }, Et(3, 32), Et(3, 0), Et(3, 30), Globex).Complete);
             Assert.True(BarRecovery.Check(new[] { Bar(Et(3, 12)) }, Et(3, 32), Et(3, 0), Et(3, 30), Globex).Complete);
+        }
+
+        [Fact]
+        public void Noche_de_18_a_24_tambien_exige_velas()
+        {
+            List<EtBar> rth = Range(Et(9, 31), Et(16, 0));
+            Assert.False(BarRecovery.Check(rth, Et(20, 0), Et(18, 5), Et(19, 59), Globex).Complete);
+            rth.Add(Bar(Et(19, 0)));
+            Assert.True(BarRecovery.Check(rth, Et(20, 0), Et(18, 5), Et(19, 59), Globex).Complete);
+        }
+
+        [Fact]
+        public void Corte_de_la_rth_de_ayer_a_hoy_exige_la_rth_de_ayer_y_cada_tramo()
+        {
+            DateTime prev = Day.AddDays(-1);
+            List<EtBar> bars = Range(prev + new TimeSpan(14, 1, 0), prev + new TimeSpan(16, 0, 0));
+            DateTime start = prev + new TimeSpan(14, 0, 0);
+            Assert.False(BarRecovery.Check(new[] { Bar(Et(3, 0)) }, Et(8, 1), start, Et(8, 0), Globex).Complete);
+            bars.Add(Bar(Et(3, 0)));
+            Assert.False(BarRecovery.Check(bars, Et(8, 1), start, Et(8, 0), Globex).Complete); // falta 16:00–17:00
+            bars.Add(Bar(prev + new TimeSpan(16, 30, 0)));
+            Assert.True(BarRecovery.Check(bars, Et(8, 1), start, Et(8, 0), Globex).Complete);
         }
 
         [Fact]

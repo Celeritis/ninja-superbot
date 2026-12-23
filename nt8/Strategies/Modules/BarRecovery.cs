@@ -82,18 +82,29 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                     return new BarRecoveryResult(bars, "Falta la vela de " + t.ToString("HH:mm") + " ET.");
             }
 
-            // Noche: un minuto sin operaciones no tiene vela, así que no se exige cada una.
-            DateTime nightEnd = cutEndEt < rthOpen ? cutEndEt : rthOpen;
-            int tradingMinutes = 0;
+            // Tramo cortado: cada minuto RTH (también de un día anterior, por PDH/PDL) y, en cada tramo nocturno de 5 min o
+            // más de mercado abierto, al menos una vela. De noche un minuto sin operaciones no tiene vela.
+            DateTime end = cutEndEt < lastClosed ? cutEndEt : lastClosed;
+            int night = 0;
             bool any = false;
-            for (DateTime t = FloorMinute(cutStartEt).AddMinutes(1); t <= nightEnd; t = t.AddMinutes(1))
+            for (DateTime t = FloorMinute(cutStartEt).AddMinutes(1); t <= end; t = t.AddMinutes(1))
             {
-                if (!isTradingMinute(t)) continue;
-                tradingMinutes++;
-                if (byClose.ContainsKey(t)) any = true;
+                bool trading = isTradingMinute(t);
+                bool has = byClose.ContainsKey(t);
+                bool rth = t.TimeOfDay > SessionFilter.RthOpenEt && t.TimeOfDay <= PreMarketLevels.RthCloseEt;
+                if (trading && !rth)
+                {
+                    night++;
+                    any |= has;
+                    continue;
+                }
+                if (trading && !has)
+                    return new BarRecoveryResult(bars, "Falta la vela de " + t.ToString("yyyy-MM-dd HH:mm") + " ET.");
+                if (night >= NightMinutesNeedingBar && !any) return NightMissing(bars, night);
+                night = 0;
+                any = false;
             }
-            if (tradingMinutes >= NightMinutesNeedingBar && !any)
-                return new BarRecoveryResult(bars, "Sin velas dentro del corte (" + tradingMinutes + " min de mercado).");
+            if (night >= NightMinutesNeedingBar && !any) return NightMissing(bars, night);
 
             return new BarRecoveryResult(bars, null);
         }
@@ -126,6 +137,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             }
             bar5m = new EtBar(closeEt, found[0].Open, high, low, found[4].Close, volume);
             return true;
+        }
+
+        private static BarRecoveryResult NightMissing(List<EtBar> bars, int minutes)
+        {
+            return new BarRecoveryResult(bars, "Sin velas en un tramo nocturno del corte (" + minutes + " min de mercado).");
         }
 
         private static DateTime FloorMinute(DateTime t)
