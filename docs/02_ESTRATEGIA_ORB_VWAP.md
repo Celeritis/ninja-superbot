@@ -1,6 +1,6 @@
 # 02 · Estrategia ORB + VWAP — Especificación v0.9.2
 
-> **Cambios v0.9.2:** precios y órdenes que caen en el mismo incidente cuentan como un solo corte, y al arrancar se reenvían las velas de la sesión (§7.1). Si NT8 cierra la conexión y deshabilita la estrategia, la reactiva el RPA (`docs/03` §4.1). El conteo y el reenvío están en la estrategia 0.3.1; la reactivación, **pendiente de implementar**. Ver `docs/adr/0014`.
+> **Cambios v0.9.2:** precios y órdenes que caen en el mismo incidente cuentan como un solo corte, y al arrancar se reenvían las velas de la sesión (§7.1). Si NT8 cierra la conexión y deshabilita la estrategia, la reactiva el RPA (`docs/03` §4.1). El conteo y el reenvío están en la estrategia 0.3.2; la reactivación, **pendiente de implementar**. Ver `docs/adr/0014`.
 
 > **Cambios v0.9.1:** se define la salida `VwapTrail` (§6) y se agregan `BreakEvenOn` y `TimeStopOn` (§9) para las pruebas de F2 (`docs/05` §2.1). Los valores para sim/vivo no cambian. Ver `docs/adr/0013`.
 
