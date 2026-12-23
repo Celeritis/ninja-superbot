@@ -40,7 +40,7 @@
 | Hora | Tarea |
 |---|---|
 | 08:00 | Pre-market: NT8 arriba/login, conexión, datos, saldo, roll, noticias ⇒ `day_config.json` |
-| 09:20 | Estrategia habilitada + heartbeat vivo (si no, habilitar por UI con las comprobaciones de §4.1; con apagado manual o `EQUITY_FLOOR` sin `risk ack`, solo avisa) |
+| 09:20 | Estrategia habilitada + heartbeat vivo (si no, habilitar por UI con las condiciones de §4.1 punto 3, salvo las de `gave_up_ts` y conteo de `Panic`) |
 | 09:30–15:50 | Watchdog cada 15 s |
 | 16:15 | EOD: el core procesa trades y métricas; reporte Telegram |
 | 17:00–18:00 | Mantenimiento: reinicio NT8, logs, backup. Sábado: Windows Update + reboot |
@@ -96,21 +96,21 @@ NT8 reintenta durante un rato (~105 s medidos). Después registra `Panic`, cierr
   - `gave_up_ts`: el **primer** `Panic` desde que la estrategia estuvo viva. No cambia con intentos fallidos ni con otra caída antes de reactivarla.
   - `account_position` y `active_orders`: posición real y órdenes no terminales de la cuenta en el instrumento; null sin lectura válida.
 
-**2. RPA: ordena la cuenta.** Con el heartbeat detenido y `orders_connected = true` durante 30 s, corresponda o no reactivar:
+**2. RPA: ordena la cuenta.** Con el heartbeat detenido (más de 60 s sin actualizarse) y `orders_connected = true` durante 30 s, corresponda o no reactivar:
 - `account_position` o `active_orders` null ⇒ espera y avisa.
-- Alguno distinto de 0 ⇒ FLATTEN por ATI, también si solo hay órdenes: un stop huérfano puede abrir una posición inversa. A los 120 s, si sigue habiendo posición y ninguna orden activa en dos lecturas separadas 15 s, un segundo y último FLATTEN. Si no alcanza, alerta crítica cada 60 s hasta que René confirme.
+- Alguno distinto de 0 ⇒ FLATTEN por ATI, también si solo hay órdenes: un stop huérfano puede abrir una posición inversa. A los 120 s, si sigue habiendo posición y ninguna orden activa en dos lecturas separadas 15 s, un segundo y último FLATTEN, también con 30 s de `orders_connected`. Si no alcanza, alerta crítica cada 60 s hasta que René confirme.
 
 **3. RPA: reactiva la estrategia** si se cumple todo:
 - El último `heartbeat.ts` está entre 20 s antes y 5 s después de `gave_up_ts`. Si no, la detuvo otra cosa (René, un error): avisa y no reactiva.
 - `status = CONNECTED` durante 30 s, y posición y órdenes en 0 durante 15 s seguidos.
 - No hizo falta FLATTEN en el punto 2. Si hizo falta, no se reactiva hasta el día ET siguiente.
-- Es el primer `Panic` del día ET entre 09:30 y `LastEntryET`. Con el segundo no se reactiva hasta el día siguiente: cada arranque pone en cero el conteo de cortes de `docs/02` §7.1. Tope general: 3 reactivaciones por día ET.
-- Si el último heartbeat del día tenía `LOCKED` con motivo distinto de `MANUAL_LOCK`, `day_state.json` es posterior y trae `lock_reason`. Si no, espera al core y avisa.
-- No hay un apagado manual vigente (`/off` por Telegram, hasta `/on`).
+- No hubo más de un `Panic` en el día ET entre 09:30 y `LastEntryET`; los de otras horas no suman a este límite. Con el segundo no se reactiva hasta el día siguiente: cada arranque pone en cero el conteo de cortes de `docs/02` §7.1. Tope general: 3 reactivaciones por día ET.
+- Si el último heartbeat del día tenía `LOCKED` con motivo distinto de `MANUAL_LOCK`, `day_state.json` es posterior y trae `lock_reason`. Si no, espera al core y avisa. Con `EQUITY_FLOOR` sin `risk ack` no se reactiva: avisa.
+- No hay un apagado manual (`/off` por Telegram) ni una revisión pendiente de un trade interrumpido. Ambos se levantan solo con `/on`.
 
-Para habilitar, lee la casilla y exige una sola fila `OrbVwapMes`, con la cuenta y el instrumento configurados y deshabilitada; si no, no toca nada y avisa. Desde el pedido no envía FLATTEN durante 60 s: el cierre de una posición que aparezca es de la estrategia (`docs/02` §7). Si el heartbeat vuelve, rige §4. Si no vuelve, comprueba en la grilla que siga deshabilitada, aplica el punto 2 y avisa. Las reactivaciones, los `Panic` y el apagado manual se guardan en disco: sobreviven a un reinicio del RPA.
+Para habilitar, lee la casilla y exige una sola fila `OrbVwapMes`, con la cuenta y el instrumento configurados y deshabilitada; si no, no toca nada y avisa. Desde el pedido no envía FLATTEN durante 60 s: el cierre de una posición que aparezca es de la estrategia (`docs/02` §7). Si el heartbeat vuelve, rige §4. Si no vuelve, la deshabilita por UI si figura habilitada, lo confirma en la grilla, aplica el punto 2 y avisa. Si no logra confirmarlo, espera hasta 120 s desde el pedido, aplica el punto 2 y envía alerta crítica. En ambos casos no vuelve a habilitarla ese día. Las reactivaciones, los `Panic`, el apagado manual y la revisión pendiente se guardan en disco: sobreviven a un reinicio del RPA.
 
-**Watchdog durante el corte:** con `orders_connected = false`, un heartbeat detenido solo avisa, porque un FLATTEN no llegaría al bróker. Si `link.json` falta o tiene más de 60 s, rige §4 sin excepción.
+**Watchdog:** con `link.json` vigente (60 s o menos), el punto 2 **reemplaza** al FLATTEN de §4 por heartbeat, también si la estrategia se colgó sin `Panic`: nunca corren los dos. Con `orders_connected = false`, un heartbeat detenido solo avisa, porque un FLATTEN no llegaría al bróker. Si `link.json` falta o tiene más de 60 s, rige §4, que no envía otro FLATTEN antes de 120 s del anterior.
 
 **Trade interrumpido:** durante el corte solo lo protege el stop que esté en el bróker. No se retoma; queda sin cierre registrado, bloquea el día (`unresolved_today`) y cuenta como −1R. Si no se conoce el precio de salida o la pérdida fue mayor a 1R, el RPA no vuelve a habilitar la estrategia hasta que René lo revise, porque la semana quedaría subestimada.
 

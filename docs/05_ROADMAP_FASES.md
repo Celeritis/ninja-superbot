@@ -21,7 +21,7 @@
 | F2 | Backtest (MES desde 2019 si hay ticks) + validación | **Todos** los gates E1–E9 de §2 |
 | F2-K | Viabilidad de capital | Gates K1–K2 de §3 con el capital disponible |
 | F3 | Stack completo 24/7 en sim, 4 semanas | Gates O1–O4 de §4 |
-| F4 | Vivo, 1 MES, $500 | 20 días respetando RiskGuard |
+| F4 | Vivo, 1 MES, $500 | Antes de operar, comprobado en la cuenta real: el stop y el target siguen activos en el bróker tras el `Panic` y tras reconectar (`docs/adr/0014`). Luego, 20 días respetando RiskGuard |
 
 Orden de arranque recomendado: **F1c → F1a → F1b → F1d → F2 → F3 → F4**.
 
