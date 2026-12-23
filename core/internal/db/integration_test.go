@@ -531,27 +531,32 @@ func TestBarsCorrectionSurvivesArchiveFailure(t *testing.T) {
 	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	conn, err := pgx.Connect(e.ctx, adminURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(e.ctx)
+	wantBar := func(wantC string, wantV int) {
+		t.Helper()
+		var c string
+		var v int
+		if err := conn.QueryRow(e.ctx, `SELECT c::text, v FROM bars_1m`).Scan(&c, &v); err != nil {
+			t.Fatal(err)
+		}
+		if c != wantC || v != wantV {
+			t.Errorf("vela = c %s v %d, esperado c %s v %d", c, v, wantC, wantV)
+		}
+	}
 	in := e.ingester()
 	if _, err := in.Sweep(e.ctx); err == nil {
 		t.Fatal("se esperaba el error del archivado")
 	}
+	wantBar("6012.00", 100) // la corrección todavía no se aplicó
 	if err := os.Remove(blocker); err != nil {
 		t.Fatal(err)
 	}
 	if st := e.sweep(in); st.Archived != 2 {
 		t.Fatalf("Archived = %d, esperado 2", st.Archived)
 	}
-	conn, err := pgx.Connect(e.ctx, adminURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close(e.ctx)
-	var c string
-	var v int
-	if err := conn.QueryRow(e.ctx, `SELECT c::text, v FROM bars_1m`).Scan(&c, &v); err != nil {
-		t.Fatal(err)
-	}
-	if c != "6014.75" || v != 4821 {
-		t.Errorf("vela = c %s v %d, esperado la corrección (6014.75, 4821)", c, v)
-	}
+	wantBar("6014.75", 4821)
 }
