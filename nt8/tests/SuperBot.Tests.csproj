@@ -34,6 +34,7 @@
     <Compile Include="..\Strategies\Modules\LinkGuard.cs" Link="Modules\LinkGuard.cs" />
     <Compile Include="..\Strategies\Modules\LinkRecovery.cs" Link="Modules\LinkRecovery.cs" />
     <Compile Include="..\Strategies\Modules\SessionLookup.cs" Link="Modules\SessionLookup.cs" />
+    <Compile Include="..\Strategies\Modules\LinkSupervisor.cs" Link="Modules\LinkSupervisor.cs" />
   </ItemGroup>
 
   <ItemGroup>

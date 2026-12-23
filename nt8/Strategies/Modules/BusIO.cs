@@ -237,30 +237,37 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 return BusResult.Failure("heartbeat: null.");
             lock (_lock)
             {
-                if (!Directory.Exists(_dir))
-                    return BusResult.Failure("heartbeat: el directorio del bus no existe.");
-                string finalPath = Path.Combine(_dir, HeartbeatFileName);
-                string tmpPath = finalPath + TmpSuffix;
-                try
+                return WriteAtomic(_dir, HeartbeatFileName, hb.ToJson());
+            }
+        }
+
+        /// <summary>Sobrescribe un archivo pequeño (tmp → replace). Un solo escritor por archivo.</summary>
+        internal static BusResult WriteAtomic(string directory, string fileName, string content)
+        {
+            string label = Path.GetFileNameWithoutExtension(fileName);
+            if (!Directory.Exists(directory))
+                return BusResult.Failure(label + ": el directorio no existe.");
+            string finalPath = Path.Combine(directory, fileName);
+            string tmpPath = finalPath + TmpSuffix;
+            try
+            {
+                byte[] bytes = Utf8NoBom.GetBytes(content);
+                using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
-                    byte[] content = Utf8NoBom.GetBytes(hb.ToJson());
-                    using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None))
-                    {
-                        fs.Write(content, 0, content.Length);
-                        fs.Flush(true);
-                    }
-                    if (File.Exists(finalPath))
-                        File.Replace(tmpPath, finalPath, null);
-                    else
-                        File.Move(tmpPath, finalPath);
-                    return BusResult.Success;
+                    fs.Write(bytes, 0, bytes.Length);
+                    fs.Flush(true);
                 }
-                catch (Exception ex)
-                {
-                    if (ex is OutOfMemoryException) throw;
-                    TryDelete(tmpPath);
-                    return BusResult.Failure("heartbeat: no se pudo escribir (" + ex.GetType().Name + ").");
-                }
+                if (File.Exists(finalPath))
+                    File.Replace(tmpPath, finalPath, null);
+                else
+                    File.Move(tmpPath, finalPath);
+                return BusResult.Success;
+            }
+            catch (Exception ex)
+            {
+                if (ex is OutOfMemoryException) throw;
+                TryDelete(tmpPath);
+                return BusResult.Failure(label + ": no se pudo escribir (" + ex.GetType().Name + ").");
             }
         }
 

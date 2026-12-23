@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Copia nt8/Strategies al directorio Custom de NinjaTrader 8 para compilar y probar.
+  Copia nt8/Strategies y nt8/AddOns al directorio Custom de NinjaTrader 8 para compilar y probar.
 .DESCRIPTION
   Uso (PowerShell, desde la raíz del repo):
     powershell -ExecutionPolicy Bypass -File scripts/deploy-nt8.ps1
@@ -24,21 +24,30 @@ if (Get-Process -Name 'NinjaTrader' -ErrorAction SilentlyContinue) {
   Write-Warning 'NinjaTrader está abierto: después de copiar, compilá con F5 en el NinjaScript Editor.'
 }
 
-if (Test-Path $Target) {
-  # Fuera de bin\Custom: NT8 compila todo .cs de ese árbol y el backup duplicaría clases.
-  $backupRoot = Join-Path (Split-Path (Split-Path $custom -Parent) -Parent) 'SuperBot_backups'
-  New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
-  $backup = Join-Path $backupRoot "SuperBot_$(Get-Date -Format 'yyyyMMdd_HHmmss')"
-  Copy-Item $Target $backup -Recurse
-  Remove-Item $Target -Recurse -Force
-  Write-Host "Backup: $backup"
+function Copy-Module([string]$From, [string]$To, [string]$BackupName) {
+  if (Test-Path $To) {
+    # Fuera de bin\Custom: NT8 compila todo .cs de ese árbol y el backup duplicaría clases.
+    $backupRoot = Join-Path (Split-Path (Split-Path $custom -Parent) -Parent) 'SuperBot_backups'
+    New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
+    $backup = Join-Path $backupRoot "${BackupName}_$(Get-Date -Format 'yyyyMMdd_HHmmss')"
+    Copy-Item $To $backup -Recurse
+    Remove-Item $To -Recurse -Force
+    Write-Host "Backup: $backup"
+  }
+  New-Item -ItemType Directory -Path $To -Force | Out-Null
+  Get-ChildItem $From -Recurse -Filter *.cs | ForEach-Object {
+    $rel = $_.FullName.Substring($From.Length).TrimStart('\')
+    $dst = Join-Path $To $rel
+    New-Item -ItemType Directory -Path (Split-Path $dst -Parent) -Force | Out-Null
+    Copy-Item $_.FullName $dst -Force
+  }
+  $n = @(Get-ChildItem $To -Recurse -Filter *.cs).Count
+  Write-Host "Copiados $n archivos .cs a $To"
 }
-New-Item -ItemType Directory -Path $Target -Force | Out-Null
-Get-ChildItem $Source -Recurse -Filter *.cs | ForEach-Object {
-  $rel = $_.FullName.Substring($Source.Length).TrimStart('\')
-  $dst = Join-Path $Target $rel
-  New-Item -ItemType Directory -Path (Split-Path $dst -Parent) -Force | Out-Null
-  Copy-Item $_.FullName $dst -Force
+
+# El complemento usa los módulos de Strategies: van siempre juntos.
+$addOns = Join-Path (Split-Path $Source -Parent) 'AddOns'
+Copy-Module $Source $Target 'SuperBot'
+if (Test-Path $addOns) {
+  Copy-Module $addOns (Join-Path $custom 'AddOns\SuperBot') 'SuperBot_AddOns'
 }
-$n = (Get-ChildItem $Target -Recurse -Filter *.cs).Count
-Write-Host "Copiados $n archivos .cs a $Target"
