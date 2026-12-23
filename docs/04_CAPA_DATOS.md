@@ -1,5 +1,7 @@
-# 04 · Capa de datos y análisis — v0.9.2
+# 04 · Capa de datos y análisis — v0.9.3
 
+> **Cambios v0.9.3:** la contraseña de PostgreSQL del core va en Credential Manager; `superbot-core db rotate` la genera y la guarda (§6). Sin migración.
+>
 > **Cambios v0.9.2:** aviso `BUS_STALLED` cuando un lote de velas frena a los posteriores (§2). Sin migración.
 >
 > **Cambios v0.9.1:** un lote de velas rechazado no frena a los posteriores; sello nuevo al reingestar a mano (§2). Sin migración.
@@ -103,10 +105,14 @@ Reglas comunes (ver `docs/adr/0007`):
 1. En vivo · 2. Curva de capital + DD por `run_mode` · 3. Distribución de R + expectativa móvil 20 · 4. Calendario térmico · 5. Cortes · 6. Backtest vs vivo.
 
 ## 6. Seguridad y operación
-- Postgres en `localhost`, `scram-sha-256`; roles creados por la migración 0001, sin contraseña en el SQL (se asigna desde Credential Manager):
+- Postgres en `localhost`, `scram-sha-256`; roles creados por la migración 0001, sin contraseña en el SQL (la de `ingest` la pone `superbot-core db rotate`):
   - `admin`: dueño de todos los objetos.
   - `ingest`: SELECT/INSERT/UPDATE (sin DELETE) + `EXECUTE refresh_daily_metrics()` (SECURITY DEFINER, porque el REFRESH exige ser dueño).
   - `app_ro`: SELECT.
+- **Contraseña de `ingest`:** credencial genérica de Windows Credential Manager `superbot/postgres` (usuario `ingest`), de la cuenta de Windows que corre el core. En Windows, sin esa credencial el core no arranca.
+  - `superbot-core db rotate` genera 32 bytes al azar, cambia la contraseña del rol y la guarda; el cambio en la base se confirma solo si la credencial quedó escrita. Al servidor le llega el verificador SCRAM, no la contraseña. Hay que reiniciar el core.
+  - La primera vez entra con `PGPASSWORD` o `pgpass.conf`; después hay que borrar esa contraseña provisoria.
+  - Fuera de Windows (desarrollo y CI), pgx usa `PGPASSWORD` o `pgpass`.
 - La migración 0001 se ejecuta como superusuario (crea roles y hace `SET ROLE admin`). Su `down` elimina también los roles, que son globales del clúster.
 - Backup nocturno `pg_dump -Fc` en ventana 17–18 ET, cifrado y copiado fuera; restauración de prueba mensual.
 - Migraciones `golang-migrate` en `/db/migrations`.

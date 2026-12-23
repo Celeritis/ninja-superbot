@@ -1,10 +1,11 @@
 package token
 
 import (
-	"bytes"
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/Celeritis/ninja-superbot/core/internal/credman"
 )
 
 type memStore struct {
@@ -37,23 +38,6 @@ func TestGenerateFormat(t *testing.T) {
 		if Validate(bad) == nil {
 			t.Errorf("Validate(%q) debía fallar", bad)
 		}
-	}
-}
-
-// Mismo blob que escribe python-keyring (pywin32 guarda el str como UTF-16LE).
-func TestBlobUTF16LE(t *testing.T) {
-	got := EncodeBlob("Ab-_")
-	want := []byte{'A', 0, 'b', 0, '-', 0, '_', 0}
-	if !bytes.Equal(got, want) {
-		t.Fatalf("EncodeBlob = %v, want %v", got, want)
-	}
-	tok, _ := Generate()
-	back, err := DecodeBlob(EncodeBlob(tok))
-	if err != nil || back != tok {
-		t.Fatalf("ida y vuelta: %q, %v", back, err)
-	}
-	if _, err := DecodeBlob([]byte{1, 2, 3}); err == nil {
-		t.Fatal("blob impar debía fallar")
 	}
 }
 
@@ -93,7 +77,7 @@ func TestInitAndRotate(t *testing.T) {
 }
 
 func TestCredManUnsupportedOffWindows(t *testing.T) {
-	if _, err := (CredMan{}).Load(); err != nil && !errors.Is(err, ErrUnsupported) && !errors.Is(err, ErrNotFound) {
+	if _, err := (CredMan{}).Load(); err != nil && !errors.Is(err, credman.ErrUnsupported) && !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Load: %v", err)
 	}
 }
