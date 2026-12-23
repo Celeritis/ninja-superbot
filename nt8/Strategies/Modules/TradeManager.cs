@@ -97,6 +97,21 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (-pnl > Mae) Mae = -pnl;
         }
 
+        /// <summary>MAE/MFE con el rango de una vela recuperada tras un corte; no cambia el último precio.</summary>
+        public void ObserveRange(double high, double low)
+        {
+            double best = _sign > 0 ? PnlPts(high) : PnlPts(low);
+            double worst = _sign > 0 ? PnlPts(low) : PnlPts(high);
+            if (best > Mfe) Mfe = best;
+            if (-worst > Mae) Mae = -worst;
+        }
+
+        /// <summary>Pasó TimeStopMin desde la entrada. Sin precio, el PnL es desconocido y se sale (docs/02 §7.1).</summary>
+        public bool TimeStopReached(DateTime etTime)
+        {
+            return (etTime - EntryEt).TotalMinutes >= _p.TimeStopMin;
+        }
+
         /// <summary>
         /// Procesa un precio (tick) con su hora ET. Actualiza MAE/MFE y devuelve como mucho una acción.
         /// El time stop tiene prioridad sobre el break-even en el mismo tick.
@@ -106,7 +121,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             Observe(price);
             double pnl = PnlPts(price);
 
-            if (!_timeStopDone && (etTime - EntryEt).TotalMinutes >= _p.TimeStopMin && pnl < TimeStopMinR * StopPts)
+            if (!_timeStopDone && TimeStopReached(etTime) && pnl < TimeStopMinR * StopPts)
             {
                 _timeStopDone = true;
                 return ManageAction.ExitTimeStop;

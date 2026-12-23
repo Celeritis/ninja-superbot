@@ -15,8 +15,9 @@ nt8/
 │     ├─ PreMarketLevels.cs    # puro (PDH/PDL/PDC, ONH/ONL, espacio al próximo nivel)
 │     ├─ TradeManager.cs       # puro (break-even, time stop, MAE/MFE, slippage)
 │     ├─ RiskGuard.cs          # puro (lógica de límites)
-│     ├─ LinkGuard.cs          # puro (estado del enlace, docs/02 §7.1; sin integrar aún)
+│     ├─ LinkGuard.cs          # puro (estado del enlace, docs/02 §7.1)
 │     ├─ AccountReconciler.cs  # puro (tabla motor/cuenta al volver de un corte)
+│     ├─ LinkRecovery.cs       # puro (une enlace, cuenta, velas y cierre seguro con el motor; ciclo de 1 s)
 │     ├─ BarRecovery.cs        # puro (velas del corte: completas, sin look-ahead, 5m desde 1m)
 │     ├─ NewsBlock.cs          # puro (parseo/evaluación de ventanas ET)
 │     ├─ BusIO.cs              # puro (System.IO, escritura atómica)
@@ -37,6 +38,7 @@ nt8/
 - Namespace: `NinjaTrader.NinjaScript.Strategies.SuperBot`.
 - Tiempo: convertir siempre a ET con `TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time")`. Tests de cambio de horario de verano obligatorios.
 - Sim/vivo (`RequireDayState`): el día de sesión y los archivos del día van por reloj (`OrbEngine.OnClock`), no por velas. Backtest y Playback, por velas.
+- Sim/vivo: `LinkRecovery` decide cuándo hay corte y cuándo se vuelve a operar; el motor solo recibe el resultado (`TradeLink`). En la Strategy, ningún evento de mercado entra al motor sin pasar antes por `BeforeMarketEvent`.
 - Un motivo nuevo para no enviar entradas se agrega a `EntryImpediments`; no se duplica la condición en otro lado.
 - Sin look-ahead: OR y señales solo con barras cerradas.
 - Parámetros de la spec §9 como `[NinjaScriptProperty]`. **Cambiar valores por defecto requiere aprobación.**

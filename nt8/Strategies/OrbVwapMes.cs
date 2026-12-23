@@ -33,19 +33,23 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
     public class OrbVwapMes : Strategy
     {
         /// <summary>Versión semver de la estrategia (strategy_version en el bus).</summary>
-        public const string StrategyVersionValue = "0.2.0";
+        public const string StrategyVersionValue = "0.3.0";
 
         /// <summary>Cuenta de referencia para el piso de equity en backtest (docs/02 §7, "cuenta $500").</summary>
         private const double BacktestAccountUsd = 500.0;
 
         private const int HeartbeatSeconds = 10;
         private const int ClockSeconds = 1;
+        private const int ControlSeconds = 2;
         private const int HeartbeatRetrySeconds = 2;
         private const string ExitPrefix = "SB_EXIT_";
         private const string SafeCloseName = "SB_SAFE_CLOSE";
+        private const string StopName = "Stop loss";
+        private const string TargetName = "Profit target";
         private const int TickBip = 2;
 
         private OrbEngine _engine;
+        private OrbParams _params;
         private BusWriter _bus;
         private ControlReader _control;
         private TimeZoneInfo _ntZone;
@@ -59,6 +63,15 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private DateTime _nextHeartbeatUtc = DateTime.MinValue;
         private DateTime _nextControlUtc = DateTime.MinValue;
         private string _heartbeatKey;
+        private string _controlError;
+        private LinkRecovery _recovery; // solo sim/vivo; null en backtest y Playback
+        private LinkState _ordersLink = LinkState.Down;
+        private LinkState _pricesLink = LinkState.Down;
+        private SessionIterator _sessions;
+        private BarsRequest _barsRequest;
+        private readonly HashSet<string> _seenExecutions = new HashSet<string>();
+        // Cierres enviados por el cierre seguro para la posición de un trade del motor.
+        private readonly Dictionary<Order, Guid> _tradeCloses = new Dictionary<Order, Guid>();
         private volatile bool _connected; // false hasta tener evidencia: el equity y la cuenta pueden no ser válidos
         private readonly ConnectionGate _connectionGate = new ConnectionGate();
 
@@ -122,6 +135,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 // En sim/vivo el histórico solo reconstruye el estado del día: sin filas al bus hasta Realtime.
                 _engine.EmitRows = _runMode == RunMode.Backtest;
                 _engine.AllowEntries = _runMode == RunMode.Backtest;
+                if (_requireDayState) _sessions = new SessionIterator(BarsArray[1]);
                 NoteStartupPosition();
             }
             else if (State == State.Transition)
@@ -134,6 +148,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 _connected = LinkUp(true);
                 _startup = new StartupPosition(_startupPositionSeen);
                 _engine.OnRealtime(SessionFilter.UtcToEt(DateTime.UtcNow), true);
+                if (_requireDayState)
+                    _recovery = new LinkRecovery(_engine, new RecoveryHost(this), _params, _runMode, () => DateTime.UtcNow);
                 _clockTimer = new Timer(_ => QueueClock(), null, TimeSpan.Zero, TimeSpan.FromSeconds(ClockSeconds));
             }
             else if (State == State.Terminated)
@@ -142,6 +158,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 {
                     _clockTimer.Dispose();
                     _clockTimer = null;
+                }
+                if (_barsRequest != null)
+                {
+                    _barsRequest.Dispose();
+                    _barsRequest = null;
                 }
                 if (_bus != null)
                 {
@@ -157,6 +178,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
             DateTime et = ToEt(Time[0]);
             DateTime utc = ToUtc(Time[0]);
+            // Al despertar de una pausa, velas y ticks pueden llegar antes que el reloj.
+            if (_recovery != null) _recovery.BeforeMarketEvent(DateTime.UtcNow);
 
             if (BarsInProgress == 0)
             {
@@ -165,7 +188,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             else if (BarsInProgress == 1)
             {
                 // Con datos en vivo la conexión existe aunque NT8 no haya avisado "Connected" después del "Connecting" inicial.
-                if (State == State.Realtime && _connectionGate.MarkConnected())
+                if (_recovery != null) _recovery.OnBarReceived(DateTime.UtcNow);
+                else if (State == State.Realtime && _connectionGate.MarkConnected())
                 {
                     _connected = LinkUp(false); // la vela prueba los precios, no el enlace de órdenes
                 }
@@ -173,6 +197,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             }
             else if (BarsInProgress == 2)
             {
+                if (_recovery != null) _recovery.OnTickReceived(DateTime.UtcNow, Close[0]);
                 if (Position.MarketPosition != MarketPosition.Flat)
                     Apply(_engine.OnTick(Close[0], et, Equity()));
             }
@@ -184,6 +209,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (_engine == null || execution == null || execution.Order == null) return;
             Order order = execution.Order;
             if (order.OrderState != OrderState.Filled) return; // 1 contrato: se procesa el fill completo
+            // Puede llegar tarde, cuando la recuperación ya la leyó de la cuenta.
+            if (executionId != null && !_seenExecutions.Add(executionId)) return;
 
             DateTime et = ToEt(time);
             DateTime utc = ToUtc(time);
@@ -208,7 +235,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (orderState != OrderState.Rejected && orderState != OrderState.Cancelled) return;
             string name = order.Name;
             bool rejected = orderState == OrderState.Rejected;
-            bool isExit = name != null && name.StartsWith(ExitPrefix, StringComparison.Ordinal);
+            bool isExit = IsOwnExit(name);
             Guid tradeUuid;
             bool isEntry = name != null && Guid.TryParseExact(name, "D", out tradeUuid);
 
@@ -237,6 +264,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             // Conciliación: la posición real de NT8 tiene que coincidir con la del motor (OnExecutionUpdate ya corrió).
             if (_engine == null) return;
             if (State != State.Realtime && _runMode != RunMode.Backtest) return;
+            // Durante un corte compara LinkRecovery, que consulta la cuenta.
+            if (_recovery != null && (_recovery.Closing || _engine.TradeLink != TradeLink.Live)) return;
             if (StartupActive) return; // la cierra la regla de arranque: un segundo cierre abriría una inversa
             int nt = marketPosition == MarketPosition.Long ? quantity
                    : marketPosition == MarketPosition.Short ? -quantity : 0;
@@ -247,6 +276,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         protected override void OnConnectionStatusUpdate(ConnectionStatusEventArgs connectionStatusUpdate)
         {
             if (_engine == null) return;
+            if (_requireDayState)
+            {
+                // Sin esperar al próximo ciclo del reloj (docs/02 §7.1).
+                if (_recovery != null) TriggerCustomEvent(o => _recovery.Observe(DateTime.UtcNow), null);
+                return;
+            }
             ConnectionStatus st = connectionStatusUpdate.Status;
             ConnectionStatus price = connectionStatusUpdate.PriceStatus;
             bool ok = st == ConnectionStatus.Connected && price == ConnectionStatus.Connected;
@@ -298,12 +333,14 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (_engine == null || State != State.Realtime) return;
             DateTime nowUtc = DateTime.UtcNow;
 
+            if (_recovery != null) _recovery.Observe(nowUtc);
             // Primero el día de sesión: el heartbeat de las 00:00 ET no puede llevar un bloqueo vencido (docs/02 §1).
             Apply(_engine.OnClock(SessionFilter.UtcToEt(nowUtc), nowUtc, Equity()));
             StepStartup(nowUtc);
-            if (nowUtc >= _nextControlUtc || nowUtc < _nextControlUtc.AddSeconds(-HeartbeatSeconds))
+            if (_recovery != null) Apply(_recovery.Step(nowUtc, Equity(), StartupActive));
+            if (nowUtc >= _nextControlUtc || nowUtc < _nextControlUtc.AddSeconds(-ControlSeconds))
             {
-                _nextControlUtc = nowUtc.AddSeconds(HeartbeatSeconds);
+                _nextControlUtc = nowUtc.AddSeconds(ControlSeconds);
                 PollControl();
             }
             WriteHeartbeat(nowUtc, false);
@@ -312,9 +349,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private void PollControl()
         {
             ControlResult c = _control.Poll(Path.Combine(BusDirectory, ControlReader.FileName));
+            string error = c.Status == ControlStatus.Invalid ? c.Error : null;
+            bool newError = error != null && error != _controlError;
+            _controlError = error;
             if (c.ToApply.HasValue)
             {
-                if (c.Status == ControlStatus.Invalid) Log("OrbVwapMes: control.json inválido ⇒ LOCK: " + c.Error, LogLevel.Warning);
+                if (newError) Log("OrbVwapMes: control.json inválido ⇒ LOCK: " + c.Error, LogLevel.Warning);
                 Apply(_engine.OnControl(c.ToApply.Value));
             }
         }
@@ -360,7 +400,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         {
             if (!StartupActive) return;
             List<Order> others, closes;
-            ReadActiveOrders(out others, out closes);
+            ReadActiveOrders(false, out others, out closes);
             int position;
             double avgPx;
             // La posición se lee después de las órdenes: un cierre que termina entre ambas lecturas ya figura en ella.
@@ -425,7 +465,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         }
 
         /// <summary>Órdenes del instrumento en la cuenta sin estado terminal, separadas de las de cierre propias.</summary>
-        private void ReadActiveOrders(out List<Order> others, out List<Order> closes)
+        /// <param name="ownExits">Contar como cierre también las salidas de la Strategy. Al arrancar son de otra corrida.</param>
+        private void ReadActiveOrders(bool ownExits, out List<Order> others, out List<Order> closes)
         {
             others = new List<Order>();
             closes = new List<Order>();
@@ -434,12 +475,169 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 foreach (Order o in Account.Orders)
                 {
                     if (o.Instrument.FullName != Instrument.FullName || !IsActive(o)) continue;
-                    if (o.Name == SafeCloseName) closes.Add(o);
+                    if (o.Name == SafeCloseName || (ownExits && IsOwnExit(o.Name))) closes.Add(o);
                     else others.Add(o);
                 }
             }
             // Recién enviada, puede no figurar todavía en la cuenta.
             if (_closeOrder != null && IsActive(_closeOrder) && !closes.Contains(_closeOrder)) closes.Add(_closeOrder);
+        }
+
+        private static bool IsOwnExit(string orderName)
+        {
+            return orderName != null && orderName.StartsWith(ExitPrefix, StringComparison.Ordinal);
+        }
+
+        // ------------------------------------------------------------------ recuperación ante cortes (docs/02 §7.1)
+
+        /// <summary>Acceso a NT8 para <see cref="LinkRecovery"/>. Se llama siempre en el hilo de la estrategia.</summary>
+        private sealed class RecoveryHost : IRecoveryHost
+        {
+            private readonly OrbVwapMes _s;
+
+            public RecoveryHost(OrbVwapMes strategy) { _s = strategy; }
+
+            public LinkState OrdersLink { get { return _s._ordersLink; } }
+            public LinkState PricesLink { get { return _s._pricesLink; } }
+
+            public void RefreshLink()
+            {
+                Connection c = _s.Account == null ? null : _s.Account.Connection;
+                _s._ordersLink = c == null ? LinkState.Down : ToLink(c.Status);
+                _s._pricesLink = c == null ? LinkState.Down : ToLink(c.PriceStatus);
+                _s._connected = _s._ordersLink == LinkState.Connected && _s._pricesLink == LinkState.Connected;
+            }
+
+            public AccountReading ReadAccount(Guid? tradeUuid)
+            {
+                if (_s.Account == null) return null;
+                List<Order> others, closes;
+                _s.ReadActiveOrders(true, out others, out closes);
+                var r = new AccountReading { CloseOrders = closes.Count, StrategyPosition = _s.SignedPosition() };
+                string signal = tradeUuid.HasValue ? tradeUuid.Value.ToString("D") : null;
+                foreach (Order o in others)
+                {
+                    if (o.OrderState != OrderState.Working && o.OrderState != OrderState.Accepted &&
+                        o.OrderState != OrderState.TriggerPending)
+                        r.Settled = false;
+                    bool own = signal != null && o.FromEntrySignal == signal;
+                    if (own && o.Name == StopName) r.Orders.Add(new ActiveOrder(ProtectionKind.Stop, o.StopPrice));
+                    else if (own && o.Name == TargetName) r.Orders.Add(new ActiveOrder(ProtectionKind.Target, o.LimitPrice));
+                    else r.Orders.Add(new ActiveOrder(ProtectionKind.Other, 0));
+                }
+                // Después de las órdenes: un fill entre ambas lecturas ya figura en la posición.
+                double avgPx;
+                _s.ReadAccountPosition(out r.Position, out avgPx);
+                return r;
+            }
+
+            public ExitFill FindExitFill(Guid tradeUuid)
+            {
+                string signal = tradeUuid.ToString("D");
+                lock (_s.Account.Executions)
+                {
+                    foreach (Execution e in _s.Account.Executions)
+                    {
+                        Order o = e.Order;
+                        if (o == null || o.OrderState != OrderState.Filled) continue;
+                        if (o.OrderAction != OrderAction.Sell && o.OrderAction != OrderAction.BuyToCover) continue;
+                        Guid closed;
+                        bool safeClose = _s._tradeCloses.TryGetValue(o, out closed) && closed == tradeUuid;
+                        if (!safeClose && o.FromEntrySignal != signal) continue;
+                        return new ExitFill
+                        {
+                            ExecutionId = e.ExecutionId, Price = e.Price, TimeUtc = _s.ToUtc(e.Time),
+                            CommissionUsd = e.Commission, Source = safeClose ? ExitSource.Engine : ClassifyExitOrder(o.Name)
+                        };
+                    }
+                }
+                return null;
+            }
+
+            public void OnExitFillUsed(string executionId)
+            {
+                if (executionId != null) _s._seenExecutions.Add(executionId);
+            }
+
+            public bool IsTradingMinute(DateTime closeEt)
+            {
+                if (SessionFilter.Eastern.IsInvalidTime(closeEt)) return false; // hora que no existe: salto de primavera
+                DateTime nt = TimeZoneInfo.ConvertTimeFromUtc(SessionFilter.EtToUtc(closeEt), _s._ntZone);
+                return _s._sessions.IsInSession(nt, true, true);
+            }
+
+            public void CancelOrders()
+            {
+                List<Order> others, closes;
+                _s.ReadActiveOrders(true, out others, out closes);
+                if (others.Count > 0) _s.Account.Cancel(others);
+            }
+
+            public void ClosePosition(int position, bool managed)
+            {
+                if (managed)
+                {
+                    int qty = Math.Abs(position);
+                    _s._closeOrder = position > 0
+                        ? _s.ExitLong(TickBip, qty, ExitPrefix + "SafeClose", "")
+                        : _s.ExitShort(TickBip, qty, ExitPrefix + "SafeClose", "");
+                }
+                else
+                {
+                    _s.SubmitAccountClose(position);
+                }
+                if (_s._closeOrder != null && _s._engine.TradeUuid.HasValue && _s._engine.Position == position)
+                    _s._tradeCloses[_s._closeOrder] = _s._engine.TradeUuid.Value;
+            }
+
+            public void RequestBars(DateTime fromEt, DateTime requestUtc) { _s.RequestBars(fromEt, requestUtc); }
+
+            public void Log(string message) { _s.Log("OrbVwapMes: " + message, LogLevel.Warning); }
+        }
+
+        private int SignedPosition()
+        {
+            return Position.MarketPosition == MarketPosition.Long ? Position.Quantity
+                 : Position.MarketPosition == MarketPosition.Short ? -Position.Quantity : 0;
+        }
+
+        /// <summary>
+        /// Velas 1m del proveedor. Por cantidad y no por fechas: NT8 redondea las fechas a días de sesión completos.
+        /// </summary>
+        private void RequestBars(DateTime fromEt, DateTime requestUtc)
+        {
+            int minutes = (int)Math.Ceiling((requestUtc - SessionFilter.EtToUtc(fromEt)).TotalMinutes) + 5;
+            if (_barsRequest != null) _barsRequest.Dispose();
+            _barsRequest = new BarsRequest(Instrument, Math.Max(10, minutes))
+            {
+                BarsPeriod = new BarsPeriod { BarsPeriodType = BarsPeriodType.Minute, Value = 1 },
+                TradingHours = BarsArray[1].TradingHours
+            };
+            _barsRequest.Request((req, code, message) =>
+            {
+                // Hilo del proveedor: se copia todo acá y se procesa en el de la estrategia.
+                List<EtBar> bars = null;
+                string error = code + " " + message;
+                try
+                {
+                    if (code == ErrorCode.NoError && req.Bars != null)
+                    {
+                        bars = new List<EtBar>(req.Bars.Count);
+                        for (int i = 0; i < req.Bars.Count; i++)
+                            bars.Add(new EtBar(ToEt(req.Bars.GetTime(i)), req.Bars.GetOpen(i), req.Bars.GetHigh(i),
+                                               req.Bars.GetLow(i), req.Bars.GetClose(i), req.Bars.GetVolume(i)));
+                    }
+                    TriggerCustomEvent(o =>
+                    {
+                        if (_recovery != null && State == State.Realtime) _recovery.OnBars(requestUtc, bars, error);
+                    }, null);
+                }
+                catch (Exception ex)
+                {
+                    // Una excepción sin capturar en este hilo cierra NinjaTrader. Se vuelve a pedir a los 10 s.
+                    Log("OrbVwapMes: velas: " + ex.GetType().Name, LogLevel.Warning);
+                }
+            });
         }
 
         // ------------------------------------------------------------------ comandos del motor
@@ -451,6 +649,14 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             {
                 EngineCommand c = cmds[i];
                 string signal = c.TradeUuid.ToString("D");
+                // Con el enlace de órdenes caído no se envía nada: el reloj detecta el corte en el próximo ciclo.
+                if (_recovery != null && !LinkUp(false))
+                {
+                    if (c.Kind == EngineCommandKind.Enter) _engine.OnEntryCancelled(c.TradeUuid);
+                    else if (c.Kind == EngineCommandKind.Exit) _engine.OnExitNotSent();
+                    Log("OrbVwapMes: orden no enviada, enlace caído: " + c.Kind + ".", LogLevel.Warning);
+                    continue;
+                }
                 switch (c.Kind)
                 {
                     case EngineCommandKind.Enter:
@@ -481,10 +687,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         private static ExitSource ClassifyExitOrder(string orderName)
         {
-            if (orderName == "Stop loss") return ExitSource.StopLoss;
-            if (orderName == "Profit target") return ExitSource.ProfitTarget;
+            if (orderName == StopName) return ExitSource.StopLoss;
+            if (orderName == TargetName) return ExitSource.ProfitTarget;
             if (orderName == "Exit on session close") return ExitSource.SessionClose;
-            if (orderName != null && orderName.StartsWith(ExitPrefix, StringComparison.Ordinal)) return ExitSource.Engine;
+            if (IsOwnExit(orderName)) return ExitSource.Engine;
             return ExitSource.External;
         }
 
@@ -518,6 +724,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 paramError = "La serie primaria debe ser de 5 minutos.";
             if (ORMinutes % 5 != 0) paramError = "ORMinutes debe ser múltiplo de 5.";
 
+            _params = p;
             _requireDayState = _runMode != RunMode.Backtest && !IsPlayback(Account == null ? null : Account.Name);
             return new EngineSettings
             {
@@ -573,9 +780,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             ReadAccountPosition(out position, out avgPx);
             if (position == 0) return cash;
             // Recién llenada, la cuenta puede no informar todavía el precio medio: vale el de la estrategia si coincide.
-            int own = Position.MarketPosition == MarketPosition.Long ? Position.Quantity
-                    : Position.MarketPosition == MarketPosition.Short ? -Position.Quantity : 0;
-            if (!(avgPx > 0) && own == position) avgPx = Position.AveragePrice;
+            if (!(avgPx > 0) && SignedPosition() == position) avgPx = Position.AveragePrice;
             return avgPx > 0 ? cash + (price - avgPx) * position * Instrument.MasterInstrument.PointValue : double.NaN;
         }
 

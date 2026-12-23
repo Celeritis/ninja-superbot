@@ -72,6 +72,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private bool _barsOk;
         private DateTime _countDateEt = DateTime.MinValue;
         private int _cuts;
+        private int _cutId;
 
         /// <param name="lastEntryEt">LastEntryET (§9): fin de la ventana en la que se cuentan los cortes.</param>
         public LinkGuard(TimeSpan lastEntryEt)
@@ -81,6 +82,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         public LinkPhase Phase { get { return _phase; } }
         public CutCause Cause { get { return _cause; } }
+        /// <summary>Cambia con cada corte nuevo, también si empieza antes de volver a OK.</summary>
+        public int CutId { get { return _cutId; } }
         /// <summary>Inicio (UTC) del corte en curso o del último.</summary>
         public DateTime CutStartUtc { get { return _cutStartUtc; } }
         /// <summary>Último rearme (UTC). Una señal cerrada antes o en ese instante no se opera.</summary>
@@ -310,6 +313,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private void BeginCut(DateTime nowUtc, CutCause cause, DateTime gapStartUtc)
         {
             _phase = LinkPhase.Cut;
+            _cutId++;
             _cause = cause;
             _cutStartUtc = nowUtc;
             _tickFloorUtc = nowUtc;
