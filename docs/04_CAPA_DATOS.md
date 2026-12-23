@@ -1,5 +1,7 @@
-# 04 · Capa de datos y análisis — v0.9.3
+# 04 · Capa de datos y análisis — v0.9.4
 
+> **Cambios v0.9.4:** al arrancar, NT8 también reenvía las velas de la sesión en curso y de la anterior (§2). Sin migración. Ver `docs/adr/0014`.
+>
 > **Cambios v0.9.3:** la contraseña de PostgreSQL del core va en Credential Manager; `superbot-core db rotate` la genera y la guarda (§6). Sin migración.
 >
 > **Cambios v0.9.2:** aviso `BUS_STALLED` cuando un lote de velas frena a los posteriores (§2). Sin migración.

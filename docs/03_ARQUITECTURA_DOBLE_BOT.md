@@ -54,10 +54,10 @@ Escritura atómica: `archivo.tmp` → rename. Todo `ts` en UTC ISO-8601.
 | Archivo | Dirección | Campos |
 |---|---|---|
 | `day_config.json` | RPA → NT | `date_et, mode, instrument, news_block_windows[], daily_loss_usd, weekly_loss_usd, equity_floor_usd, version` |
-| `day_state.json` | core → NT | `ts, date_et, complete, incomplete_reason, lock_reason, sim{}, live{}, version`; cada bloque: `long_taken, short_taken, unresolved_today, winner, realized_pnl_usd, week_pnl_before_today_usd` |
+| `day_state.json` | core → NT, RPA | `ts, date_et, complete, incomplete_reason, lock_reason, sim{}, live{}, version`; cada bloque: `long_taken, short_taken, unresolved_today, winner, realized_pnl_usd, week_pnl_before_today_usd` |
 | `control.json` | RPA → NT | `cmd: LOCK\|RESUME, issued_ts, nonce` |
 | `heartbeat.json` | NT → RPA (10 s y cada cambio de `state`/`state_reason`) | `ts, state, position, avg_px, daily_pnl, connected, strategy_version, state_reason, state_detail` |
-| `link.json` (v1.4.0, propuesto) | NT → RPA (10 s y cada cambio) | `ts, status, orders_connected, prices_connected, down_since, gave_up_ts, attempts, account_position, active_orders, version` |
+| `link.json` (v1.4.0, propuesto) | NT → RPA (10 s y cada cambio) | `ts, status, orders_connected, prices_connected, down_since, gave_up_ts, attempts, instrument, account_position, active_orders, version` |
 | `trades_<ts>.csv` | NT → core | `trade_uuid, signal_id, side, entry_ts, entry_px, exit_ts, exit_px, stop_px, target_px, r_pts, mae, mfe, slippage_ticks, fees, exit_reason, run_mode, strategy_version` |
 | `signals_<ts>.csv` | NT → core | `signal_id, ts, direction, taken, reject_reason, filters_json, run_mode, strategy_version` |
 | `bars_1m_<ts>.csv` | NT → core | `instrument, ts, o, h, l, c, v` |
@@ -66,7 +66,7 @@ Los JSON Schemas viven en `/bus_schema` y son la fuente de verdad (contrato **v1
 - `ts` solo con sufijo `Z` y como máximo milisegundos (`2027-01-12T14:30:00.250Z`). `bars_1m.ts` = **inicio** de la vela (NT8 sella al cierre ⇒ el productor resta 1 min). `signals.ts` = cierre de la vela 5m de la señal.
 - `instrument` = nombre NT8 (`MES 03-27`). `signal_id` y `trade_uuid` = UUID v4. `strategy_version` = semver.
 - `day_config.version` = versión semver del contrato; NT rechaza un major distinto.
-- `day_state.json`: lo escribe solo el core (`docs/04` §2) y lo lee solo NT (`docs/02` §1). `complete = false` ⇒ NT no opera.
+- `day_state.json`: lo escribe solo el core (`docs/04` §2) y lo leen NT (`docs/02` §1) y el RPA, solo para decidir si reactiva (§4.1). `complete = false` ⇒ NT no opera.
 - **Playback usa un `BusDirectory` propio**, distinto del de sim/vivo: sus filas llevan `run_mode = sim` y, en el bus real, se sumarían al cupo y a la semana. El core de sim/vivo no debe ingerir ese directorio.
 - `state_reason`: null salvo `state ∈ {DONE, LOCKED}`; enum en `bus_schema/heartbeat.schema.json`. `state_detail`: texto ≤ 200 caracteres, o null (obligatorio null si `state_reason` es null).
 - `daily_pnl` en USD neto, realizado + no realizado; `mae`/`mfe` en puntos.
@@ -82,7 +82,7 @@ Los JSON Schemas viven en `/bus_schema` y son la fuente de verdad (contrato **v1
    - `state = PRE_MARKET` a las 09:40 ET o después: avisa que la estrategia sigue esperando `day_config` o `day_state`.
    - **Vigía externo (F1b):** un servicio fuera de esta PC avisa cuando el SuperBot deja de reportar, porque sin internet Telegram tampoco sale. La señal no lleva datos de cuenta ni de operaciones. Servicio a elegir en F1b.
 3. ATI de NT8: OIF `FLATTENEVERYTHING` (activar ATI en Options) — funciona aunque la estrategia esté colgada.
-4. Telegram: `/status`, `/lock`, `/flatten` (con PIN).
+4. Telegram: `/status`, `/lock`, y con PIN `/flatten`, `/off` y `/on`.
 
 ### 4.1 Cuando NT8 deja de reintentar
 NT8 reintenta durante un rato (~105 s medidos). Después registra `Panic`, cierra la conexión y deshabilita la estrategia; no se encontró un ajuste que lo evite. La recuperación se reparte así:
@@ -92,9 +92,17 @@ NT8 reintenta durante un rato (~105 s medidos). Después registra `Panic`, cierr
 - Una conexión o desconexión manual durante los reintentos termina el ciclo hasta el próximo `Panic`.
 - No envía órdenes, no toca estrategias y no guarda ni registra credenciales: usa la sesión abierta en NT8.
 - Escribe `link.json`:
-  - `status`: `CONNECTED` (órdenes **y** precios), `LOST`, `GAVE_UP`, `RECONNECTING` o `SESSION_EXPIRED`. `orders_connected` y `prices_connected`, por separado.
-  - `gave_up_ts`: el **primer** `Panic` desde que la estrategia estuvo viva. No cambia con intentos fallidos ni con otra caída antes de reactivarla.
-  - `account_position` y `active_orders`: posición real y órdenes no terminales de la cuenta en el instrumento; null sin lectura válida.
+  - `ts`, `down_since`, `gave_up_ts`: UTC con `Z`. `down_since` es el inicio de la caída actual, null si `CONNECTED`.
+  - `status`:
+    - `CONNECTED`: órdenes **y** precios conectados.
+    - `LOST`: falta alguno y el complemento no está reintentando (NT8 todavía reintenta, o la desconexión fue manual).
+    - `GAVE_UP`: hubo `Panic` y espera el próximo intento.
+    - `RECONNECTING`: `Connect` en curso.
+    - `SESSION_EXPIRED`: NT8 pide iniciar sesión. Los reintentos terminan y el RPA avisa.
+  - `orders_connected`, `prices_connected`: booleanos, por separado.
+  - `gave_up_ts`: el **primer** `Panic` desde que la estrategia estuvo viva, o null. No cambia con intentos fallidos ni con otra caída antes de reactivarla. Vuelve a null cuando `heartbeat.json` trae un `ts` más de 5 s posterior y de menos de 60 s de antigüedad. Se guarda en disco y sobrevive a un reinicio de NT8. El RPA cuenta un `Panic` por cada valor distinto.
+  - `attempts`: entero, llamadas a `Connect` desde el último `Panic`; vuelve a 0 al quedar `CONNECTED`.
+  - `instrument`: nombre NT8. `account_position` (entero, positivo long y negativo short) y `active_orders` (entero, órdenes no terminales) son los reales de la cuenta en ese instrumento; null sin lectura válida. Si `instrument` difiere del de `day_config`, el RPA los trata como null.
 
 **2. RPA: ordena la cuenta.** Con el heartbeat detenido (más de 60 s sin actualizarse) y `orders_connected = true` durante 30 s, corresponda o no reactivar:
 - `account_position` o `active_orders` null ⇒ espera y avisa.
@@ -110,7 +118,7 @@ NT8 reintenta durante un rato (~105 s medidos). Después registra `Panic`, cierr
 
 Para habilitar, lee la casilla y exige una sola fila `OrbVwapMes`, con la cuenta y el instrumento configurados y deshabilitada; si no, no toca nada y avisa. Desde el pedido no envía FLATTEN durante 60 s: el cierre de una posición que aparezca es de la estrategia (`docs/02` §7). Si el heartbeat vuelve, rige §4. Si no vuelve, la deshabilita por UI si figura habilitada, lo confirma en la grilla, aplica el punto 2 y avisa. Si no logra confirmarlo, espera hasta 120 s desde el pedido, aplica el punto 2 y envía alerta crítica. En ambos casos no vuelve a habilitarla ese día. Las reactivaciones, los `Panic`, el apagado manual y la revisión pendiente se guardan en disco: sobreviven a un reinicio del RPA.
 
-**Watchdog:** con `link.json` vigente (60 s o menos), el punto 2 **reemplaza** al FLATTEN de §4 por heartbeat, también si la estrategia se colgó sin `Panic`: nunca corren los dos. Con `orders_connected = false`, un heartbeat detenido solo avisa, porque un FLATTEN no llegaría al bróker. Si `link.json` falta o tiene más de 60 s, rige §4, que no envía otro FLATTEN antes de 120 s del anterior.
+**Watchdog:** con `link.json` vigente (60 s o menos), el punto 2 **reemplaza** al FLATTEN de §4 por heartbeat, también si la estrategia se colgó sin `Panic`: nunca corren los dos. Con `orders_connected = false`, un heartbeat detenido solo avisa, porque un FLATTEN no llegaría al bróker. Si `link.json` falta, es inválido, tiene otro major o más de 60 s, rige §4 y no se reactiva. Entre dos FLATTEN automáticos, de §4 o del punto 2, pasan al menos 120 s; la hora del último se guarda en disco.
 
 **Trade interrumpido:** durante el corte solo lo protege el stop que esté en el bróker. No se retoma; queda sin cierre registrado, bloquea el día (`unresolved_today`) y cuenta como −1R. Si no se conoce el precio de salida o la pérdida fue mayor a 1R, el RPA no vuelve a habilitar la estrategia hasta que René lo revise, porque la semana quedaría subestimada.
 

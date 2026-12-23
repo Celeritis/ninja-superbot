@@ -1,4 +1,6 @@
-# 05 · Roadmap y gates — v0.2.4
+# 05 · Roadmap y gates — v0.2.5
+
+> **Cambios v0.2.5 (23/12/2026):** F1b exige recuperar un corte de 180 s, y F4, comprobar en el bróker el stop y el target tras un corte largo. Los umbrales no cambian. Ver `docs/adr/0014`.
 
 > **Cambios v0.2.4 (22/12/2026):** gate nuevo E9: los 12 meses reservados no pueden dar pérdida. Los demás umbrales no cambian. Ver `docs/adr/0013`.
 
