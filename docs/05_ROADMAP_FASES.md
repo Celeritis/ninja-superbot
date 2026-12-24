@@ -1,4 +1,6 @@
-# 05 · Roadmap y gates — v0.2.5
+# 05 · Roadmap y gates — v0.2.6
+
+> **Cambios v0.2.6 (24/12/2026):** F1b exige recuperarse de un apagado de golpe de la VM, y F4, comprobar el inicio de sesión con MFA. Los umbrales no cambian. Ver `docs/adr/0015`.
 
 > **Cambios v0.2.5 (23/12/2026):** F1b exige recuperar un corte de 180 s, y F4, comprobar en el bróker el stop y el target tras un corte largo. Los umbrales no cambian. Ver `docs/adr/0014`.
 
@@ -18,12 +20,12 @@
 |---|---|---|
 | **F1c** | Migraciones SQL + core Go con ingesta | Reprocesar el mismo `bus/` 2 veces ⇒ 0 duplicados |
 | F1a | Estrategia + BusIO en Playback | Heartbeat cada 10 s y lectura de `day_config` |
-| F1b | RPA básico: scheduler, watchdog, ATI, Telegram | FLATTEN por ATI en sim ante heartbeat caído; corte de 180 s en sim, sin y con posición: reconexión sin intervención, sin posición inversa ni órdenes huérfanas, y reactivación cuando `docs/03` §4.1 la permite |
+| F1b | RPA básico: scheduler, watchdog, ATI, Telegram | FLATTEN por ATI en sim ante heartbeat caído; corte de 180 s en sim, sin y con posición: reconexión sin intervención, sin posición inversa ni órdenes huérfanas, y reactivación cuando `docs/03` §4.1 la permite; apagado de golpe de la VM en sim (mercado cerrado, en la ventana de entrada y con posición): NT8 operativo y estrategia activa sin intervención según `docs/03` §4.2; con posición, cuenta plana, sin órdenes y estrategia activa pero bloqueada hasta completar la revisión con el manual (`docs/03` §4.5); fila de la estrategia borrada a propósito: recreada con los parámetros aprobados; y ninguna acción de la recuperación tras un reinicio normal |
 | F1d | Dashboard vistas 1–3 | Playback visible de punta a punta |
 | F2 | Backtest (MES desde 2019 si hay ticks) + validación | **Todos** los gates E1–E9 de §2 |
 | F2-K | Viabilidad de capital | Gates K1–K2 de §3 con el capital disponible |
 | F3 | Stack completo 24/7 en sim, 4 semanas | Gates O1–O4 de §4 |
-| F4 | Vivo, 1 MES, $500 | Antes de operar, comprobado en la cuenta real: el stop y el target siguen activos en el bróker tras el `Panic` y tras reconectar (`docs/adr/0014`). Luego, 20 días respetando RiskGuard |
+| F4 | Vivo, 1 MES, $500 | Antes de operar, comprobado en la cuenta real: el stop y el target siguen activos en el bróker tras el `Panic` y tras reconectar (`docs/adr/0014`); MFA activado y un inicio de NT8 completado con el código que ingresa René (`docs/03` §4.2). Luego, 20 días respetando RiskGuard |
 
 Orden de arranque recomendado: **F1c → F1a → F1b → F1d → F2 → F3 → F4**.
 
