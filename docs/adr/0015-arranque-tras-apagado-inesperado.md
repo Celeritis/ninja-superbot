@@ -14,6 +14,7 @@ La regla completa está en `docs/03` §4.2. Elegido por René el 24/12/2026:
 - El RPA en Python recupera NT8 **solo** si Windows volvió de un apagado inesperado, 2 min después del inicio de sesión automático y sin límite horario.
 - Con un inicio normal no actúa.
 - Antes de que el RPA actúe, una prueba obligatoria de internet; si falla, se repite cada 90 s hasta que dé bien.
+- Durante la simulación, el RPA corre con la cuenta de Windows actual y UAC activado. La cuenta sin privilegios de administrador es requisito de F4.
 - Un acceso directo en el escritorio lo lanza a mano, sin esa condición y sin la espera de 2 min.
 
 Propuesto en este ADR:
@@ -50,7 +51,7 @@ Con un inicio normal, NT8 lo abre René. Eso choca con O2 (0 intervenciones) si 
 | Fila de la estrategia | Está en `NinjaTrader.sqlite`, no en el espacio de trabajo. Sobrevivió a los dos apagados; faltaba tras un cierre normal posterior, por causa no determinada |
 | UI Automation | Se leen los menús, las pestañas y la grilla, incluidas cuenta, instrumento y casilla de activación. Los `AutomationId` de las celdas llevan el encabezado en el idioma de NT8 |
 | ATI | Desactivado |
-| Usuario | Administrador y con UAC desactivado: no cumple `docs/03` §5 |
+| Usuario | Administrador y con UAC desactivado: no cumple `docs/03` §5. Falta activar UAC, que exige reiniciar la VM y repetir la lectura de controles |
 
 ## Por comprobar en la VM
 - Que el host encienda la VM al volver la energía, y cómo se apaga la VM durante un corte: de golpe, prolijo o con el estado guardado.
