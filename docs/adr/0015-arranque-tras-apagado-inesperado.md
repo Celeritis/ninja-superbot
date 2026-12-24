@@ -1,6 +1,6 @@
 # 0015 · Arranque tras un apagado inesperado
 
-**Estado:** Propuesto · **Fecha:** 2026-12-24 · Completa el ADR 0014
+**Estado:** Aceptado al mergear el PR 43 · **Fecha:** 2026-12-24 · Completa el ADR 0014
 
 ## Contexto
 El 23 y el 24/12/2026 la VM se apagó dos veces sin cierre. PostgreSQL volvió solo; el core y NT8, no. René tuvo que abrir NT8, conectar, agregar la estrategia y activarla.
@@ -17,7 +17,7 @@ La regla completa está en `docs/03` §4.2. Elegido por René el 24/12/2026:
 - Durante la simulación, el RPA corre con la cuenta de Windows actual y UAC desactivado. La cuenta sin privilegios de administrador es requisito de F4.
 - Un acceso directo en el escritorio lo lanza a mano, sin esa condición y sin la espera de 2 min.
 
-Propuesto en este ADR:
+Definido en este ADR:
 - La activación automática repite el estado previo: si la estrategia estaba apagada, sigue apagada. Si René la apagó en NT8 menos de 90 s antes del corte, se reactiva; `/off` sí persiste. El acceso directo la activa siempre que pase las comprobaciones.
 - Un candado común impide que la recuperación, el watchdog y las tareas programadas actúen a la vez sobre NT8.
 - Ninguna de las dos vías saltea las comprobaciones de cuenta, parámetros y bloqueos.
