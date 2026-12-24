@@ -1,5 +1,7 @@
-# 03 · Arquitectura del doble bot — v0.10
+# 03 · Arquitectura del doble bot — v0.11
 
+> **Cambios v0.11:** el RPA recupera NT8 tras un apagado inesperado de Windows, o a pedido con un acceso directo (§4.2). Corre al iniciar sesión, no como servicio. Sin cambio de contrato. **Pendiente de implementar.** Ver `docs/adr/0015`.
+>
 > **Cambios v0.10:** reconexión cuando NT8 deja de reintentar: el complemento `SuperBotLink` reconecta y el RPA reactiva la estrategia (§4.1). Contrato v1.4.0: `link.json` (NT → RPA). **Pendiente de implementar.** Ver `docs/adr/0014`.
 >
 > **Cambios v0.9:** el watchdog avisa ante un enlace caído y solo hace FLATTEN en los casos de §4; vigía externo para avisar sin internet (§4). Sin cambio de contrato. Ver `docs/adr/0011`.
@@ -24,7 +26,7 @@
 │  OrbVwapMes.cs → señal, órdenes, RiskGuard        │
 │        ▲ day_config / control      │ heartbeat    │
 │        │       C:\SuperBot\bus\     ▼ trades.csv  │
-│ BOT 2: RPA / ORQUESTADOR (Python, servicio)       │
+│ BOT 2: RPA / ORQUESTADOR (Python, con sesión)     │
 │  scheduler · watchdog · nt_control (pywinauto)    │
 │  ati (FLATTEN) · notifier (Telegram)              │
 │                                                   │
@@ -46,7 +48,7 @@
 | 17:00–18:00 | Mantenimiento: reinicio NT8, logs, backup. Sábado: Windows Update + reboot |
 | Dom 17:30 | Health check completo pre-Globex |
 
-Arranque: tarea "al iniciar el sistema" (Task Scheduler/NSSM). Sin suspensión, UPS, 4G de respaldo.
+Arranque: inicio de sesión automático de Windows y tarea "al iniciar sesión" (Task Scheduler); el RPA no corre como servicio (§4.2). Sin suspensión, UPS, 4G de respaldo.
 
 ## 3. Contrato de interfaz (`C:\SuperBot\bus\`)
 Escritura atómica: `archivo.tmp` → rename. Todo `ts` en UTC ISO-8601.
@@ -66,7 +68,7 @@ Los JSON Schemas viven en `/bus_schema` y son la fuente de verdad (contrato **v1
 - `ts` solo con sufijo `Z` y como máximo milisegundos (`2027-01-12T14:30:00.250Z`). `bars_1m.ts` = **inicio** de la vela (NT8 sella al cierre ⇒ el productor resta 1 min). `signals.ts` = cierre de la vela 5m de la señal.
 - `instrument` = nombre NT8 (`MES 03-27`). `signal_id` y `trade_uuid` = UUID v4. `strategy_version` = semver.
 - `day_config.version` = versión semver del contrato; NT rechaza un major distinto.
-- `day_state.json`: lo escribe solo el core (`docs/04` §2) y lo leen NT (`docs/02` §1) y el RPA, solo para decidir si reactiva (§4.1). `complete = false` ⇒ NT no opera.
+- `day_state.json`: lo escribe solo el core (`docs/04` §2) y lo leen NT (`docs/02` §1) y el RPA, solo para decidir si activa (§4.1) y, tras un apagado, para ubicar la hora del corte (§4.2). `complete = false` ⇒ NT no opera.
 - **Playback usa un `BusDirectory` propio**, distinto del de sim/vivo: sus filas llevan `run_mode = sim` y, en el bus real, se sumarían al cupo y a la semana. El core de sim/vivo no debe ingerir ese directorio.
 - `state_reason`: null salvo `state ∈ {DONE, LOCKED}`; enum en `bus_schema/heartbeat.schema.json`. `state_detail`: texto ≤ 200 caracteres, o null (obligatorio null si `state_reason` es null).
 - `daily_pnl` en USD neto, realizado + no realizado; `mae`/`mfe` en puntos.
@@ -116,14 +118,63 @@ NT8 reintenta durante un rato (~105 s medidos). Después registra `Panic`, cierr
 - Si el último heartbeat del día tenía `LOCKED` con motivo distinto de `MANUAL_LOCK`, `day_state.json` es posterior y trae `lock_reason`. Si no, espera al core y avisa. Con `EQUITY_FLOOR` sin `risk ack` no se reactiva: avisa.
 - No hay un apagado manual (`/off` por Telegram) ni una revisión pendiente de un trade interrumpido. Ambos se levantan solo con `/on`.
 
-Para habilitar, lee la casilla y exige una sola fila `OrbVwapMes`, con la cuenta y el instrumento configurados y deshabilitada; si no, no toca nada y avisa. Desde el pedido no envía FLATTEN durante 60 s: el cierre de una posición que aparezca es de la estrategia (`docs/02` §7). Si el heartbeat vuelve, rige §4. Si no vuelve, la deshabilita por UI si figura habilitada, lo confirma en la grilla, aplica el punto 2 y avisa. Si no logra confirmarlo, espera hasta 120 s desde el pedido, aplica el punto 2 y envía alerta crítica. En ambos casos no vuelve a habilitarla ese día. Las reactivaciones, los `Panic`, el apagado manual y la revisión pendiente se guardan en disco: sobreviven a un reinicio del RPA.
+Para habilitar, lee la casilla y exige una sola fila `OrbVwapMes`, con la cuenta, el instrumento y todos los parámetros aprobados para esa versión (§4.2, paso 7) y deshabilitada; si no, no toca nada y avisa. Desde el pedido no envía FLATTEN durante 60 s: el cierre de una posición que aparezca es de la estrategia (`docs/02` §7). Si el heartbeat vuelve, rige §4. Si no vuelve, la deshabilita por UI si figura habilitada, lo confirma en la grilla, aplica el punto 2 y avisa. Si no logra confirmarlo, espera hasta 120 s desde el pedido, aplica el punto 2 y envía alerta crítica. En ambos casos no vuelve a habilitarla ese día. Las reactivaciones, los `Panic`, el apagado manual y la revisión pendiente se guardan en disco: sobreviven a un reinicio del RPA.
 
 **Watchdog:** con `link.json` vigente (60 s o menos), el punto 2 **reemplaza** al FLATTEN de §4 por heartbeat, también si la estrategia se colgó sin `Panic`: nunca corren los dos. Con `orders_connected = false`, un heartbeat detenido solo avisa, porque un FLATTEN no llegaría al bróker. Si `link.json` falta, es inválido, tiene otro major o más de 60 s, rige §4 y no se reactiva. Entre dos FLATTEN automáticos, de §4 o del punto 2, pasan al menos 120 s; la hora del último se guarda en disco.
 
 **Trade interrumpido:** durante el corte solo lo protege el stop que esté en el bróker. No se retoma; queda sin cierre registrado, bloquea el día (`unresolved_today`) y cuenta como −1R. Si no se conoce el precio de salida o la pérdida fue mayor a 1R, el RPA no vuelve a habilitar la estrategia hasta que René lo revise, porque la semana quedaría subestimada.
 
+### 4.2 Arranque tras un apagado inesperado
+Módulo `recovery` del RPA. Recupera NT8 cuando Windows vuelve de un corte de energía, a cualquier hora. No es un servicio: corre en la sesión de escritorio, porque un proceso sin escritorio no puede manejar las ventanas de NT8.
+
+**Cuándo actúa**
+
+| Origen | Condición | Espera | Activa la estrategia |
+|---|---|---|---|
+| Automático | El arranque actual de Windows siguió a un apagado inesperado, o hay una recuperación pendiente | 2 min desde el inicio de sesión | Solo si estaba activa al cortarse |
+| Acceso directo en el escritorio | Siempre: es una orden de René | Ninguna | Sí |
+| Automático con inicio normal | — | — | `recovery` no hace nada: deja un evento y termina. NT8 lo abre René |
+
+- **Lanzamiento:** tarea de Task Scheduler "al iniciar sesión" del usuario que opera NT8, solo con la sesión abierta y sin privilegios elevados. La espera de 2 min la hace el RPA, no la tarea: así el corte queda anotado en disco desde el primer segundo.
+- **Apagado inesperado:** en el registro `System`, después del último evento 12 de `Kernel-General` (inicio del sistema), hay un 41 de `Kernel-Power` o un 6008 de `EventLog`. Se compara por orden de registro, no por hora. No distingue un corte de luz de un cuelgue o de un apagado forzado de la VM: los tres cuentan. Si no puede leer el registro, avisa y no actúa.
+- **Una vez por arranque:** cerrar y volver a abrir la sesión no repite una recuperación terminada.
+- **Foto del corte:** con cualquier origen, antes de tocar el core o NT8 guarda copia de `heartbeat.json` y `day_state.json`, y anota las señales tomadas sin trade del día ET de ese heartbeat, buscadas en `bus/` y `bus/archive/`. Un segundo corte no pisa la foto de una recuperación pendiente.
+- **Recuperación pendiente:** el avance se guarda en disco. Si otro corte, un reinicio (también normal) o la caída del RPA la interrumpe, se retoma en el arranque siguiente. Una recuperación detenida con aviso está terminada, no pendiente.
+- **Estrategia activa al cortarse:** el último `heartbeat.ts` es como máximo 90 s anterior a la hora del corte. Esa hora es la más reciente entre la del evento 6008 y el `ts` de `day_state.json`; si difieren más que la tolerancia medida en la VM, falta alguna o hay un `ts` futuro, recupera NT8, no activa y avisa. Con varios apagados que el RPA no llegó a anotar, vale el primero posterior al último heartbeat. Un heartbeat posterior al corte que no venga de `recovery` anula el dato: alguien ya usó NT8. **Límite:** si René deshabilita la estrategia en NT8 menos de 90 s antes del corte, se reactiva; el apagado que persiste es `/off`.
+
+**Pasos.** Antes del primero, y sin tomar el candado: si NT8 ya estaba abierto y con latido vigente, no cambia nada; informa lo que publica el heartbeat y termina. Cada paso se comprueba antes de seguir y tiene un plazo máximo, salvo las esperas sin tope indicadas.
+1. **Base:** internet (se espera sin tope: todavía no se tocó nada), reloj con 2 s de desfase como máximo, PostgreSQL en marcha y un solo proceso del core, que arranca si falta. Si en 10 min algo de esto falla, avisa, y sigue solo hasta el paso 6: ordenar la cuenta no depende de la base.
+2. **NT8:** retira los OIF viejos de `incoming` y abre una sola instancia. Con dos procesos, o uno que no responde, se detiene; nunca mata NT8.
+3. **Inicio de sesión:** un intento por apertura de NT8, anotado en disco antes de escribir la contraseña; si uno falla o un corte lo deja sin resultado, no se repite solo. Reglas de la contraseña en §5. Si NT8 pide otra verificación, se detiene.
+4. **Modo:** elige el trading simulado, tilda el modo de simulación global y lo vuelve a leer. No elige trading en vivo: habilitarlo es una decisión de F4. Antes de conectar lee la grilla: si alguna estrategia aparece habilitada, la deshabilita, lo confirma y deja anotado "no activar".
+5. **Conexión:** termina con `orders_connected = true`. La pide solo con `link.json` vigente, `status = LOST`, sin órdenes conectadas y sin que NT8 esté conectando; repite cada 60 s sin tope y avisa a los 10 min. Con `GAVE_UP` o `RECONNECTING` espera a `SuperBotLink`; con `SESSION_EXPIRED` se detiene.
+6. **Cuenta:** con `orders_connected = true` durante 30 s aplica el punto 2 de §4.1, aunque falten precios. `instrument` se compara con el de la configuración del RPA y, si hay `day_config` de hoy, también con ese. Si hizo falta FLATTEN, ese día ET no se activa.
+7. **Fila de la estrategia:** exige una sola fila `OrbVwapMes`, deshabilitada, con la cuenta, el instrumento y **todos** los parámetros iguales a los aprobados para esa versión, que están en la configuración del RPA. No corrige valores: si algo difiere, se detiene.
+   - Si aparece habilitada sin pedido del RPA, también si ocurre después de conectar: la deshabilita, lo confirma en la grilla, espera a que se detenga el latido, aplica el paso 6, deja anotado "no activar" y se detiene con aviso.
+   - Sin ninguna fila, con la cuenta plana y sin órdenes: cierra NT8 en forma normal, guarda el espacio de trabajo actual, comprueba el SHA-256 de la copia aprobada, la restaura y repite desde el paso 2. Una sola vez. Si el hash difiere, se detiene.
+   - La copia aprobada se guarda con la estrategia deshabilitada, tras una revisión de René. La copia, su hash y los parámetros aprobados son de solo lectura para el usuario del RPA.
+8. **Activar:** exige `status = CONNECTED` durante 30 s y un `day_state.json` con `ts` posterior al inicio de la recuperación, `date_et` de hoy y `complete = true`, sin `signals_*` ni `trades_*` pendientes en el bus. Rigen además las condiciones del punto 3 de §4.1, salvo la de `gave_up_ts`: el límite de `Panic` se mantiene y el tope de 3 activaciones por día ET incluye estas. Habilita y comprueba con el procedimiento de §4.1. Termina con un latido de menos de 60 s y `connected = true`.
+
+**Qué no cambia**
+- El horario no limita la recuperación, pero sí las entradas: `LastEntryET`, los bloqueos y el cupo salen de `docs/02`. Sin `day_config` de hoy la estrategia queda activa y no opera; este módulo no lo genera.
+- Un trade abierto al cortarse no se retoma: rige "Trade interrumpido" de §4.1. Cuenta como tal si en la foto del corte hay `position ≠ 0`, `state = IN_POSITION` o una señal tomada sin trade, o si `day_state.json` trae `unresolved_today > 0` en el bloque de la cuenta configurada, aunque la cuenta vuelva plana.
+- El acceso directo no saltea ninguna comprobación, ni levanta un `/off` o una revisión pendiente: informa el motivo y no activa.
+
+**Una sola mano sobre NT8.** Un candado del sistema operativo cubre toda acción sobre NT8 y ATI, y es común a `recovery`, scheduler, watchdog y `/flatten`.
+- `recovery` y las tareas de §2 que tocan NT8 corren en procesos separados del watchdog. `recovery` lo toma en el paso 2 y lo suelta al terminar; una segunda recuperación lo informa y termina, y las tareas de §2 esperan.
+- `/flatten`, `/off` y el FLATTEN del watchdog por §4 tienen prioridad: quien tenga el candado lo cede en 10 s como máximo y queda anotado "no activar". Con NT8 cerrado o sin órdenes conectadas no se escribe el OIF: la recuperación sigue hasta el paso 6, que ordena la cuenta, y René recibe el aviso.
+- Mientras `recovery` avanza y no hay latido vigente, el watchdog solo avisa; con latido vigente rige §4. Todo dueño del candado deja una marca con PID, hora de inicio del proceso e identificador del arranque, y la renueva el bucle principal cada 10 s, nunca un hilo aparte. Con más de 60 s sin renovar, el watchdog (o `/flatten`) termina ese proceso, comprueba que terminó, toma el candado y aplica §4 y §4.1.
+- Sin proceso `NinjaTrader.exe`, el watchdog solo avisa: no hay quien ejecute un OIF y podría ejecutarse al abrir.
+
+**Estado en disco.** Avance, foto, intento de login, hora del último FLATTEN, día ET con FLATTEN o con activación fallida, activaciones, "no activar" con su motivo, `/off` y revisión pendiente van en una carpeta local del RPA, fuera del bus y del repo, con escritura atómica y validados al leer. El día con FLATTEN o con activación fallida impide activar también por §4.1 y por el acceso directo. "No activar" se anota siempre que la recuperación termina sin activar, también si la estrategia estaba apagada: la respetan §4.1 y la tarea de las 09:20, y lo levanta `/on`. En el paso 8, el acceso directo ignora uno anterior a su inicio y lo borra al terminar bien; uno anotado durante la misma corrida impide activar. Un archivo dañado, o ausente después de la instalación ⇒ no activa y avisa; nunca se supone que no había un `/off`.
+
+**Avisos:** al empezar y al terminar, un evento (`component = rpa.recovery`; `RECOVERY_START`, `RECOVERY_DONE`, `RECOVERY_STOPPED` o `RECOVERY_SKIPPED`) y Telegram. Si el core no responde, el evento queda en una cola local y se reenvía idéntico. El motivo sale de una lista cerrada y, si difiere un parámetro, se informa solo su nombre: sin cuentas, rutas ni textos de la pantalla. El acceso directo muestra además cada paso en una ventana que queda abierta al final. Ante una falla de UI guarda una captura solo de la ventana afectada, **nunca** con la de inicio de sesión abierta; no se envía por Telegram.
+
 ## 5. Seguridad
 - Credenciales en Windows Credential Manager (`keyring`/DPAPI). Token de `POST /api/events`: credencial `superbot/core-api` (usuario `rpa`), creada por `superbot-core token init`; core y RPA con la misma cuenta de Windows (`docs/04` §4).
+- Contraseña de NT8: credencial `superbot/ninjatrader`, que carga René en la PC. Antes de escribirla, el RPA comprueba la ruta y la firma digital del proceso dueño de la ventana, y que el control sea un campo de contraseña. La escribe directo en ese control (UI Automation `ValuePattern`), nunca simulando teclas; si no se puede, se detiene. No pasa por el portapapeles, la línea de comandos, los logs, las capturas ni el acceso directo.
+- Inicio de sesión automático de Windows: la contraseña va cifrada como secreto de LSA (Sysinternals Autologon), nunca como valor `DefaultPassword` del registro. Un administrador puede recuperarla: requiere una cuenta local sin privilegios de administrador y con una contraseña que no se use en otro lado. Quien llegue a la consola de la VM encuentra la sesión abierta: el acceso al host y al visor remoto se protege como el de la VM, y sus discos, checkpoints y copias se guardan cifrados.
+- Código, tarea y acceso directo del RPA: en una carpeta de solo lectura para el usuario que lo corre, con rutas absolutas. La carpeta de estado (§4.2) lleva la misma ACL que `bus/`.
 - Telegram: whitelist de `chat_id` + PIN para comandos destructivos.
 - Servicios con usuario sin privilegios; `bus/` con ACL solo para ese usuario.
 - Remoto por Tailscale; nunca RDP expuesto.
@@ -140,4 +191,5 @@ Simulación y primer tramo vivo en PC propia; migrar si el watchdog registra ca�
 ## 7. Pendiente de verificar
 - Vivo: NinjaTrader Brokerage con la conexión nativa de NT8 (elegido por René, 22/12/2026). Confirmar con su soporte y en la cuenta real qué pasa con el stop y el OCO, que según la ayuda de NT8 se simula en la PC (`docs/adr/0011`, prueba 9).
 - Si NT8 restaura estrategias habilitadas al abrir el workspace (si no ⇒ `nt_control.py` por UI).
+- Recuperación tras un apagado (§4.2): lista de mediciones en `docs/adr/0015`.
 - Sintaxis exacta OIF y ruta `Documents\NinjaTrader 8\incoming`.

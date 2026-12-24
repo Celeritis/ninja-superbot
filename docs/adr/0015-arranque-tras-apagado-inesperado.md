@@ -1,0 +1,56 @@
+# 0015 · Arranque tras un apagado inesperado
+
+**Estado:** Propuesto · **Fecha:** 2026-12-24 · Completa el ADR 0014
+
+## Contexto
+El 23 y el 24/12/2026 la VM se apagó dos veces sin cierre. PostgreSQL volvió solo; el core y NT8, no. René tuvo que abrir NT8, conectar, agregar la estrategia y activarla.
+
+- `docs/03` §4.1 reactiva la estrategia solo después de un `Panic` de NT8. Un apagado no deja esa marca.
+- La spec pedía arrancar el RPA "al iniciar el sistema". Una tarea que corre sin sesión [no es interactiva](https://learn.microsoft.com/en-us/answers/questions/342416/literally-stumped-why-does-the-task-scheduler-star) y no puede manejar las ventanas de NT8.
+- Según [un tercero](https://affordableindicators.com/ninjatrader-help/ninjatrader-asks-for-password-every-time/), NT8 8.1 pide la contraseña en cada inicio y no tiene un ajuste para evitarlo.
+
+## Decisión
+La regla completa está en `docs/03` §4.2. Elegido por René el 24/12/2026:
+- El RPA en Python recupera NT8 **solo** si Windows volvió de un apagado inesperado, 2 min después del inicio de sesión automático y sin límite horario.
+- Con un inicio normal no actúa.
+- Un acceso directo en el escritorio lo lanza a mano, sin esa condición y sin la espera.
+
+Propuesto en este ADR:
+- La activación automática repite el estado previo: si la estrategia estaba apagada, sigue apagada. Si René la apagó en NT8 menos de 90 s antes del corte, se reactiva; `/off` sí persiste. El acceso directo la activa siempre que pase las comprobaciones.
+- Un candado común impide que la recuperación, el watchdog y las tareas programadas actúen a la vez sobre NT8.
+- Ninguna de las dos vías saltea las comprobaciones de cuenta, parámetros y bloqueos.
+
+## Alternativas consideradas
+| Alternativa | Pros | Contras |
+|---|---|---|
+| Acceso directo de NT8 en Inicio | Sin código | Se detiene en la contraseña; no conecta ni activa |
+| Servicio de Windows | Arranca sin sesión | Sin escritorio: no maneja NT8 |
+| Todo dentro de NT8 (complemento) | Rápido | Necesita NT8 ya abierto; activar estrategias usa funciones internas |
+| **RPA al iniciar sesión** | Cubre todo y comprueba cada paso | Depende de las ventanas de NT8 y del inicio de sesión automático |
+
+## Consecuencias
+- (+) Un corte de luz sin posición abierta se recupera sin intervención.
+- (−) Una actualización de NT8 puede cambiar las ventanas. El RPA se detiene y avisa; conviene repetir el ensayo tras cada actualización.
+- (−) La contraseña de NT8 queda en Credential Manager y la sesión de Windows, abierta. Cualquier programa que corra con ese usuario puede leer la credencial.
+- (−) Si la UPS ordena un apagado prolijo, Windows lo registra como normal y el RPA no actúa. Si el host guarda el estado de la VM, tampoco hay un arranque que detectar.
+- (−) Con posición abierta solo protege el stop del bróker. En simulación no hay ninguno.
+- (−) Cada arranque pone en cero el conteo de cortes de `docs/02` §7.1.
+
+## Por decidir antes de F3
+Con un inicio normal, NT8 lo abre René. Eso choca con O2 (0 intervenciones) si Windows se reinicia para actualizarse, y con las tareas de las 08:00 y las 09:20 ET de `docs/03` §2. Hay que decidir si los reinicios programados por el propio RPA cuentan como excepción, y confirmar que el watchdog corre también tras un inicio normal, como pide `docs/03` §4: lo que no actúa es la recuperación.
+
+## Por comprobar en la VM
+- Que el host encienda la VM al volver la energía y que Windows inicie sesión solo.
+- Que los eventos 12, 41 y 6008 aparezcan como dice §4.2, con los dos apagados reales, y que el usuario pueda leerlos sin privilegios elevados. Precisión de la hora del 6008.
+- Cómo se apaga la VM durante un corte: de golpe, prolijo o con el estado guardado.
+- Qué pide NT8 al abrir y si los controles, la grilla y los parámetros se leen por UI Automation.
+- Por qué el 24/12 desapareció la fila de `OrbVwapMes` y dónde la guarda NT8. Si no está en el espacio de trabajo, la restauración del paso 7 cambia.
+- Si Sim101 conserva posición y órdenes tras un cierre de golpe.
+- Si la conexión queda en `CONNECTED` con el mercado cerrado.
+- Tolerancia entre la hora del 6008 y la de `day_state.json`.
+- Si NT8 abre alguna vez con la estrategia ya habilitada, y si ejecuta al abrir un OIF que quedó en `incoming`.
+- Si el campo de contraseña acepta `ValuePattern`.
+- **Antes de cargar la credencial:** privilegios del usuario actual. §5 pide uno sin privilegios de administrador; cambiarlo obliga a mover las credenciales del core y la configuración de NT8.
+
+## Referencias
+`docs/03` §4.1, §4.2 y §5 · `docs/05` §1 · ADR 0010, 0011, 0014 · [evento 41 de Windows](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart)
