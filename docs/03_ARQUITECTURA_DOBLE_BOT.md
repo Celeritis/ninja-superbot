@@ -135,7 +135,7 @@ Módulo `recovery` del RPA. Recupera NT8 cuando Windows vuelve de un corte de en
 | Acceso directo en el escritorio | Siempre: es una orden de René | Solo internet (paso 0) | Sí |
 | Automático con inicio normal | — | — | `recovery` no hace nada: deja un evento y termina. NT8 lo abre René |
 
-- **Lanzamiento:** tarea de Task Scheduler "al iniciar sesión" del usuario que opera NT8, solo con la sesión abierta y sin pedir privilegios elevados. La espera de 2 min la hace el RPA, no la tarea: así el corte queda anotado en disco desde el primer segundo.
+- **Lanzamiento:** tarea de Task Scheduler "al iniciar sesión" del usuario que opera NT8, solo con la sesión abierta y sin configuración especial de privilegios. La espera de 2 min la hace el RPA, no la tarea: así el corte queda anotado en disco desde el primer segundo.
 - **Apagado inesperado:** en el registro `System`, después del último evento 12 de `Kernel-General` (inicio del sistema), hay un 41 de `Kernel-Power`. Se compara por orden de registro, no por hora. El 6008 de `EventLog` no decide, porque puede quedar registrado antes que el 12 de su propio arranque: solo aporta la hora del corte, tomada del que tenga hora posterior a la de ese evento 12. No distingue un corte de luz de un cuelgue o de un apagado forzado de la VM: los tres cuentan. Si no puede leer el registro, avisa y no actúa.
 - **Una vez por arranque:** cerrar y volver a abrir la sesión no repite una recuperación terminada.
 - **Foto del corte:** con cualquier origen, antes de tocar el core o NT8 guarda copia de `heartbeat.json` y `day_state.json`, y anota las señales tomadas sin trade del día ET de ese heartbeat, buscadas en `bus/` y `bus/archive/`. Un segundo corte no pisa la foto de una recuperación pendiente.
@@ -156,7 +156,7 @@ Módulo `recovery` del RPA. Recupera NT8 cuando Windows vuelve de un corte de en
 7. **Fila de la estrategia:** exige una sola fila `OrbVwapMes`, deshabilitada, con la cuenta, el instrumento y **todos** los parámetros iguales a los aprobados para esa versión, que están en la configuración del RPA. No corrige valores: si algo difiere, se detiene.
    - Si aparece habilitada sin pedido del RPA, también si ocurre después de conectar: la deshabilita, lo confirma en la grilla, espera a que se detenga el latido, aplica el paso 6, deja anotado "no activar" y se detiene con aviso.
    - Sin ninguna fila se detiene con aviso, y René la agrega. NT8 la guarda en su base `NinjaTrader.sqlite` junto con el historial de órdenes: restaurar una copia lo haría retroceder.
-   - Los parámetros aprobados son de solo lectura para el usuario del RPA.
+   - Los parámetros aprobados están en un archivo de solo lectura.
 8. **Activar:** exige `status = CONNECTED` durante 30 s y un `day_state.json` con `ts` posterior al inicio de la recuperación, `date_et` de hoy y `complete = true`, sin `signals_*` ni `trades_*` pendientes en el bus. Rigen además las condiciones del punto 3 de §4.1, salvo la de `gave_up_ts`: el límite de `Panic` se mantiene y el tope de 3 activaciones por día ET incluye estas. Habilita y comprueba con el procedimiento de §4.1. Termina con un latido de menos de 60 s y `connected = true`.
 
 **Qué no cambia**
@@ -181,11 +181,11 @@ Módulo `recovery` del RPA. Recupera NT8 cuando Windows vuelve de un corte de en
 ## 5. Seguridad
 - Credenciales en Windows Credential Manager (`keyring`/DPAPI). Token de `POST /api/events`: credencial `superbot/core-api` (usuario `rpa`), creada por `superbot-core token init`; core y RPA con la misma cuenta de Windows (`docs/04` §4).
 - Contraseña de NT8: credencial `superbot/ninjatrader`, que carga René en la PC. Antes de escribirla, el RPA comprueba la ruta y la firma digital del proceso dueño de la ventana, y que el control sea un campo de contraseña. La escribe directo en ese control (UI Automation `ValuePattern`), nunca simulando teclas; si no se puede, se detiene. No pasa por el portapapeles, la línea de comandos, los logs, las capturas ni el acceso directo.
-- Inicio de sesión automático de Windows: la contraseña va cifrada como secreto de LSA (Sysinternals Autologon), nunca como valor `DefaultPassword` del registro. Un administrador puede recuperarla: antes de F4 requiere una cuenta local sin privilegios de administrador y con una contraseña que no se use en otro lado. Quien llegue a la consola de la VM encuentra la sesión abierta: el acceso al host y al visor remoto se protege como el de la VM, y sus discos, checkpoints y copias se guardan cifrados.
-- Código, tarea y acceso directo del RPA: en una carpeta de solo lectura para el usuario que lo corre, con rutas absolutas. La carpeta de estado (§4.2) lleva la misma ACL que `bus/`.
+- Inicio de sesión automático de Windows: la contraseña va cifrada como secreto de LSA (Sysinternals Autologon), nunca como valor `DefaultPassword` del registro. Un administrador puede recuperarla. Quien llegue a la consola de la VM encuentra la sesión abierta: el acceso al host y al visor remoto se protege como el de la VM, y sus discos, checkpoints y copias se guardan cifrados.
+- Código, tarea y acceso directo del RPA: en una carpeta de solo lectura, con rutas absolutas. La carpeta de estado (§4.2) lleva la misma ACL que `bus/`.
 - Telegram: whitelist de `chat_id` + PIN para comandos destructivos.
-- **Hasta F4 (solo simulación):** NT8, core y RPA corren con la cuenta de Windows actual, que es administradora y tiene UAC desactivado (elegido por René, 24/12/2026). Todo lo que corre en esa sesión es administrador: las carpetas de solo lectura de este apartado y de §4.2 evitan cambios por error, no los de un programa malicioso. Antes de operar en vivo pasan a una cuenta local sin privilegios de administrador (`docs/05`).
-- Servicios con usuario sin privilegios; `bus/` con ACL solo para ese usuario.
+- **Cuenta de Windows:** NT8, core y RPA corren con la misma, la actual, que es administradora y tiene UAC desactivado, en simulación y en vivo (decidido por René, `docs/adr/0015`). Las carpetas de solo lectura de este apartado y de §4.2 evitan cambios por error, no los de un programa malicioso.
+- `bus/` con ACL solo para la cuenta que opera.
 - Remoto por Tailscale; nunca RDP expuesto.
 
 ## 6. Infraestructura

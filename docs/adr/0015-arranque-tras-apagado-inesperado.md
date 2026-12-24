@@ -14,7 +14,7 @@ La regla completa está en `docs/03` §4.2. Elegido por René el 24/12/2026:
 - El RPA en Python recupera NT8 **solo** si Windows volvió de un apagado inesperado, 2 min después del inicio de sesión automático y sin límite horario.
 - Con un inicio normal no actúa.
 - Antes de que el RPA actúe, una prueba obligatoria de internet; si falla, se repite cada 90 s hasta que dé bien.
-- Durante la simulación, el RPA corre con la cuenta de Windows actual y UAC desactivado. La cuenta sin privilegios de administrador es requisito de F4.
+- Una sola cuenta de Windows: NT8, core y RPA corren con la actual, administradora y con UAC desactivado, también en vivo. No se crea un segundo usuario. Motivo: una falla conocida del sistema permite escalar de un usuario común a administrador, así que separarlos no detiene a quien ya entró.
 - Un acceso directo en el escritorio lo lanza a mano, sin esa condición y sin la espera de 2 min.
 
 Definido en este ADR:
@@ -29,12 +29,13 @@ Definido en este ADR:
 | Servicio de Windows | Arranca sin sesión | Sin escritorio: no maneja NT8 |
 | Todo dentro de NT8 (complemento) | Rápido | Necesita NT8 ya abierto; activar estrategias usa funciones internas |
 | **RPA al iniciar sesión** | Cubre todo y comprueba cada paso | Depende de las ventanas de NT8 y del inicio de sesión automático |
+| Segundo usuario de Windows sin administrador | Un programa malicioso necesitaría una falla más para tomar el control | Otra cuenta que mantener y mudar NT8 y credenciales; una escalada de privilegios lo anula. Descartado por René |
 
 ## Consecuencias
 - (+) Un corte de luz sin posición abierta se recupera sin intervención.
 - (−) Una actualización de NT8 puede cambiar las ventanas. El RPA se detiene y avisa; conviene repetir el ensayo tras cada actualización.
 - (−) La contraseña de NT8 queda en Credential Manager y la sesión de Windows, abierta. Cualquier programa que corra con ese usuario puede leer la credencial.
-- (−) Hasta F4, cualquier programa de esa sesión corre como administrador.
+- (−) **Riesgo aceptado:** un programa malicioso que corra en esa sesión ya es administrador, sin tener que explotar una falla. Puede leer las credenciales guardadas, cambiar el RPA y, con ATI activado, enviar órdenes a NT8.
 - (−) Si la UPS ordena un apagado prolijo, Windows lo registra como normal y el RPA no actúa. Si el host guarda el estado de la VM, tampoco hay un arranque que detectar.
 - (−) Con posición abierta solo protege el stop del bróker. En simulación no hay ninguno.
 - (−) Cada arranque pone en cero el conteo de cortes de `docs/02` §7.1.
@@ -52,11 +53,10 @@ Con un inicio normal, NT8 lo abre René. Eso choca con O2 (0 intervenciones) si 
 | Fila de la estrategia | Está en `NinjaTrader.sqlite`, no en el espacio de trabajo. Sobrevivió a los dos apagados; faltaba tras un cierre normal posterior, por causa no determinada |
 | UI Automation | Se leen los menús, las pestañas y la grilla, incluidas cuenta, instrumento y casilla de activación. Los `AutomationId` de las celdas llevan el encabezado en el idioma de NT8 |
 | ATI | Desactivado |
-| Usuario | Administrador y con UAC desactivado: no cumple `docs/03` §5 hasta F4, por decisión de René |
+| Usuario | Administrador, con UAC desactivado |
 
 ## Por comprobar en la VM
 - Que el host encienda la VM al volver la energía, y cómo se apaga la VM durante un corte: de golpe, prolijo o con el estado guardado.
-- Lectura del registro `System` con un usuario sin privilegios.
 - Con el inicio rápido de Windows activado, que un apagado normal no deje un 41 y sí un evento 12 en el arranque siguiente.
 - Ventana de inicio de sesión de NT8: qué pide, sus controles y si el campo de contraseña acepta `ValuePattern`.
 - Controles de los submenús (conexión, simulación global) y lectura completa de los parámetros.
