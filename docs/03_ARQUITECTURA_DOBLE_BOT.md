@@ -136,7 +136,7 @@ Módulo `recovery` del RPA. Recupera NT8 cuando Windows vuelve de un corte de en
 | Automático con inicio normal | — | — | `recovery` no hace nada: deja un evento y termina. NT8 lo abre René |
 
 - **Lanzamiento:** tarea de Task Scheduler "al iniciar sesión" del usuario que opera NT8, solo con la sesión abierta y sin privilegios elevados. La espera de 2 min la hace el RPA, no la tarea: así el corte queda anotado en disco desde el primer segundo.
-- **Apagado inesperado:** en el registro `System`, después del último evento 12 de `Kernel-General` (inicio del sistema), hay un 41 de `Kernel-Power` o un 6008 de `EventLog`. Se compara por orden de registro, no por hora. No distingue un corte de luz de un cuelgue o de un apagado forzado de la VM: los tres cuentan. Si no puede leer el registro, avisa y no actúa.
+- **Apagado inesperado:** en el registro `System`, después del último evento 12 de `Kernel-General` (inicio del sistema), hay un 41 de `Kernel-Power`. Se compara por orden de registro, no por hora. El 6008 de `EventLog` no decide, porque puede quedar registrado antes que el 12 de su propio arranque: solo aporta la hora del corte, tomada del que tenga hora posterior a la de ese evento 12. No distingue un corte de luz de un cuelgue o de un apagado forzado de la VM: los tres cuentan. Si no puede leer el registro, avisa y no actúa.
 - **Una vez por arranque:** cerrar y volver a abrir la sesión no repite una recuperación terminada.
 - **Foto del corte:** con cualquier origen, antes de tocar el core o NT8 guarda copia de `heartbeat.json` y `day_state.json`, y anota las señales tomadas sin trade del día ET de ese heartbeat, buscadas en `bus/` y `bus/archive/`. Un segundo corte no pisa la foto de una recuperación pendiente.
 - **Recuperación pendiente:** el avance se guarda en disco. Si otro corte, un reinicio (también normal) o la caída del RPA la interrumpe, se retoma en el arranque siguiente. Una recuperación detenida con aviso está terminada, no pendiente.
@@ -151,14 +151,18 @@ Módulo `recovery` del RPA. Recupera NT8 cuando Windows vuelve de un corte de en
 6. **Cuenta:** con `orders_connected = true` durante 30 s aplica el punto 2 de §4.1, aunque falten precios. `instrument` se compara con el de la configuración del RPA y, si hay `day_config` de hoy, también con ese. Si hizo falta FLATTEN, ese día ET no se activa.
 7. **Fila de la estrategia:** exige una sola fila `OrbVwapMes`, deshabilitada, con la cuenta, el instrumento y **todos** los parámetros iguales a los aprobados para esa versión, que están en la configuración del RPA. No corrige valores: si algo difiere, se detiene.
    - Si aparece habilitada sin pedido del RPA, también si ocurre después de conectar: la deshabilita, lo confirma en la grilla, espera a que se detenga el latido, aplica el paso 6, deja anotado "no activar" y se detiene con aviso.
-   - Sin ninguna fila, con la cuenta plana y sin órdenes: cierra NT8 en forma normal, guarda el espacio de trabajo actual, comprueba el SHA-256 de la copia aprobada, la restaura y repite desde el paso 2. Una sola vez. Si el hash difiere, se detiene.
-   - La copia aprobada se guarda con la estrategia deshabilitada, tras una revisión de René. La copia, su hash y los parámetros aprobados son de solo lectura para el usuario del RPA.
+   - Sin ninguna fila se detiene con aviso, y René la agrega. NT8 la guarda en su base `NinjaTrader.sqlite` junto con el historial de órdenes: restaurar una copia lo haría retroceder.
+   - Los parámetros aprobados son de solo lectura para el usuario del RPA.
 8. **Activar:** exige `status = CONNECTED` durante 30 s y un `day_state.json` con `ts` posterior al inicio de la recuperación, `date_et` de hoy y `complete = true`, sin `signals_*` ni `trades_*` pendientes en el bus. Rigen además las condiciones del punto 3 de §4.1, salvo la de `gave_up_ts`: el límite de `Panic` se mantiene y el tope de 3 activaciones por día ET incluye estas. Habilita y comprueba con el procedimiento de §4.1. Termina con un latido de menos de 60 s y `connected = true`.
 
 **Qué no cambia**
 - El horario no limita la recuperación, pero sí las entradas: `LastEntryET`, los bloqueos y el cupo salen de `docs/02`. Sin `day_config` de hoy la estrategia queda activa y no opera; este módulo no lo genera.
 - Un trade abierto al cortarse no se retoma: rige "Trade interrumpido" de §4.1. Cuenta como tal si en la foto del corte hay `position ≠ 0`, `state = IN_POSITION` o una señal tomada sin trade, o si `day_state.json` trae `unresolved_today > 0` en el bloque de la cuenta configurada, aunque la cuenta vuelva plana.
 - El acceso directo no saltea ninguna comprobación, ni levanta un `/off` o una revisión pendiente: informa el motivo y no activa.
+
+**Controles permitidos.** El RPA actúa solo sobre una lista cerrada de `AutomationId` dentro de `ControlCenter` y de la ventana de inicio de sesión. Nunca busca un control por su texto: los gráficos tienen botones que envían órdenes y su "Cerrar" se llama igual que el de la ventana.
+
+**Requisito:** ATI activado en NT8. Desactivado, el FLATTEN no se ejecuta; el RPA lo comprueba antes de activar la estrategia y, si está apagado, se detiene.
 
 **Una sola mano sobre NT8.** Un candado del sistema operativo cubre toda acción sobre NT8 y ATI, y es común a `recovery`, scheduler, watchdog y `/flatten`.
 - `recovery` y las tareas de §2 que tocan NT8 corren en procesos separados del watchdog. `recovery` lo toma en el paso 2 y lo suelta al terminar; una segunda recuperación lo informa y termina, y las tareas de §2 esperan.

@@ -13,7 +13,7 @@ Skill obligatoria: `.claude/skills/rpa-orchestrator/SKILL.md`. Spec: `docs/03_AR
 - Acciones destructivas: evento + Telegram **antes y después**.
 - Jobs idempotentes; reintentos con backoff y tope ⇒ `LOCKED` + alerta.
 - Secretos por `keyring`. `config.example.yaml` sin secretos; `config.yaml` real fuera del repo.
-- pywinauto: backend `uia`, localizar por `auto_id`/`title_re`, timeouts explícitos, captura en `logs/screens/` (nunca con el inicio de sesión abierto).
+- pywinauto: backend `uia`, localizar por `auto_id` de la lista permitida (`docs/03` §4.2), timeouts explícitos, captura en `logs/screens/` (nunca con el inicio de sesión abierto).
 - Código que depende de Windows (`pywinauto`, `win32*`) aislado detrás de interfaces para poder testear el resto con dobles.
 
 ## Verificación

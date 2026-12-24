@@ -39,18 +39,29 @@ Propuesto en este ADR:
 ## Por decidir antes de F3
 Con un inicio normal, NT8 lo abre René. Eso choca con O2 (0 intervenciones) si Windows se reinicia para actualizarse, y con las tareas de las 08:00 y las 09:20 ET de `docs/03` §2. Hay que decidir si los reinicios programados por el propio RPA cuentan como excepción, y confirmar que el watchdog corre también tras un inicio normal, como pide `docs/03` §4: lo que no actúa es la recuperación.
 
+## Medido en la VM (24/12/2026, solo lectura)
+| Punto | Resultado |
+|---|---|
+| Eventos de los dos apagados | El 41 queda después del 12 en ambos. El 6008 quedó antes del 12 en uno: por eso decide el 41 |
+| Hora del corte según el 6008 | En el primero, 14 s después del último latido (calculado con la antigüedad del latido que informó el verificador): entra en los 90 s. En el segundo NT8 estaba cerrado |
+| Inicio de sesión de Windows | Automático, 23 a 26 s después del arranque. Sin valor `DefaultPassword` en el registro |
+| NT8 | Ejecutable con firma válida. No se conecta solo; una vez pedida, la conexión tarda ~2,5 s |
+| Fila de la estrategia | Está en `NinjaTrader.sqlite`, no en el espacio de trabajo. Sobrevivió a los dos apagados; faltaba tras un cierre normal posterior, por causa no determinada |
+| UI Automation | Se leen los menús, las pestañas y la grilla, incluidas cuenta, instrumento y casilla de activación. Los `AutomationId` de las celdas llevan el encabezado en el idioma de NT8 |
+| ATI | Desactivado |
+| Usuario | Administrador y con UAC desactivado: no cumple `docs/03` §5 |
+
 ## Por comprobar en la VM
-- Que el host encienda la VM al volver la energía y que Windows inicie sesión solo.
-- Que los eventos 12, 41 y 6008 aparezcan como dice §4.2, con los dos apagados reales, y que el usuario pueda leerlos sin privilegios elevados. Precisión de la hora del 6008.
-- Cómo se apaga la VM durante un corte: de golpe, prolijo o con el estado guardado.
-- Qué pide NT8 al abrir y si los controles, la grilla y los parámetros se leen por UI Automation.
-- Por qué el 24/12 desapareció la fila de `OrbVwapMes` y dónde la guarda NT8. Si no está en el espacio de trabajo, la restauración del paso 7 cambia.
+- Que el host encienda la VM al volver la energía, y cómo se apaga la VM durante un corte: de golpe, prolijo o con el estado guardado.
+- Lectura del registro `System` con un usuario sin privilegios.
+- Con el inicio rápido de Windows activado, que un apagado normal no deje un 41 y sí un evento 12 en el arranque siguiente.
+- Ventana de inicio de sesión de NT8: qué pide, sus controles y si el campo de contraseña acepta `ValuePattern`.
+- Controles de los submenús (conexión, simulación global) y lectura completa de los parámetros.
+- Si la fila de la estrategia sobrevive a un cierre normal.
 - Si Sim101 conserva posición y órdenes tras un cierre de golpe.
-- Si la conexión queda en `CONNECTED` con el mercado cerrado.
+- Si `orders_connected` queda en verdadero con el mercado cerrado.
 - Tolerancia entre la hora del 6008 y la de `day_state.json`.
 - Si NT8 abre alguna vez con la estrategia ya habilitada, y si ejecuta al abrir un OIF que quedó en `incoming`.
-- Si el campo de contraseña acepta `ValuePattern`.
-- **Antes de cargar la credencial:** privilegios del usuario actual. §5 pide uno sin privilegios de administrador; cambiarlo obliga a mover las credenciales del core y la configuración de NT8.
 
 ## Referencias
 `docs/03` §4.1, §4.2 y §5 · `docs/05` §1 · ADR 0010, 0011, 0014 · [evento 41 de Windows](https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/event-id-41-restart)

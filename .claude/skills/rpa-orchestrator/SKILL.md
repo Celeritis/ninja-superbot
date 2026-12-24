@@ -28,7 +28,7 @@ description: Construir el bot RPA en Python que gestiona 24/7 NinjaTrader 8 en W
 6. Secretos con `keyring` (Windows Credential Manager). Nada de credenciales en `config.yaml`.
 7. Telegram: whitelist de `chat_id`; `/flatten` exige PIN; rate limit.
 8. Task Scheduler "al iniciar sesión", con la sesión abierta y sin privilegios elevados. Nunca como servicio: sin escritorio, pywinauto no puede manejar NT8.
-9. pywinauto: localizar por `auto_id`/`title_re`, nunca por coordenadas; timeouts explícitos; captura de la ventana afectada en fallo, guardada en `logs/screens/`; **nunca** con el inicio de sesión abierto. La contraseña se escribe con `ValuePattern`, nunca con `type_keys` (`docs/03_ARQUITECTURA_DOBLE_BOT.md` §5).
+9. pywinauto: localizar por `auto_id` de la lista permitida (`docs/03_ARQUITECTURA_DOBLE_BOT.md` §4.2), nunca por texto del botón ni por coordenadas; timeouts explícitos; captura de la ventana afectada en fallo, guardada en `logs/screens/`; **nunca** con el inicio de sesión abierto. La contraseña se escribe con `ValuePattern`, nunca con `type_keys` (`docs/03_ARQUITECTURA_DOBLE_BOT.md` §5).
 10. Matriz de pruebas en sim: heartbeat caído, NT8 cerrado, sin datos, posición fuera de horario, PC reiniciada.
 
 ## Entrega
