@@ -13,7 +13,8 @@ El 23 y el 24/12/2026 la VM se apagó dos veces sin cierre. PostgreSQL volvió s
 La regla completa está en `docs/03` §4.2. Elegido por René el 24/12/2026:
 - El RPA en Python recupera NT8 **solo** si Windows volvió de un apagado inesperado, 2 min después del inicio de sesión automático y sin límite horario.
 - Con un inicio normal no actúa.
-- Un acceso directo en el escritorio lo lanza a mano, sin esa condición y sin la espera.
+- Antes de que el RPA actúe, una prueba obligatoria de internet; si falla, se repite cada 90 s hasta que dé bien.
+- Un acceso directo en el escritorio lo lanza a mano, sin esa condición y sin la espera de 2 min.
 
 Propuesto en este ADR:
 - La activación automática repite el estado previo: si la estrategia estaba apagada, sigue apagada. Si René la apagó en NT8 menos de 90 s antes del corte, se reactiva; `/off` sí persiste. El acceso directo la activa siempre que pase las comprobaciones.
