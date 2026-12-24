@@ -5,7 +5,7 @@ Skill obligatoria: `.claude/skills/rpa-orchestrator/SKILL.md`. Spec: `docs/03_AR
 ## Proyecto
 - Gestor: **uv** (`pyproject.toml` + `uv.lock` versionado). Python 3.12.
 - Dependencias dev obligatorias: `ruff`, `mypy`, `pytest`, `pytest-asyncio`.
-- Módulos según la skill: `main.py`, `scheduler.py`, `premarket.py`, `nt_control.py`, `recovery.py`, `watchdog.py`, `ati.py`, `notifier.py`, `bus.py`, `events.py`.
+- Módulos según la skill: `main.py`, `scheduler.py`, `premarket.py`, `nt_control.py`, `recovery.py`, `lock.py`, `review.py`, `watchdog.py`, `ati.py`, `notifier.py`, `bus.py`, `events.py`.
 - Modelos del bus con `pydantic`, **generados o validados contra `bus_schema/`**, nunca redefinidos a mano con otros campos.
 
 ## Reglas del componente
