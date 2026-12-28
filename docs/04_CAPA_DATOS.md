@@ -1,5 +1,7 @@
-# 04 · Capa de datos y análisis — v0.9.4
+# 04 · Capa de datos y análisis — v0.10
 
+> **Cambios v0.10:** `GET /api/day-config` para reconstruir el `day_config` del día y leer el calendario (§4); un día sin calendario cargado no se opera (§3); resultado de una operación revisada a mano (§2). **Pendiente de implementar**; dónde se guarda esa revisión espera aprobación. Ver `docs/adr/0015`.
+>
 > **Cambios v0.9.4:** al arrancar, NT8 también reenvía las velas de la sesión en curso y de la anterior (§2). Sin migración. Ver `docs/adr/0014`.
 >
 > **Cambios v0.9.3:** la contraseña de PostgreSQL del core va en Credential Manager; `superbot-core db rotate` la genera y la guarda (§6). Sin migración.
@@ -72,10 +74,12 @@ Implementado en `db/migrations/0001_init.up.sql` (fuente de verdad del DDL). Enu
 - `bars_1m` admite correcciones: tras un corte o un arranque, NT8 reenvía velas en un lote nuevo (`docs/02` §7.1) y vale la del lote con sello más reciente. Si un lote de `bars_1m` falla, los posteriores del mismo tipo esperan al siguiente barrido, para que uno viejo no pise la corrección. Uno rechazado ya salió de `bus/` y no los frena. Si el freno dura 2 minutos o más, un único `system_events` `BUS_STALLED` (`core.ingest`, `ERROR`) por cada freno (se repite si el lote vuelve a trabarse o el core reinicia), con el lote trabado y cuántos esperan. Para reingestar velas a mano, usar un sello nuevo: con el original pisarían correcciones ya aplicadas.
 - `EQUITY_FLOOR` tiene su propia deduplicación, contra la base: una sola fila hasta el próximo `RISK_ACK`, sin importar el día ni los reinicios del core. Así no se renueva a medianoche y un bloqueo posterior al ack siempre queda registrado.
 - `superbot-core risk ack`: exige la estrategia deshabilitada (si hay un heartbeat de menos de 60 s con `EQUITY_FLOOR`, falla y lo dice). Registra `system_events` (`component='core.risk'`, `code='RISK_ACK'`, `WARN`) y levanta `EQUITY_FLOOR`. Es manual, tras la revisión que pide `docs/02` §7. No levanta los demás bloqueos; si el equity sigue bajo el piso, NT8 vuelve a bloquear. Un heartbeat con `ts` anterior o igual al último ack se ignora: es el archivo que dejó la estrategia detenida.
+- **Resultado revisado a mano** (`docs/03` §4.5): lo guarda `superbot-core trade resolve`, que llama el acceso directo "Revisar operación". Sin confirmar solo muestra el cálculo; al confirmar lo registra con un `system_events` (`core.risk`, `TRADE_RESOLVED`, `WARN`). Sin argumentos lista las señales tomadas sin trade ni resultado, de cualquier fecha, en `sim` o `live`, nunca `backtest`; es de solo lectura y la usan el acceso directo y el RPA. Al guardar, el core repite las validaciones de `docs/03` §4.5 y solo acepta una señal de esa lista. Reintentar con los mismos datos no duplica; con otros datos, falla, salvo que se pida corregir de forma explícita, lo que conserva el valor anterior y deja otro evento. Para `unresolved_today`, `winner`, `realized_pnl_usd` y la semana equivale a un trade cerrado. Si después llega el trade de NT8, vale ese y no se suman los dos. **La tabla no está definida:** `trades` exige `mae`, `mfe` y `slippage_ticks`, que no se conocen y no se inventan. Opciones en `docs/adr/0015`.
 - Señales rechazadas se guardan siempre (permiten simular filtros alternativos sin NT8).
 
 ## 3. Noticias
-- Calendario económico: proveedor con licencia, a definir en F1c; respaldo CSV manual. Alimenta `day_config.mode`.
+- Calendario económico: proveedor con licencia, a definir en F1c; respaldo CSV manual. Alimenta `day_config.mode` y `news_block_windows`.
+  - Cada carga registra en `system_events` (`core.news`, `CALENDAR_LOADED`, `INFO`) las fechas ET que cubre (`payload.dates_et`), en la misma transacción que `econ_events`. Así se distingue un día sin eventos de uno sin calendario: el segundo no se opera (`docs/03` §4.4).
 - Titulares: RSS de fuentes que lo permitan; tags por palabra clave. Solo análisis en el MVP.
 
 ## 4. API (Go, 127.0.0.1)
@@ -87,6 +91,7 @@ Implementado en `db/migrations/0001_init.up.sql` (fuente de verdad del DDL). Enu
 | GET | `/api/metrics/breakdown?by=weekday\|orw_q\|news\|vwap_side` | cortes |
 | GET | `/api/equity?run_mode` | curva + drawdown |
 | POST | `/api/events` | eventos del RPA (token local) |
+| GET | `/api/day-config?date_et` | `day_config` registrado y calendario del día (token local) |
 
 Reglas comunes (ver `docs/adr/0007`):
 - Escucha solo en una IP literal de loopback (`--listen`, por defecto `127.0.0.1:8080`); cualquier otra dirección ⇒ el proceso no arranca. Header `Host` distinto de `127.0.0.1:<puerto>`/`localhost:<puerto>` ⇒ 403 (anti DNS rebinding). Header `Origin` presente y distinto de `http://<host permitido>` ⇒ 403. Respuestas con `Cache-Control: no-store` y `X-Content-Type-Options: nosniff`.
@@ -98,6 +103,11 @@ Reglas comunes (ver `docs/adr/0007`):
 - Se guarda en `system_events` con `payload = {"event_id": …, "data": <payload>}`. Idempotente sin columna nueva: un reintento con el mismo `event_id`, `component` y `ts` devuelve 200 `{"id":…,"duplicate":true}` sin insertar; mismo trío con otro `code`/`level`/`message`/`payload` ⇒ 409. Alta ⇒ 201 `{"id":…,"duplicate":false}`.
 - `code = DAY_CONFIG`: `payload` es un `day_config` completo y se aplica como indica §2.
 - Errores: 400 JSON mal formado · 401 · 403 Host/Origin · 413 · 415 · 422 fuera de esquema (lista `errors`) o violación de la base · 500 sin detalle interno.
+
+`GET /api/day-config?date_et=AAAA-MM-DD`
+- Mismo token y mismas reglas de `Host` que `POST /api/events`; con header `Origin` ⇒ 403. El RPA llama sin proxy ni redirecciones. Solo lectura.
+- `{"day_config": <objeto o null>, "calendar": <objeto o null>}`. `day_config` es el `DAY_CONFIG` de esa fecha con mayor `ts` en `system_events` (desempate por `id`); si alguno es `NO_TRADE`, el último de ellos. `calendar` es null si ninguna carga cubre el día; si no, `{"no_trade": bool, "news_block_windows": [...]}`, calculado con las reglas de `docs/02` §1; las ventanas solapadas se unen.
+- Errores: 400 fecha inválida · 401 · 403 · 500 sin detalle interno. El RPA trata cualquier error como "sin respuesta", nunca como "sin registro".
 
 `GET /api/live` (SSE, sin token: el `EventSource` del navegador no envía cabeceras y el puerto es loopback)
 - Fuente: `bus/heartbeat.json` (fsnotify + sondeo de 2 s), validado contra `heartbeat.schema.json`.

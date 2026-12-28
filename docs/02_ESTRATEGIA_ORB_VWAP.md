@@ -1,4 +1,6 @@
-# 02 · Estrategia ORB + VWAP — Especificación v0.9.2
+# 02 · Estrategia ORB + VWAP — Especificación v0.9.3
+
+> **Cambios v0.9.3:** sin calendario de noticias cargado para el día ⇒ `NO_TRADE` (§1). Sin cambios de parámetros. Ver `docs/adr/0015`.
 
 > **Cambios v0.9.2:** precios y órdenes que caen en el mismo incidente cuentan como un solo corte, y al arrancar se reenvían las velas de la sesión (§7.1). Si NT8 cierra la conexión y deshabilita la estrategia, la reactiva el RPA (`docs/03` §4.1). El conteo y el reenvío están en la estrategia 0.3.2; la reactivación, **pendiente de implementar**. Ver `docs/adr/0014`.
 
@@ -34,7 +36,7 @@ Calcular antes de 9:30 ET: PDH, PDL, PDC (RTH previa), ONH, ONL (18:00–9:30 ET
 **ATR(14) diario:** media simple del rango verdadero de las 14 RTH previas (09:30–16:00 ET), con datos hasta la RTH anterior, nunca de la de hoy. Rango verdadero = `max(H, C previo) − min(L, C previo)`, con el cierre de la RTH anterior; hacen falta 15 RTH previas. Las ruedas acortadas cuentan como una más. En un cambio de contrato, el cierre previo es el del mismo contrato o el de una serie ajustada: un salto de roll no es volatilidad. Si faltan RTH ⇒ `DONE` (`FILTER_FAIL`, `state_detail` con el motivo): sin ATR no se puede verificar el ancho.
 
 Leer `day_config.json`:
-- `mode`: `TRADE` / `NO_TRADE`. FOMC ⇒ `NO_TRADE`.
+- `mode`: `TRADE` / `NO_TRADE`. FOMC ⇒ `NO_TRADE`. Sin calendario de noticias cargado para ese día ⇒ `NO_TRADE` (`docs/03` §4.4).
 - `news_block_windows`: lista de ventanas ET del día, p. ej. `["09:58-10:05"]`. La arma el core a partir de `econ_events` (eventos de impacto alto dentro de 9:45–11:00 ET). Lista vacía = sin bloqueos.
 
 **Configuración inválida ⇒ día sin operar (fail-closed).** Si `day_config.json` existe pero no se puede leer, no es JSON válido, no cumple `bus_schema/day_config.schema.json`, trae un major de `version` distinto o un `date_et` posterior al día de sesión ET actual, o si alguna ventana de noticias (de `day_config` o del parámetro `NewsBlockWindows` cuando se usa) tiene formato inválido, inicio ≥ fin o se solapa con otra, la estrategia pasa a `DONE` desde `PRE_MARKET` y no abre entradas en todo el día. El motivo se publica en `heartbeat.state_reason = CONFIG_INVALID` con el detalle en `state_detail` (contrato v1.1.0) y en el log de NT8. Con `NewsBlockSource = DayConfig` (sim/vivo), un `day_config.json` **ausente**, o válido en todo lo demás pero con un `date_et` anterior al día de sesión ET (el de ayer, que queda en el bus si el RPA no corrió), a las 09:30 ET no anula el día de inmediato: se vuelve a buscar cada 5 s, sin enviar entradas, hasta `LastEntryET`; de un archivo viejo no se usa ningún valor. Si para entonces no apareció el de hoy ⇒ `DONE` + `CONFIG_INVALID` (así no se pierde un `NO_TRADE` de FOMC si el RPA no llegó a escribirlo); el directorio del bus inexistente cuenta como configuración inválida. Un archivo inválido no se reintenta (salvo hasta 3 reintentos de I/O de 50 ms si el archivo está en uso por el rename del RPA, `docs/adr/0008`) ni valor por defecto de reemplazo: una configuración presente pero rota nunca habilita operar.
