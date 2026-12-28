@@ -78,14 +78,15 @@ Con un inicio normal, el RPA lo lanza René. Eso choca con O2 (0 intervenciones)
 
 **4. Feriados y ruedas acortadas.** Falta definir de dónde sale esa lista y si una rueda acortada se opera: el cierre forzado es a las 15:50 ET.
 
-## Medido en la VM (24/12/2026, solo lectura)
+## Medido en la VM (24 y 28/12/2026, solo lectura)
 | Punto | Resultado |
 |---|---|
 | Eventos de los dos apagados | El 41 queda después del 12 en ambos. El 6008 quedó antes del 12 en uno: por eso decide el 41 |
 | Hora del corte según el 6008 | En el primero, 14 s después del último latido. En el segundo NT8 estaba cerrado. Ya no decide si se activa la estrategia |
 | Inicio de sesión de Windows | Automático, 23 a 26 s después del arranque. Sin valor `DefaultPassword` en el registro |
 | NT8 | Ejecutable con firma válida. No se conecta solo; una vez pedida, la conexión tarda ~2,5 s |
-| Fila de la estrategia | Está en `NinjaTrader.sqlite`, no en el espacio de trabajo. Sobrevivió a los dos apagados; faltaba tras un cierre normal posterior, por causa no determinada |
+| Fila de la estrategia | Está en `NinjaTrader.sqlite`, no en el espacio de trabajo. Sobrevivió a los dos apagados; faltaba tras dos cierres normales posteriores, por causa no determinada |
+| Inicio de sesión de NT8 (un arranque, a mano) | La ventana aparece a los 5,5 s y `ControlCenter`, a los 29,6 s. Usuario `tbUserName`, contraseña `passwordBox` dentro de `tbPassword`, botón `btnLogin`. El campo de contraseña ofrece `ValuePattern`; escribir en él no se probó. En el medio se abre unos 11 s una ventana web, "Autorizar", cuyo contenido UI Automation no expone |
 | UI Automation | Se leen los menús, las pestañas y la grilla, incluidas cuenta, instrumento y casilla de activación. Los `AutomationId` de las celdas llevan el encabezado en el idioma de NT8 |
 | ATI | Desactivado |
 | Usuario | Administrador, con UAC desactivado |
@@ -93,9 +94,10 @@ Con un inicio normal, el RPA lo lanza René. Eso choca con O2 (0 intervenciones)
 ## Por comprobar en la VM
 - Que el host encienda la VM al volver la energía, y cómo se apaga la VM durante un corte: de golpe, prolijo o con el estado guardado.
 - Con el inicio rápido de Windows activado, que un apagado normal no deje un 41 y sí un evento 12 en el arranque siguiente.
-- Ventana de inicio de sesión de NT8: qué pide, sus controles y si el campo de contraseña acepta `ValuePattern`.
+- Inicio de sesión de NT8: qué pide la ventana "Autorizar" y si se completa sola con usuario y contraseña, y escribir la contraseña con `ValuePattern`. El `textBox` oculto junto al campo de contraseña no se lee nunca.
+- Si conectar falla cuando pasaron más de 80 min del inicio de sesión (visto una vez: "Expired Access Token"). Si se confirma, hay que decidir cómo renovar la sesión.
 - Controles de los submenús (conexión, simulación global) y lectura completa de los parámetros.
-- Si la fila de la estrategia sobrevive a un cierre normal.
+- Qué hace que la fila de la estrategia se pierda en un cierre normal.
 - Ventana de alta de estrategias: controles, y si acepta todos los parámetros y los conserva al reabrir NT8.
 - Si `FLATTENEVERYTHING` también deshabilita la estrategia.
 - Un `LOCK` escrito antes de activar: `LOCKED` dentro de los 30 s del primer latido y ninguna entrada.
