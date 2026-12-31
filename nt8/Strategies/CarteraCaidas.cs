@@ -34,6 +34,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _sent = false;
         }
 
+        protected override bool IsExpectedInstrument(string masterName)
+        {
+            if (Bolsa == CashMarket.Tokyo) return masterName == "MNK";
+            return masterName == "MNQ" || masterName == "MES" || masterName == "MYM";
+        }
+
         protected override void OnMinute(DateTime endUtc)
         {
             bool wanted = _engine.OnMinute(endUtc, High[0], Low[0], Close[0]);

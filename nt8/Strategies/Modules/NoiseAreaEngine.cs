@@ -22,6 +22,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private readonly double[] _sigma = new double[Checks];
         private readonly double[] _close = new double[SessionMinutes];
         private DateTime _day = DateTime.MinValue;
+        private DateTime _lastSession = DateTime.MinValue;
         private bool _session;
         private bool _early;
         private bool _sigmaReady;
@@ -76,11 +77,16 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private void StartDay(DateTime date)
         {
             FinishDay();
+            // Una rueda sin ninguna vela deja sin cierre previo a la siguiente.
+            if (_lastSession != DateTime.MinValue)
+                for (DateTime d = _lastSession.AddDays(1); d < date; d = d.AddDays(1))
+                    if (MarketCalendar.IsSession(CashMarket.NewYork, d)) _previousClose = double.NaN;
             _day = date;
             _session = MarketCalendar.IsSession(CashMarket.NewYork, date);
             _early = MarketCalendar.IsEarlyClose(date);
             _position = 0;
             if (!_session) return;
+            _lastSession = date;
             for (int i = 0; i < SessionMinutes; i++) _close[i] = double.NaN;
             _open = double.NaN;
             _bars = 0;

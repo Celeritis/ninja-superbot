@@ -28,6 +28,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _sent = 0;
         }
 
+        protected override bool IsExpectedInstrument(string masterName)
+        {
+            return masterName == "MNQ";
+        }
+
         protected override void OnMinute(DateTime endUtc)
         {
             int wanted = _engine.OnMinute(SessionFilter.UtcToEt(endUtc), Open[0], Close[0]);

@@ -182,6 +182,33 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
+        public void Ruptura_CierreEnElPrimerMinutoDeLaHoraNoEvaluaEsaHora()
+        {
+            // Se busca un primer minuto de hora con señal; repetido con posición hasta el minuto previo, no debe haber orden.
+            DateTime signal = DateTime.MinValue;
+            var probe = new BreakoutEngine();
+            foreach (Minute m in Series())
+            {
+                if (!probe.OnMinute(m.EndUtc, m.O, m.H, m.L, m.C, false).Active) continue;
+                signal = m.EndUtc;
+                break;
+            }
+            Assert.Equal(1, signal.Minute);
+
+            foreach (bool filledInside in new[] { false, true })
+            {
+                var engine = new BreakoutEngine();
+                foreach (Minute m in Series())
+                {
+                    if (m.EndUtc > signal.AddMinutes(30)) break;
+                    if (filledInside && m.EndUtc == signal) engine.OnFilled();
+                    bool inPosition = !filledInside && m.EndUtc < signal;
+                    Assert.False(engine.OnMinute(m.EndUtc, m.O, m.H, m.L, m.C, inPosition).Active);
+                }
+            }
+        }
+
+        [Fact]
         public void Ruptura_ConPosicionNoHayOrden()
         {
             var engine = new BreakoutEngine();

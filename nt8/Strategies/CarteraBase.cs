@@ -28,6 +28,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// <summary>Vela de 1 minuto cerrada. Solo se llama en backtest.</summary>
         protected abstract void OnMinute(DateTime endUtc);
 
+        /// <summary>El instrumento corresponde a esta parte de la cartera.</summary>
+        protected abstract bool IsExpectedInstrument(string masterName);
+
         protected void SetCommonDefaults(string name, string description, int contracts)
         {
             Name = name;
@@ -41,7 +44,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             StartBehavior = StartBehavior.WaitUntilFlat;
             RealtimeErrorHandling = RealtimeErrorHandling.StopCancelClose;
             IsInstantiatedOnEachOptimizationIteration = true;
-            // Como en las pruebas: un tick en contra en órdenes a mercado y stop; el objetivo se llena al tocarlo.
+            // Un tick en contra en órdenes a mercado y stop (ADR 0017: es menos que lo cobrado en las pruebas). La comisión
+            // se activa en el Strategy Analyzer. El objetivo se llena al tocarlo, como en las pruebas.
             Slippage = 1;
             IsFillLimitOnTouch = true;
             Contratos = contracts;
@@ -55,10 +59,17 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 _ntZone = Core.Globals.GeneralOptions.TimeZoneInfo;
                 _executions.Clear();
                 bool minuteBars = BarsPeriod.BarsPeriodType == BarsPeriodType.Minute && BarsPeriod.Value == 1;
-                _enabled = minuteBars && Account != null && Account.Name == "Backtest";
+                bool fullSession = Bars.TradingHours != null && Bars.TradingHours.Name.IndexOf("RTH", StringComparison.OrdinalIgnoreCase) < 0;
+                bool instrument = IsExpectedInstrument(Instrument.MasterInstrument.Name) &&
+                                  Instrument.MasterInstrument.InstrumentType == InstrumentType.Future;
+                _enabled = minuteBars && fullSession && instrument && Account != null && Account.Name == "Backtest";
                 if (!_enabled)
-                    Log(Name + ": sin operar. Requiere velas de 1 minuto y solo está habilitada en backtest.", LogLevel.Warning);
+                    Log(Name + ": sin operar. Requiere backtest, velas de 1 minuto, horario completo y el futuro que corresponde a esta parte.", LogLevel.Warning);
                 CreateEngine();
+            }
+            else if (State == State.Realtime)
+            {
+                _enabled = false;
             }
             else if (State == State.Terminated)
             {

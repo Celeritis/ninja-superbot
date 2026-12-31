@@ -109,6 +109,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 var newYear = new DateTime(year, 1, 1);
                 if (newYear.DayOfWeek != DayOfWeek.Saturday) set.Add(Observed(newYear));
                 if (year >= 2022) set.Add(Observed(new DateTime(year, 6, 19)));
+                if (year == 2012) { set.Add(new DateTime(2012, 10, 29)); set.Add(new DateTime(2012, 10, 30)); }
                 if (year == 2018) set.Add(new DateTime(2018, 12, 5));
                 if (year == 2025) set.Add(new DateTime(2025, 1, 9));
                 NyHolidays[year] = set;

@@ -33,6 +33,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private double _o, _h, _l, _c, _previousClose;
         private int _placed;
         private BreakoutOrder _order;
+        private bool _busy; // hubo posición hasta este minuto o dentro de él
 
         /// <summary>Velas de 1 hora cerradas.</summary>
         public int ClosedBars { get { return _open.Count; } }
@@ -60,8 +61,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _c = close;
 
             // Con posición no hay órdenes; tras cerrar, la primera señal posible es la de la hora siguiente.
-            if (inPosition) _order = new BreakoutOrder();
+            // Si se cerró en el primer minuto de una hora, esa hora tampoco se evalúa.
+            if (inPosition || _busy) _order = new BreakoutOrder();
             else if (newHour) Evaluate();
+            _busy = inPosition;
 
             // El último minuto de la hora vence la orden a tiempo, sin esperar al primero de la siguiente.
             if (_order.Active && endUtc.Minute == 0 && _open.Count + 1 >= _placed + ValidBars) _order = new BreakoutOrder();
@@ -72,6 +75,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public void OnFilled()
         {
             _order = new BreakoutOrder();
+            _busy = true;
         }
 
         private void CloseHour()

@@ -29,6 +29,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _working = null;
         }
 
+        protected override bool IsExpectedInstrument(string masterName)
+        {
+            return masterName == "MNQ";
+        }
+
         protected override void OnMinute(DateTime endUtc)
         {
             bool inPosition = Position.MarketPosition != MarketPosition.Flat;
@@ -45,7 +50,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             SetStopLoss(Entry, CalculationMode.Ticks, Math.Round(order.StopDistance / TickSize), false);
             SetProfitTarget(Entry, CalculationMode.Ticks, Math.Round(order.TargetDistance / TickSize));
             double level = Instrument.MasterInstrument.RoundToTickSize(order.Level);
-            if (Close[0] >= level) EnterLong(Contratos, Entry);
+            if (Close[0] >= level)
+            {
+                if (_working != null) CancelOrder(_working);
+                EnterLong(Contratos, Entry);
+            }
             else EnterLongStopMarket(0, true, Contratos, level, Entry);
             _sent = order;
         }

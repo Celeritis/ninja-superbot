@@ -18,12 +18,14 @@ La cartera de tres estrategias a riesgo igual pasó su segunda prueba por el mar
 2. **Solo operan en backtest.** `CarteraBase` no envía órdenes con ninguna otra cuenta (Playback, Sim101, demo o real). Habilitarlas exige autorización de René y otro PR.
 3. Los tamaños corresponden a USD 250.000 simulados, con los pesos de noviembre de 2025. El FTSE 100, quinto índice de la parte 3, no está en NinjaTrader: su lugar queda vacío y no se reparte.
 4. Serie de 1 minuto y contrato continuo **MergeBackAdjusted**: las reglas usan diferencias de precio o proporciones dentro del día, y sumar una constante al precio casi no las cambia. Sin ajuste, cada vencimiento crearía un salto falso.
-5. Un tick de deslizamiento en órdenes a mercado y stop. El objetivo se llena al tocarlo, como en las pruebas.
+5. Un tick de deslizamiento en órdenes a mercado y stop. El objetivo se llena al tocarlo, como en las pruebas. La comisión se activa en el Strategy Analyzer.
 
 ## Diferencias conocidas con los programas de las pruebas
 - Parte 1: la apertura de la hora se conoce al cerrar su primer minuto, así que una orden nueva rige un minuto después.
+- Parte 1: NT8 puede llenar el objetivo en el mismo minuto de la entrada y, si stop y objetivo caen en un minuto, decide por un recorrido supuesto. Las pruebas no permitían lo primero y daban por ejecutado el stop.
 - Parte 2: si falta justo la vela de la revisión, la orden sale un minuto más tarde.
 - Parte 3: usa el precio del futuro durante el horario de la bolsa, no el del índice.
+- Costos: las pruebas cobraron más que un tick (parte 1, 1 punto por lado y spread; parte 2, 0,005% y spread; parte 3, 0,05% por ejecución, además de financiamiento nocturno en las partes 1 y 3). Los resultados netos no son comparables.
 - Las pruebas usaron CFD e índices; acá son futuros. Por eso se comparan las señales antes de mirar resultados: tienen que coincidir el 95% o más.
 
 ## Consecuencias
