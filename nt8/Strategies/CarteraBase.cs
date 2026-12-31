@@ -20,6 +20,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
     {
         private readonly StringBuilder _executions = new StringBuilder();
         private TimeZoneInfo _ntZone;
+        private DateTime _firstBarUtc;
+        private DateTime _lastBarUtc;
         private bool _enabled;
 
         /// <summary>Crea el motor puro. Se llama una vez por corrida.</summary>
@@ -58,6 +60,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             {
                 _ntZone = Core.Globals.GeneralOptions.TimeZoneInfo;
                 _executions.Clear();
+                _firstBarUtc = _lastBarUtc = DateTime.MinValue;
                 bool minuteBars = BarsPeriod.BarsPeriodType == BarsPeriodType.Minute && BarsPeriod.Value == 1;
                 bool fullSession = Bars.TradingHours != null && Bars.TradingHours.Name.IndexOf("RTH", StringComparison.OrdinalIgnoreCase) < 0;
                 bool instrument = IsExpectedInstrument(Instrument.MasterInstrument.Name) &&
@@ -80,7 +83,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         protected override void OnBarUpdate()
         {
             if (!_enabled || State != State.Historical || BarsInProgress != 0 || CurrentBar < 0) return;
-            OnMinute(ToUtc(Time[0]));
+            DateTime utc = ToUtc(Time[0]);
+            if (_firstBarUtc == DateTime.MinValue) _firstBarUtc = utc;
+            _lastBarUtc = utc;
+            OnMinute(utc);
         }
 
         protected override void OnExecutionUpdate(Execution execution, string executionId, double price, int quantity,
@@ -100,6 +106,28 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             return TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(time, DateTimeKind.Unspecified), _ntZone);
         }
 
+        /// <summary>
+        /// Condiciones de la corrida. "union" es la política del instrumento: si dice que usa la general, vale la de las
+        /// opciones de NT8.
+        /// </summary>
+        private string Header()
+        {
+            return "# instrumento=" + Instrument.FullName + ";union=" + Instrument.MasterInstrument.MergePolicy +
+                   ";horario=" + Bars.TradingHours.Name + ";primera=" + Iso(_firstBarUtc) + ";ultima=" + Iso(_lastBarUtc) +
+                   ";contratos=" + Contratos.ToString(CultureInfo.InvariantCulture) + ";detalle=" + RunDetail() + "\r\n";
+        }
+
+        /// <summary>Parámetros propios de la parte, para el registro.</summary>
+        protected virtual string RunDetail()
+        {
+            return string.Empty;
+        }
+
+        private static string Iso(DateTime utc)
+        {
+            return utc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+        }
+
         /// <summary>Registro para comparar las señales con las de las pruebas. No contiene datos de cuenta.</summary>
         private void SaveExecutions()
         {
@@ -109,7 +137,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 Directory.CreateDirectory(CarpetaRegistro);
                 string file = Name + "_" + Instrument.MasterInstrument.Name + "_" +
                               DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) + ".csv";
-                File.WriteAllText(Path.Combine(CarpetaRegistro, file), "utc,lado,cantidad,precio,orden\r\n" + _executions);
+                File.WriteAllText(Path.Combine(CarpetaRegistro, file), Header() + "utc,lado,cantidad,precio,orden\r\n" + _executions);
             }
             catch (Exception ex)
             {

@@ -36,8 +36,14 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         protected override bool IsExpectedInstrument(string masterName)
         {
-            if (Bolsa == CashMarket.Tokyo) return masterName == "MNK";
+            // NKD es el mismo índice con más historia: sirve para comparar señales antes de que existiera MNK (fines de 2024).
+            if (Bolsa == CashMarket.Tokyo) return masterName == "MNK" || masterName == "NKD";
             return masterName == "MNQ" || masterName == "MES" || masterName == "MYM";
+        }
+
+        protected override string RunDetail()
+        {
+            return "bolsa " + Bolsa;
         }
 
         protected override void OnMinute(DateTime endUtc)
