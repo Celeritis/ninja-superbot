@@ -46,9 +46,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             StartBehavior = StartBehavior.WaitUntilFlat;
             RealtimeErrorHandling = RealtimeErrorHandling.StopCancelClose;
             IsInstantiatedOnEachOptimizationIteration = true;
-            // Un tick en contra en órdenes a mercado y stop (ADR 0017: es menos que lo cobrado en las pruebas). La comisión
-            // se activa en el Strategy Analyzer. El objetivo se llena al tocarlo, como en las pruebas.
+            // Un tick en contra en órdenes a mercado y stop (ADR 0017: es menos que lo cobrado en las pruebas). La plantilla
+            // de comisión se elige en el Strategy Analyzer. El objetivo se llena al tocarlo, como en las pruebas.
             Slippage = 1;
+            IncludeCommission = true;
             IsFillLimitOnTouch = true;
             Contratos = contracts;
             CarpetaRegistro = string.Empty;
@@ -114,7 +115,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         {
             return "# instrumento=" + Instrument.FullName + ";union=" + Instrument.MasterInstrument.MergePolicy + "/" + Core.Globals.MarketDataOptions.GlobalMergePolicy +
                    ";horario=" + Bars.TradingHours.Name + ";primera=" + Iso(_firstBarUtc) + ";ultima=" + Iso(_lastBarUtc) +
-                   ";contratos=" + Contratos.ToString(CultureInfo.InvariantCulture) + ";detalle=" + RunDetail() + "\r\n";
+                   ";contratos=" + Contratos.ToString(CultureInfo.InvariantCulture) + ";comision=" + IncludeCommission + "/" + BacktestCommissionTemplate +
+                   ";deslizamiento=" + Slippage.ToString(CultureInfo.InvariantCulture) + ";limiteAlTocar=" + IsFillLimitOnTouch +
+                   ";detalle=" + RunDetail() + "\r\n";
         }
 
         /// <summary>Parámetros propios de la parte, para el registro.</summary>
