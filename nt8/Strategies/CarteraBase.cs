@@ -1,0 +1,119 @@
+#region Using declarations
+using System;
+using System.ComponentModel.DataAnnotations;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using NinjaTrader.Cbi;
+using NinjaTrader.Data;
+using NinjaTrader.NinjaScript;
+#endregion
+
+namespace NinjaTrader.NinjaScript.Strategies.SuperBot
+{
+    /// <summary>
+    /// Base de las tres partes de la cartera (docs/adr/0017): serie única de 1 minuto, hora en UTC y registro de
+    /// ejecuciones. Solo opera en backtest: con cualquier otra cuenta no envía órdenes. Pasar a demo exige autorización
+    /// de René y un cambio de código revisado.
+    /// </summary>
+    public abstract class CarteraBase : Strategy
+    {
+        private readonly StringBuilder _executions = new StringBuilder();
+        private TimeZoneInfo _ntZone;
+        private bool _enabled;
+
+        /// <summary>Crea el motor puro. Se llama una vez por corrida.</summary>
+        protected abstract void CreateEngine();
+
+        /// <summary>Vela de 1 minuto cerrada. Solo se llama en backtest.</summary>
+        protected abstract void OnMinute(DateTime endUtc);
+
+        protected void SetCommonDefaults(string name, string description, int contracts)
+        {
+            Name = name;
+            Description = description;
+            Calculate = Calculate.OnBarClose;
+            EntriesPerDirection = 1;
+            EntryHandling = EntryHandling.AllEntries;
+            IsExitOnSessionCloseStrategy = false;
+            BarsRequiredToTrade = 0;
+            TimeInForce = TimeInForce.Gtc;
+            StartBehavior = StartBehavior.WaitUntilFlat;
+            RealtimeErrorHandling = RealtimeErrorHandling.StopCancelClose;
+            IsInstantiatedOnEachOptimizationIteration = true;
+            // Como en las pruebas: un tick en contra en órdenes a mercado y stop; el objetivo se llena al tocarlo.
+            Slippage = 1;
+            IsFillLimitOnTouch = true;
+            Contratos = contracts;
+            CarpetaRegistro = string.Empty;
+        }
+
+        protected override void OnStateChange()
+        {
+            if (State == State.DataLoaded)
+            {
+                _ntZone = Core.Globals.GeneralOptions.TimeZoneInfo;
+                _executions.Clear();
+                bool minuteBars = BarsPeriod.BarsPeriodType == BarsPeriodType.Minute && BarsPeriod.Value == 1;
+                _enabled = minuteBars && Account != null && Account.Name == "Backtest";
+                if (!_enabled)
+                    Log(Name + ": sin operar. Requiere velas de 1 minuto y solo está habilitada en backtest.", LogLevel.Warning);
+                CreateEngine();
+            }
+            else if (State == State.Terminated)
+            {
+                SaveExecutions();
+            }
+        }
+
+        protected override void OnBarUpdate()
+        {
+            if (!_enabled || State != State.Historical || BarsInProgress != 0 || CurrentBar < 0) return;
+            OnMinute(ToUtc(Time[0]));
+        }
+
+        protected override void OnExecutionUpdate(Execution execution, string executionId, double price, int quantity,
+                                                  MarketPosition marketPosition, string orderId, DateTime time)
+        {
+            if (!_enabled || string.IsNullOrEmpty(CarpetaRegistro)) return;
+            CultureInfo ci = CultureInfo.InvariantCulture;
+            _executions.Append(ToUtc(time).ToString("yyyy-MM-ddTHH:mm:ssZ", ci)).Append(',')
+                       .Append(marketPosition == MarketPosition.Long ? "compra" : "venta").Append(',')
+                       .Append(quantity.ToString(ci)).Append(',')
+                       .Append(price.ToString("R", ci)).Append(',')
+                       .Append(execution.Order == null ? string.Empty : execution.Order.Name).AppendLine();
+        }
+
+        private DateTime ToUtc(DateTime time)
+        {
+            return TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(time, DateTimeKind.Unspecified), _ntZone);
+        }
+
+        /// <summary>Registro para comparar las señales con las de las pruebas. No contiene datos de cuenta.</summary>
+        private void SaveExecutions()
+        {
+            if (_executions.Length == 0 || string.IsNullOrEmpty(CarpetaRegistro)) return;
+            try
+            {
+                Directory.CreateDirectory(CarpetaRegistro);
+                string file = Name + "_" + Instrument.MasterInstrument.Name + "_" +
+                              DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) + ".csv";
+                File.WriteAllText(Path.Combine(CarpetaRegistro, file), "utc,lado,cantidad,precio,orden\r\n" + _executions);
+            }
+            catch (Exception ex)
+            {
+                Log(Name + ": no se pudo guardar el registro: " + ex.Message, LogLevel.Warning);
+            }
+            _executions.Clear();
+        }
+
+        [NinjaScriptProperty]
+        [Range(1, 100)]
+        [Display(Name = "Contratos", GroupName = "Cartera", Order = 1)]
+        public int Contratos { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Carpeta de registro (vacía = no guarda)", GroupName = "Cartera", Order = 2)]
+        public string CarpetaRegistro { get; set; }
+    }
+}

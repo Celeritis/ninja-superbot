@@ -61,6 +61,7 @@ Roll trimestral (H, M, U, Z), ~8 días antes del vencimiento (3.er viernes). Des
 | D23 | (22/12/2026) Medidas relativas y presupuesto previo: ancho del OR contra ATR(14), stop de medio rango sin tope, entrada solo si la pérdida posible cabe en el límite diario, el semanal y el piso, y costo ≤ 0,15R | Los puntos fijos quedaron chicos para el mercado de 2026 y el stop se recortaba por capital; ver `docs/adr/0012` |
 | D24 | (22/12/2026) Plan de pruebas de F2 cerrado: 3 anchos × 2 salidas, más sin break-even y sin time stop (N = 8), con MES desde 2019; los 12 meses reservados no pueden dar pérdida (E9) | Fijar N antes de mirar resultados y ganar potencia estadística; ver `docs/adr/0013` |
 | D25 | (23/12/2026) Corte largo: un complemento de NT8 reconecta y el RPA reactiva la estrategia y lo comprueba; precios y órdenes del mismo incidente cuentan como un solo corte | NT8 se rinde a los ~105 s y deshabilita la estrategia; ver `docs/adr/0014` |
+| D28 | (31/12/2026) Cartera de tres partes en NT8 con reglas congeladas (`CarteraRuptura`, `CarteraRuidoDia`, `CarteraCaidas`), habilitada solo en backtest; convive con `OrbVwapMes` | Comprobar que NT8 ejecuta las reglas probadas antes de pedir el pase a demo; ver `docs/adr/0017` |
 
 ## Glosario
 OR/ORH/ORL/ORw: opening range y su máximo/mínimo/ancho · PDH/PDL/PDC: máximo/mínimo/cierre del día previo (RTH) · ONH/ONL: máximo/mínimo overnight · R: riesgo inicial del trade · MAE/MFE: excursión adversa/favorable máxima · ATI: Automated Trading Interface de NT8 · OIF: Order Instruction File.

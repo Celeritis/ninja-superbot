@@ -1,0 +1,43 @@
+#region Using declarations
+using System;
+using NinjaTrader.Cbi;
+using NinjaTrader.NinjaScript;
+#endregion
+
+namespace NinjaTrader.NinjaScript.Strategies.SuperBot
+{
+    /// <summary>Parte 2 de la cartera: salida del rango normal del día en MNQ. La regla está en <see cref="NoiseAreaEngine"/>.</summary>
+    public class CarteraRuidoDia : CarteraBase
+    {
+        private const string LongEntry = "P2L";
+        private const string ShortEntry = "P2C";
+
+        private NoiseAreaEngine _engine;
+        private int _sent;
+
+        protected override void OnStateChange()
+        {
+            if (State == State.SetDefaults)
+                SetCommonDefaults("CarteraRuidoDia", "Cartera, parte 2: movimiento del día fuera del rango normal (MNQ).", 4);
+            base.OnStateChange();
+        }
+
+        protected override void CreateEngine()
+        {
+            _engine = new NoiseAreaEngine();
+            _sent = 0;
+        }
+
+        protected override void OnMinute(DateTime endUtc)
+        {
+            int wanted = _engine.OnMinute(SessionFilter.UtcToEt(endUtc), Open[0], Close[0]);
+            if (wanted == _sent) return;
+            // Una entrada contraria cierra la posición anterior (órdenes gestionadas de NT8).
+            if (wanted > 0) EnterLong(Contratos, LongEntry);
+            else if (wanted < 0) EnterShort(Contratos, ShortEntry);
+            else if (_sent > 0) ExitLong(LongEntry);
+            else ExitShort(ShortEntry);
+            _sent = wanted;
+        }
+    }
+}

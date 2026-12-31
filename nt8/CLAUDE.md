@@ -7,6 +7,8 @@ Skill obligatoria: `.claude/skills/ninjascript-dev/SKILL.md`. Spec: `docs/02_EST
 nt8/
 ├─ Strategies/
 │  ├─ OrbVwapMes.cs            # Strategy delgada: series, ET/UTC, órdenes gestionadas, heartbeat (depende de NT8)
+│  ├─ CarteraBase.cs            # base de la cartera (ADR 0017): solo backtest, registro de ejecuciones
+│  ├─ CarteraRuptura.cs, CarteraRuidoDia.cs, CarteraCaidas.cs  # partes 1, 2 y 3
 │  └─ Modules/
 │     ├─ OrbEngine.cs          # puro (máquina de estados §8: eventos ⇒ comandos + filas del bus)
 │     ├─ SessionFilter.cs      # puro
@@ -28,6 +30,8 @@ nt8/
 │     ├─ SessionLookup.cs      # puro (horario de mercado en cualquier orden: SessionIterator de NT8 solo avanza)
 │     ├─ SafeClose.cs          # puro (cierre seguro con presupuesto de 48 s; posición abierta al arrancar)
 │     ├─ ControlReader.cs      # puro (control.json, anti-replay de nonce)
+│     ├─ BreakoutEngine.cs, NoiseAreaEngine.cs, DipEngine.cs  # puros (reglas congeladas de la cartera)
+│     ├─ MarketCalendar.cs     # puro (ruedas de Nueva York y Tokio)
 │     └─ (órdenes y grabación de velas viven en OrbVwapMes.cs; separar si crecen)
 └─ tests/
    └─ SuperBot.Tests.csproj    # xUnit, net48, LangVersion 7.3; vincula los .cs puros
