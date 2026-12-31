@@ -5,7 +5,7 @@ description: Protocolo para backtest, walk-forward, Monte Carlo y gates de acept
 
 # Validación de la estrategia — protocolo (v0.2)
 
-> **Los umbrales viven solo en `docs/05_ROADMAP_FASES.md` (§2 edge E1–E9, §3 capital K1–K2, §4 operativos O1–O4, §5 multiple testing).** Esta skill define el procedimiento; si algo acá contradice a `docs/05`, manda `docs/05`.
+> **Los umbrales viven solo en `docs/05_ROADMAP_FASES.md` (§2 edge E0–E9, §3 capital K1–K2, §4 operativos O1–O4, §5 multiple testing).** Esta skill define el procedimiento; si algo acá contradice a `docs/05`, manda `docs/05`.
 
 ## Datos
 - MES desde 2019 si hay ticks (`docs/05` §2), velas de 1 min (serie principal 5 min construida sobre ellas), contratos con roll correcto (merge policy de NT8 por fecha de roll).
@@ -33,4 +33,4 @@ description: Protocolo para backtest, walk-forward, Monte Carlo y gates de acept
 - Propuesta de achicar el stop o subir contratos para pasar K1–K2.
 
 ## Entrega
-Tabla por gate (E1–E9, K1–K2) con valor, umbral de `docs/05` y veredicto pasa / no pasa / no concluyente; N y t\_min usados; capital requerido (`floor + DD_P95`); gráficos de equity/DD (dashboard o export); próximos pasos.
+Tabla por gate (E0–E9, K1–K2) con valor, umbral de `docs/05` y veredicto pasa / no pasa / no concluyente; N y t\_min usados; capital requerido (`floor + DD_P95`); gráficos de equity/DD (dashboard o export); próximos pasos.
