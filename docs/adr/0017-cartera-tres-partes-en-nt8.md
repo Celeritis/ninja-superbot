@@ -32,3 +32,6 @@ La cartera de tres estrategias a riesgo igual pasó su segunda prueba por el mar
 - El backtest no confirma nada nuevo: esos años ya se vieron. Sirve para comprobar que NinjaTrader ejecuta las mismas reglas.
 - No usan el bus, RiskGuard ni la recuperación ante cortes. Antes de demo hay que resolver: cortes y reinicios, cambio de vencimiento, una cuenta simulada por parte (las tres operan MNQ) y los límites de caída de 18% y 23%.
 - La lista de feriados de Tokio llega a 2027.
+
+## Resultado de la comparación de señales (31/12/2026)
+Con velas de futuros, las señales coinciden con las de las pruebas en 84%, 93% y 84% (partes 1, 2 y 3, esta solo en MNQ y MES): menos del 95% exigido. Con las mismas velas, los motores C# y los programas originales coinciden al 100%, así que la diferencia es de precios, no de código. René decidió seguir y medir la versión en futuros como una prueba nueva (N = 29), con criterio fijado antes de calcular.

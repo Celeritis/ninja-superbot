@@ -107,12 +107,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         }
 
         /// <summary>
-        /// Condiciones de la corrida. "union" es la política del instrumento: si dice que usa la general, vale la de las
-        /// opciones de NT8.
+        /// Condiciones de la corrida. "union" es política del instrumento / general: si la primera dice UseGlobalSettings, vale la
+        /// segunda.
         /// </summary>
         private string Header()
         {
-            return "# instrumento=" + Instrument.FullName + ";union=" + Instrument.MasterInstrument.MergePolicy +
+            return "# instrumento=" + Instrument.FullName + ";union=" + Instrument.MasterInstrument.MergePolicy + "/" + Core.Globals.MarketDataOptions.GlobalMergePolicy +
                    ";horario=" + Bars.TradingHours.Name + ";primera=" + Iso(_firstBarUtc) + ";ultima=" + Iso(_lastBarUtc) +
                    ";contratos=" + Contratos.ToString(CultureInfo.InvariantCulture) + ";detalle=" + RunDetail() + "\r\n";
         }
