@@ -3,11 +3,13 @@
 ## Objetivo
 | Ítem | Valor |
 |---|---|
-| Capital inicial | USD 500 (cuenta propia, NinjaTrader Clearing) |
+| Capital de diseño | USD 25.000 (cuenta propia, NinjaTrader Clearing). No se deposita hasta aprobar F3 |
 | Meta fase 1 | **Demostrar expectativa neta positiva** en MES con costos reales (backtest → sim → vivo) |
 | Meta económica | Escalar por **capital**, no por riesgo. Referencia: USD 200/mes ≈ USD 8.000 de capital a ~30% anual |
-| Presupuesto de validación en vivo | USD 150 (equity floor USD 350) |
-| Estilo | Intradía exclusivamente; flat al cierre |
+| Presupuesto de validación en vivo | USD 2.500 (equity floor USD 22.500) |
+| Riesgo | 0,5% por operación (USD 125), 1% diario y simultáneo (USD 250), 2% semanal (USD 500) |
+| Estilo | `OrbVwapMes`: intradía, flat al cierre. Otras líneas pueden mantener posición de un día para otro solo con ADR propio |
+| Líneas | Una estrategia por instrumento: dos estrategias nunca comparten instrumento en la misma cuenta (`docs/02` §7.1 bloquea ante una posición ajena) |
 | Instrumento | **MES** (Micro E-mini S&P 500). Secundario futuro: MNQ |
 | Contratos | 1 fijo |
 
@@ -36,8 +38,8 @@ Roll trimestral (H, M, U, Z), ~8 días antes del vencimiento (3.er viernes). Des
 ## Decisiones tomadas
 | # | Decisión | Motivo |
 |---|---|---|
-| D1 | Cuenta propia $500, no prop firm (por ahora) | Elección del usuario; prop firms suelen restringir bots automatizados |
-| D2 | Estrategia única: ORB 15 min + filtro VWAP en 5 min | Simple, testeable, robusta |
+| D1 | Cuenta propia, no prop firm (por ahora). Capital: USD 500, reemplazado por D27 | Elección del usuario; prop firms suelen restringir bots automatizados |
+| D2 | Estrategia única: ORB 15 min + filtro VWAP en 5 min. Ampliada por D27: sigue siendo la única con código, pero no la única línea | Simple, testeable, robusta |
 | D3 | Doble bot: trading (C#) + RPA (Python) | Separación de responsabilidades |
 | D4 | Comunicación por archivos JSON atómicos en `bus/` | Auditable, sobrevive reinicios |
 | D5 | Go único escritor de PostgreSQL | Integridad e idempotencia |
@@ -59,8 +61,9 @@ Roll trimestral (H, M, U, Z), ~8 días antes del vencimiento (3.er viernes). Des
 | D21 | (22/12/2026) Estado del día y PnL semanal: el core publica `bus/day_state.json` (contrato v1.3.0) y NT8 lo aplica antes de permitir entradas; sin estado completo en 120 s ⇒ `CONFIG_INVALID`; posición abierta al arrancar ⇒ cierre y `LOCKED`; `EQUITY_FLOOR` solo se levanta con `superbot-core risk ack`; Playback con bus propio | Un reinicio de NT8 no devuelve el cupo, no borra bloqueos ni deja una posición sin stop; ver `docs/adr/0010` (espera modificada por D22) |
 | D22 | (22/12/2026) Recuperación ante cortes: un corte pausa y se verifica cuenta, órdenes y velas antes de volver a operar, sin límite de duración; un trade se retoma solo con stop y target activos (en vivo, tras probarlo con el bróker); `day_state` y `day_config` ausente se esperan hasta `LastEntryET`; el watchdog avisa y no compite | Un microcorte no cuesta el día y una posición dudosa se cierra; ver `docs/adr/0011` |
 | D23 | (22/12/2026) Medidas relativas y presupuesto previo: ancho del OR contra ATR(14), stop de medio rango sin tope, entrada solo si la pérdida posible cabe en el límite diario, el semanal y el piso, y costo ≤ 0,15R | Los puntos fijos quedaron chicos para el mercado de 2026 y el stop se recortaba por capital; ver `docs/adr/0012` |
-| D24 | (22/12/2026) Plan de pruebas de F2 cerrado: 3 anchos × 2 salidas, más sin break-even y sin time stop (N = 8), con MES desde 2019; los 12 meses reservados no pueden dar pérdida (E9) | Fijar N antes de mirar resultados y ganar potencia estadística; ver `docs/adr/0013` |
+| D24 | (22/12/2026) Plan de pruebas de F2 cerrado: 3 anchos × 2 salidas, más sin break-even y sin time stop (N = 8; acumulado desde D27), con MES desde 2019; los 12 meses reservados no pueden dar pérdida (E9) | Fijar N antes de mirar resultados y ganar potencia estadística; ver `docs/adr/0013` |
 | D25 | (23/12/2026) Corte largo: un complemento de NT8 reconecta y el RPA reactiva la estrategia y lo comprueba; precios y órdenes del mismo incidente cuentan como un solo corte | NT8 se rinde a los ~105 s y deshabilita la estrategia; ver `docs/adr/0014` |
+| D27 | (31/12/2026) Plan troncal v1: capital de diseño USD 25.000; riesgo 0,5% por operación, 1% diario y simultáneo, 2% semanal, piso 90%; una estrategia por instrumento; gate E0 de probabilidad y asimetría; N acumulado en todo el proyecto | Con USD 500 el capital descartaba días que la estrategia sí podía operar; ver `docs/adr/0016` |
 
 ## Glosario
 OR/ORH/ORL/ORw: opening range y su máximo/mínimo/ancho · PDH/PDL/PDC: máximo/mínimo/cierre del día previo (RTH) · ONH/ONL: máximo/mínimo overnight · R: riesgo inicial del trade · MAE/MFE: excursión adversa/favorable máxima · ATI: Automated Trading Interface de NT8 · OIF: Order Instruction File.

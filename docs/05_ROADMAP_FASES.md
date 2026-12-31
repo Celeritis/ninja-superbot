@@ -1,4 +1,6 @@
-# 05 · Roadmap y gates — v0.2.5
+# 05 · Roadmap y gates — v0.3
+
+> **Cambios v0.3 (31/12/2026):** N pasa a ser acumulado en todo el proyecto (17 al 31/12/2026), así que F2 exige t ≥ 3,16 en lugar de 2,73; gate nuevo E0 de probabilidad y asimetría, previo a los demás; K1–K2 y F4 para USD 25.000. Ningún umbral se afloja en F2. **K1–K2 sí se aflojan medidos en pérdidas:** el presupuesto pasa de USD 150 (unas 3 pérdidas máximas) a USD 2.500 (unas 20); medido en % de la cuenta, baja de 30% a 10%. Ver `docs/adr/0016`.
 
 > **Cambios v0.2.5 (23/12/2026):** F1b exige recuperar un corte de 180 s, y F4, comprobar en el bróker el stop y el target tras un corte largo. Los umbrales no cambian. Ver `docs/adr/0014`.
 
@@ -20,10 +22,10 @@
 | F1a | Estrategia + BusIO en Playback | Heartbeat cada 10 s y lectura de `day_config` |
 | F1b | RPA básico: scheduler, watchdog, ATI, Telegram | FLATTEN por ATI en sim ante heartbeat caído; corte de 180 s en sim, sin y con posición: reconexión sin intervención, sin posición inversa ni órdenes huérfanas, y reactivación cuando `docs/03` §4.1 la permite |
 | F1d | Dashboard vistas 1–3 | Playback visible de punta a punta |
-| F2 | Backtest (MES desde 2019 si hay ticks) + validación | **Todos** los gates E1–E9 de §2 |
+| F2 | Backtest (MES desde 2019 si hay ticks) + validación | **Todos** los gates E0–E9 de §2 |
 | F2-K | Viabilidad de capital | Gates K1–K2 de §3 con el capital disponible |
-| F3 | Stack completo 24/7 en sim, 4 semanas | Gates O1–O4 de §4 |
-| F4 | Vivo, 1 MES, $500 | Antes de operar, comprobado en la cuenta real: el stop y el target siguen activos en el bróker tras el `Panic` y tras reconectar (`docs/adr/0014`). Luego, 20 días respetando RiskGuard |
+| F3 | Stack completo 24/7 en sim, 4 semanas. Antes de empezar: saldo de sim en USD 25.000 y `day_config` publicando 250, 500 y 22.500 | Gates O1–O4 de §4 |
+| F4 | Vivo, 1 MES, USD 25.000 | Antes de operar, comprobado en la cuenta real: el stop y el target siguen activos en el bróker tras el `Panic` y tras reconectar (`docs/adr/0014`). Luego, 20 días respetando RiskGuard |
 
 Orden de arranque recomendado: **F1c → F1a → F1b → F1d → F2 → F3 → F4**.
 
@@ -38,6 +40,7 @@ Precondiciones del backtest (si no se cumplen, el resultado no es evaluable):
 
 | # | Métrica | Umbral |
 |---|---|---|
+| E0 | Probabilidad y asimetría, netas de costos. p = acierto; A = ganancia media / pérdida media | p > 1 / (1 + A); expectativa ≥ 0,15R en los tramos IS de E5 y ≥ 0,10R en el OOS concatenado. La parte IS es el promedio simple de las expectativas de los tramos IS. La primera condición equivale a expectativa > 0 y se informa; filtran los mínimos en R. Se evalúa primero, sobre la configuración elegida: si falla, no hay suplente (§2.1) |
 | E1 | Trades | ≥ 200 |
 | E2 | Expectativa neta por trade (R) | > 0 con **t ≥ t\_min(N)** de la tabla §5 |
 | E3 | Profit factor neto | ≥ 1,2 |
@@ -48,11 +51,11 @@ Precondiciones del backtest (si no se cumplen, el resultado no es evaluable):
 | E8 | Estabilidad de parámetros | El elegido está en una meseta: vecinos inmediatos con expectativa ≥ 50% de la del elegido |
 | E9 | Reserva: últimos 12 meses, no vistos al elegir (§2.1) | Expectativa neta por trade (R) ≥ 0; con menos de 20 trades, no concluyente |
 
-Referencia de potencia (σ ≈ 1,2R por trade): para detectar 0,10R con t ≥ 2 hacen falta ~575 trades; con t ≥ 2,73, ~1075. Con 200 trades y t ≥ 2, la expectativa observada tiene que ser ≥ ~0,17R. Si la muestra no alcanza, el resultado es **no concluyente**, no "pasa".
+Referencia de potencia (σ ≈ 1,2R por trade): para detectar 0,10R con t ≥ 2 hacen falta ~575 trades; con t ≥ 2,73, ~1075; con t ≥ 3,16, ~1440. Con 200 trades y t ≥ 2, la expectativa observada tiene que ser ≥ ~0,17R. Si la muestra no alcanza, el resultado es **no concluyente**, no "pasa".
 
 ### 2.1 Plan de pruebas de F2
 
-Son 8 configuraciones, cerradas antes de ver resultados: **N = 8, t\_min = 2,73**.
+Son 8 configuraciones, cerradas antes de ver resultados. Con las 17 pruebas previas del proyecto, **N = 25, t\_min = 3,16** (§5).
 
 | # | `ORwMaxAtr` | Salida | Break-even | Time stop |
 |---|---|---|---|---|
@@ -66,7 +69,7 @@ Son 8 configuraciones, cerradas antes de ver resultados: **N = 8, t\_min = 2,73*
 | 8 | 0,30 | `FixedTarget` | sí | **no** |
 
 - Las pruebas 7 y 8 parten de la base y no de la mejor de las otras: elegir después de mirar sumaría configuraciones ocultas a N.
-- **Elección:** se elige una sola configuración, la de mayor t de la expectativa neta en R sobre toda la muestra salvo los últimos 12 meses. Con diferencias menores a 0,1, la de número más bajo. Esa configuración fija pasa por E1–E8 sobre toda la muestra y por E9 sobre la reserva; si falla, no hay suplente.
+- **Elección:** se elige una sola configuración, la de mayor t de la expectativa neta en R sobre toda la muestra salvo los últimos 12 meses. Con diferencias menores a 0,1, la de número más bajo. Esa configuración fija pasa por E0–E8 sobre toda la muestra y por E9 sobre la reserva; si falla, no hay suplente.
 - **Reserva:** los últimos 12 meses no se miran antes de elegir y se informan aparte. Son el único tramo que la elección no vio: el OOS de E5 incluye períodos usados para elegir. Por eso llevan un gate propio, E9. Es un mínimo, no una prueba de edge: con tan pocos trades, no perder puede ser azar. Se evalúa una sola vez; si falla, no se elige otra configuración ni se cambia el tramo reservado.
 - **E4 con `VwapTrail`:** la dirección al azar usa el mismo stop y las mismas reglas de salida; la salida por VWAP se activa con el primer cierre del lado favorable (`docs/02` §6).
 - **E8:** los vecinos se corren después de elegir (`ORwMaxAtr` ± 0,10, y 0,60 como vecino de "sin máximo"; `StopFactor` ± 0,1, `TargetR` ± 0,3, donde apliquen). Solo pueden descartar la elegida, nunca reemplazarla; por eso se registran en `backtest_runs` con `"role": "neighbor"` en `params`, pero no suman a N, como excepción a §5.
@@ -76,18 +79,30 @@ Son 8 configuraciones, cerradas antes de ver resultados: **N = 8, t\_min = 2,73*
 - El informe separa los resultados por nivel de volatilidad (terciles del ATR(14) en % del precio). Es descriptivo: convertirlo en filtro sería otra configuración.
 - Cualquier configuración extra suma a N y cambia t\_min.
 
+### 2.2 Tramos de datos para estrategias nuevas
+
+| Tramo | Uso |
+|---|---|
+| 2016–2021 | Diseño: único tramo donde se optimiza o se hace walk-forward |
+| 2022–2023 | Validación, con una sola variante por estrategia |
+| 2024–11/2025 | Fuera de muestra, una sola vez |
+| 12/2025–11/2026 | Reserva: se abre una vez por estrategia, si pasó todo lo anterior |
+
+El ORB conserva el protocolo de §2.1. Los planes de prueba aprobados antes del 31/12/2026 conservan sus propios tramos, reglas y umbrales, salvo el ORB (§2.1), cuya t\_min es la de N acumulado: 3,16.
+
 ## 3. Gates de capital (F2-K) — en USD, dependen del capital disponible
 
 Se evalúan **solo si F2 pasa**. Monte Carlo por **bootstrap con reposición** (≥ 5000 series del mismo largo que la muestra), en USD con 1 contrato y costos reales.
 
-| # | Métrica | Umbral con capital actual (presupuesto $150, floor $350) |
+| # | Métrica | Umbral con capital de diseño (presupuesto USD 2.500, floor USD 22.500) |
 |---|---|---|
 | K1 | P(DD máx > presupuesto de validación) | < 10% |
 | K2 | Racha perdedora P95 (USD) | ≤ presupuesto de validación |
 
 Lectura:
-- F2 pasa y F2-K falla ⇒ **la estrategia tiene edge pero el capital no alcanza**. No se pasa a F4 con $500. Opciones: aumentar capital hasta cumplir K1–K2, o seguir en sim. **Nunca** achicar el stop, cambiar parámetros ni subir el riesgo para pasar K1–K2.
+- F2 pasa y F2-K falla ⇒ **la estrategia tiene edge pero el capital no alcanza**. No se pasa a F4 con ese capital. Opciones: aumentar capital hasta cumplir K1–K2, o seguir en sim. **Nunca** achicar el stop, cambiar parámetros ni subir el riesgo para pasar K1–K2.
 - Capital requerido de referencia: `floor + DD_P95(bootstrap)`; documentarlo en el informe de F2.
+- Las dos notas siguientes son de la cuenta de USD 500 y quedan como antecedente.
 - Nota (22/12/2026): con `docs/02` v0.9 la R operable pasa a USD 30–45, así que la racha de la nota siguiente cuesta entre USD 310 y 445.
 - Nota (14/12/2026): con R de $15–30, ~$4 de fricción y winrate ~40%, la racha esperada más larga en ~300 trades es ~9 trades (≈ $230). Es probable que K1–K2 fallen con $500 aunque F2 pase.
 
@@ -104,7 +119,9 @@ El PnL de 4 semanas (~24 trades) **no** es gate: no tiene potencia estadística.
 
 ## 5. Multiple testing y registro de intentos
 
-Cada corrida de backtest (variante, combinación de parámetros, filtro nuevo) cuenta como un intento y se registra en `backtest_runs` (una fila por intento, con `params`, rango de datos y resultado; ver `docs/04` §1), **incluidas las descartadas**. N = cantidad de configuraciones distintas evaluadas sobre los mismos datos (cada celda de una grilla de optimización cuenta como una; los vecinos de E8 no cuentan, §2.1).
+Cada corrida de backtest (variante, combinación de parámetros, filtro nuevo) cuenta como un intento y se registra en `backtest_runs` (una fila por intento, con `params`, rango de datos y resultado; ver `docs/04` §1), **incluidas las descartadas**. N = cantidad de configuraciones distintas evaluadas (cada celda de una grilla de optimización cuenta como una; los vecinos de E8 no cuentan, §2.1).
+
+**N es acumulado en todo el proyecto** desde el 31/12/2026: suma todas las estrategias medidas, también las descartadas y las corridas fuera de NT8, aunque usen otros datos. Al 31/12/2026, N = 17: ruptura tras caída en Nasdaq (6), noise area (2), compra de caídas (2), cartera de tres estrategias (1), bots Pullback y EMAStack (3), FVG en oro (1, aprobada y sin correr), día 11 del mes (1) y Keltner KN1 (1). Es más estricto que contar por conjunto de datos y evita reiniciar la cuenta al cambiar de estrategia.
 
 t\_min(N) por Bonferroni, unilateral, α = 0,025 (N = 1 se redondea a 2,00):
 
@@ -118,7 +135,7 @@ Para N intermedio usar el valor de la columna siguiente (p. ej. N = 6 ⇒ 2,73).
 - F2 sin expectativa neta significativa ⇒ probar variantes ya previstas (EntryMode StopOrder, OR de 5 min; `VwapTrail` ya está en §2.1; el informe debe avisar que reutilizan datos ya vistos), **sumándolas a N**. Si ninguna pasa con t\_min(N) ⇒ **descartar el ORB y probar otra estrategia sobre la misma infraestructura**. No sobreoptimizar ni subir el riesgo.
 - F2 pasa, F2-K falla ⇒ ver §3.
 - F3 uptime < 99% ⇒ evaluar VPS.
-- F4 equity < $350 ⇒ apagar, volver a F2.
+- F4 equity < USD 22.500 ⇒ apagar, volver a F2.
 - Escalado: solo tras F4 aprobado, por capital (propio o prop firm que permita bots), nunca por más riesgo por trade.
 
 ## 7. Definition of Done (cualquier tarea)
