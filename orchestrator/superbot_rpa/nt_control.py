@@ -3,7 +3,6 @@
 import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
 
@@ -69,28 +68,9 @@ class Gui(Protocol):
 
     def medir(self, pantalla: str, anotar: Callable[[str], None]) -> None: ...
 
+    def cuentas_demo(self, anotar: Callable[[str], None]) -> set[str]: ...
 
-@dataclass(frozen=True)
-class _Alta:
-    """Dónde se abre un diálogo de alta. La entrada se busca por patrón: el texto exacto no está medido."""
-
-    pestana: re.Pattern[str]
-    entrada: re.Pattern[str]
-
-
-_ALTAS = {
-    "cuentas": _Alta(
-        re.compile(r"^(Cuentas|Accounts)$", re.I),
-        re.compile(
-            r"^(Agregar|Añadir|Nueva|Crear|Add)\b(?=.*\b(cuenta|account)\b).*\b(simulaci[oó]n|simulada|simulation)\b.*$",
-            re.I,
-        ),
-    ),
-    "estrategias": _Alta(
-        re.compile(r"^(Estrategias|Strategies)$", re.I),
-        re.compile(r"^((Nueva|Agregar|Añadir|New) (estrategia|strategy)|Estrategia nueva)(\.\.\.|…)?$", re.I),
-    ),
-}
+    def crear_cuenta(self, nombre: str, efectivo: int, anotar: Callable[[str], None]) -> None: ...
 
 
 class GuiUia:
@@ -99,6 +79,7 @@ class GuiUia:
     def __init__(self, pid: int, solo_lectura: bool = False) -> None:
         from pywinauto import Application
 
+        self._pid = pid
         self._solo_lectura = solo_lectura
         self._app: Any = Application(backend="uia").connect(process=pid, timeout=10)
 
@@ -341,9 +322,10 @@ class GuiUia:
 
     def bloqueadas(self) -> list[str]:
         """Un diálogo modal deshabilita su ventana dueña."""
-        return [
-            str(w.element_info.name) for w in self._app.windows() if w.is_visible() and not w.is_enabled()
-        ]
+        import win32gui
+
+        # Se pregunta a Windows: UI Automation da por habilitado al Centro de Control con un diálogo encima.
+        return [nombre for h, nombre in self.ventanas().items() if not win32gui.IsWindowEnabled(h)]
 
     def abrir_editor(self) -> None:
         self._exigir_escritura("no se abre el Editor")
@@ -394,7 +376,20 @@ class GuiUia:
         return self._uno(self._analizador(), automation_id="splitPane")
 
     def ventanas(self) -> dict[int, str]:
-        return {int(w.handle): str(w.element_info.name) for w in self._app.windows() if w.is_visible()}
+        """Todas las ventanas con título del proceso. Para UI Automation, un diálogo es hijo de su dueña."""
+        import win32gui
+        import win32process
+
+        halladas: dict[int, str] = {}
+
+        def anotar(h: int, _: object) -> bool:
+            if win32process.GetWindowThreadProcessId(h)[1] == self._pid and win32gui.IsWindowVisible(h):
+                if titulo := win32gui.GetWindowText(h).strip():
+                    halladas[h] = titulo
+            return True
+
+        win32gui.EnumWindows(anotar, None)
+        return halladas
 
     def preparar_backtest(self, config: Configuracion) -> None:
         self._exigir_escritura("no se configura ningún backtest")
@@ -536,113 +531,3 @@ class GuiUia:
             elemento.iface_selection_item.Select()
         finally:
             combo.collapse()
-
-    # --- Medición de los diálogos de alta. Nunca acepta: abre, lee y cierra.
-
-    def medir(self, pantalla: str, anotar: Callable[[str], None]) -> None:
-        """Anota cada paso al leerlo: si uno falla, lo anterior ya quedó escrito."""
-        self._exigir_escritura("no se abre ningún diálogo")
-        alta = _ALTAS[pantalla]
-        centro = self._centro()
-        if centro.is_minimized():
-            centro.restore()
-        centro.set_focus()
-        pestanas = centro.descendants(control_type="TabItem")
-        anotar("pestañas: " + "; ".join(self._describir(p) for p in pestanas))
-        elegidas = [p for p in pestanas if alta.pestana.match((p.element_info.name or "").strip())]
-        if len(elegidas) != 1:
-            raise ErrorGui(f"no se reconoce la pestaña: {len(elegidas)} candidatas")
-        elegidas[0].select()
-        time.sleep(1.5)
-        grillas = [
-            d
-            for d in centro.descendants()
-            if (d.element_info.automation_id or "").startswith("grd") and d.rectangle().width() > 0
-        ]
-        anotar("grillas: " + "; ".join(self._describir(g) for g in grillas))
-        if len(grillas) != 1:
-            raise ErrorGui("no se sabe dónde hacer clic derecho")
-        filas = self._filas(grillas[0])
-        anotar(f"filas: {filas}")
-        antes = set(self.ventanas())
-        self._clic(grillas[0], lambda: False, derecho=True, niveles=30)
-        time.sleep(1.0)
-        entradas = self._menu_contextual()
-        anotar("menú: " + "; ".join(self._describir(e) for e in entradas))
-        utiles = [e for e in entradas if alta.entrada.match((e.element_info.name or "").strip())]
-        if len(utiles) != 1:
-            self._cerrar_contextual(entradas)
-            raise ErrorGui(f"no se reconoce la entrada de alta: {len(utiles)} candidatas")
-        try:
-            utiles[0].invoke()
-            dialogo = self._reintentar(lambda: self._nueva(antes), 15.0)
-            try:
-                time.sleep(1.0)
-                self._volcar(dialogo, "diálogo", anotar)
-                if pantalla == "estrategias":
-                    self._medir_estrategia(dialogo, anotar)
-            finally:
-                dialogo.close()
-                time.sleep(1.0)
-        finally:
-            ahora = self._filas(grillas[0])
-            if ahora != filas:
-                raise CambioInesperado(f"la lista de {pantalla} pasó de {filas} a {ahora} filas")
-
-    def _filas(self, grilla: Any) -> int:
-        return int(self._uno(grilla, name="Records", control_type="DataGrid").iface_grid.CurrentRowCount)
-
-    def _nueva(self, antes: set[int]) -> Any:
-        nuevas = [
-            w
-            for w in self._app.windows()
-            if w.is_visible() and int(w.handle) not in antes and (w.element_info.name or "").strip()
-        ]
-        if len(nuevas) != 1:
-            raise ErrorGui(f"se esperaba un diálogo nuevo y hay {len(nuevas)}")
-        return nuevas[0]
-
-    def _menu_contextual(self) -> list[Any]:
-        """Entradas a la vista que no son de la barra de menú del Centro de Control."""
-        barra = {m.value for m in Menu}
-        vistas: dict[tuple[int, ...], Any] = {}
-        for ventana in self._app.windows():
-            for d in ventana.descendants(control_type="MenuItem"):
-                info = d.element_info
-                if info.automation_id not in barra and d.rectangle().width() > 0:
-                    vistas[tuple(info.runtime_id)] = d
-        return list(vistas.values())
-
-    def _cerrar_contextual(self, entradas: list[Any]) -> None:
-        if entradas and any(w.is_active() for w in self._app.windows()):
-            entradas[0].type_keys("{ESC}", set_foreground=False)
-
-    def _medir_estrategia(self, dialogo: Any, anotar: Callable[[str], None]) -> None:
-        """Elige una estrategia propia en la lista para que aparezcan sus parámetros."""
-        carpeta = self._en_lista(dialogo, "SuperBot")
-        if len(carpeta) == 1:
-            carpeta[0].expand()
-            time.sleep(1.5)
-        hallados = self._en_lista(dialogo, "CarteraCaidas")
-        if len(hallados) != 1:
-            self._volcar(dialogo, "diálogo con la carpeta abierta", anotar)
-            raise ErrorGui(f"no se reconoce CarteraCaidas en el diálogo: {len(hallados)} candidatos")
-        hallados[0].select()
-        time.sleep(1.5)
-        self._volcar(dialogo, "diálogo con CarteraCaidas", anotar)
-
-    @staticmethod
-    def _en_lista(dialogo: Any, nombre: str) -> list[Any]:
-        tipos = ("TreeItem", "ListItem", "DataItem", "MenuItem")
-        return [
-            d
-            for d in dialogo.descendants()
-            if (d.element_info.name or "").strip() == nombre and d.element_info.control_type in tipos
-        ]
-
-    @classmethod
-    def _volcar(cls, raiz: Any, titulo: str, anotar: Callable[[str], None]) -> None:
-        """Tipo, identificador, nombre y posición. No lee valores de los campos."""
-        anotar(f"{titulo}: {cls._describir(raiz)}")
-        for h in raiz.descendants()[:600]:
-            anotar(f"{titulo} > {cls._describir(h)}")

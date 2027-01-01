@@ -50,6 +50,23 @@ class Medir(_Tarea):
     pantalla: Pantalla
 
 
+class Cuenta(StrEnum):
+    C1 = "SimCartera1"
+    C2 = "SimCartera2"
+    C3 = "SimCartera3"
+
+
+class CrearCuenta(_Tarea):
+    """Una de las tres cuentas simuladas de la cartera demo, con USD 100.000."""
+
+    tipo: Literal["crear_cuenta"]
+    cuenta: Cuenta
+
+
+class VerificarCuentas(_Tarea):
+    tipo: Literal["verificar_cuentas"]
+
+
 class Compilar(_Tarea):
     tipo: Literal["compilar"]
 
@@ -60,7 +77,8 @@ class Backtest(_Tarea):
 
 
 Tarea = Annotated[
-    Conectar | Desconectar | Historial | Medir | Compilar | Backtest, Field(discriminator="tipo")
+    Conectar | Desconectar | Historial | Medir | CrearCuenta | VerificarCuentas | Compilar | Backtest,
+    Field(discriminator="tipo"),
 ]
 
 

@@ -7,13 +7,28 @@ from pathlib import Path
 from .corridas import CORRIDAS, Configuracion, Corrida, diferencias, registros
 from .nt_control import CambioInesperado, ErrorGui, Gui, Menu, Reaccion
 from .nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
-from .tareas import Backtest, Compilar, Conectar, Conexion, Desconectar, Historial, Medir, Pedido, Plan, Tarea
+from .tareas import (
+    Backtest,
+    Compilar,
+    Conectar,
+    Conexion,
+    CrearCuenta,
+    Cuenta,
+    Desconectar,
+    Historial,
+    Medir,
+    Pedido,
+    Plan,
+    Tarea,
+    VerificarCuentas,
+)
 
 ESPERA_CONEXION_S = 60.0
 ESPERA_INICIO_S = 15.0
 ESPERA_REACCION_S = 15.0
 LIMITE_BACKTEST_S = 3600.0
 INTENTOS_CONFIGURAR = 3
+EFECTIVO_DEMO = 100_000
 ESPERA_COMPILAR_S = 600.0  # una compilación del 01/01/2027 tardó casi 3 minutos
 SILENCIO_DESCARGA_S = 600.0
 ESPERA_ARRANQUE_BACKTEST_S = 120.0
@@ -127,7 +142,7 @@ class Ejecutor:
                 self.comprobar()
                 ventanas = self._gui.ventanas()
                 try:
-                    self._gui.medir(tarea.pantalla.value, lambda linea: self._anotar(f"  {linea}"))
+                    self._gui.medir(tarea.pantalla.value, self._sangria)
                 except CambioInesperado as e:
                     raise Corte(str(e)) from e
                 finally:
@@ -135,10 +150,46 @@ class Ejecutor:
                         raise Corte(f"quedó abierta una ventana; cerrala sin aceptar: {', '.join(nuevas)}")
                 self.comprobar()
                 return "pantalla leída; la lista quedó con las mismas filas"
+            case CrearCuenta():
+                return self._crear_cuenta(tarea.cuenta)
+            case VerificarCuentas():
+                self.comprobar()
+                faltan = {c.value for c in Cuenta} - self._gui.cuentas_demo(self._sangria)
+                if faltan:
+                    raise Detenido(f"no aparecen: {', '.join(sorted(faltan))}")
+                return "están las tres cuentas"
             case Compilar():
                 return self._compilar()
             case Backtest():
                 return self._backtest(tarea.corrida)
+
+    def _sangria(self, linea: str) -> None:
+        self._anotar(f"  {linea}")
+
+    def _crear_cuenta(self, cuenta: Cuenta) -> str:
+        self.comprobar()
+        if cuenta.value in self._gui.cuentas_demo(self._sangria):
+            return "ya estaba creada"
+        # NinjaTrader puede no mostrarla hasta reconectar: la marca evita crearla dos veces.
+        marca = self._marcas / f"{cuenta.value}.intentada"
+        if marca.exists():
+            raise Detenido(f"{cuenta.value} ya se intentó y no aparece; revisala antes de repetir")
+        self._marcas.mkdir(parents=True, exist_ok=True)
+        marca.touch(exist_ok=False)
+        ventanas = self._gui.ventanas()
+        try:
+            self._gui.crear_cuenta(cuenta.value, EFECTIVO_DEMO, self._sangria)
+        except CambioInesperado as e:
+            raise Corte(str(e)) from e
+        except Exception:
+            # Falló antes de aceptar: no quedó creada.
+            marca.unlink()
+            raise
+        finally:
+            if nuevas := [v for h, v in self._gui.ventanas().items() if h not in ventanas]:
+                raise Corte(f"quedó abierta una ventana; cerrala sin aceptar: {', '.join(nuevas)}")
+        self.comprobar()
+        return "creada"
 
     def _abierta(self, conexion: Conexion) -> bool:
         evento = self._registro.ultimo_por_conexion().get(conexion.value)

@@ -11,6 +11,7 @@ import psutil
 
 from .corridas import CORRIDAS
 from .ejecutor import Detenido, Ejecutor, SinLeer
+from .nt_altas import GuiAltas
 from .nt_control import ErrorGui, GuiUia
 from .nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from .tareas import Backtest, Plan, leer_plan
@@ -96,7 +97,7 @@ def main() -> int:
         _tomar_cerrojo(cerrojo)
         tomado = True
         proceso = _ninjatrader()
-        gui = GuiUia(proceso.pid, solo_lectura=revisar)
+        gui = GuiAltas(proceso.pid, solo_lectura=revisar)
         ejecutor = Ejecutor(
             gui,
             RegistroNt(DOCUMENTOS / "log", datetime.fromtimestamp(proceso.create_time())),

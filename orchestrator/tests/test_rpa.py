@@ -18,9 +18,10 @@ from superbot_rpa.corridas import (
     diferencias,
 )
 from superbot_rpa.ejecutor import Corte, Detenido, Ejecutor
-from superbot_rpa.nt_control import _ALTAS, PERMITIDAS, CambioInesperado, ErrorGui, Menu, Reaccion
+from superbot_rpa.nt_altas import ALTAS, CUENTAS_DEMO, entero
+from superbot_rpa.nt_control import PERMITIDAS, CambioInesperado, ErrorGui, Menu, Reaccion
 from superbot_rpa.nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
-from superbot_rpa.tareas import Plan, leer_plan
+from superbot_rpa.tareas import Cuenta, Plan, leer_plan
 
 INICIO = datetime(2027, 1, 1, 13, 0, 0)
 
@@ -44,6 +45,7 @@ class Mundo:
         self.dialogos: list[str] = []
         self.dormidas: Callable[[], None] = lambda: None
         self.ilegible = False
+        self.creadas: set[str] = set()
         self.analizador = self.cambia = False
         self.al_clic: Callable[[str], None] = lambda _: None
         self.reloj = datetime.now().timestamp()
@@ -133,6 +135,13 @@ class Mundo:
         anotar("diálogo: Window")
         if self.cambia:
             raise CambioInesperado("la lista pasó de 0 a 1 filas")
+
+    def cuentas_demo(self, anotar: Callable[[str], None]) -> set[str]:
+        return self.creadas
+
+    def crear_cuenta(self, nombre: str, efectivo: int, anotar: Callable[[str], None]) -> None:
+        self.clics.append(f"crear {nombre} {efectivo}")
+        self.al_clic(nombre)
 
     def ventanas(self) -> dict[int, str]:
         return self.abiertas
@@ -489,7 +498,7 @@ def test_medir_solo_anota(m: Mundo) -> None:
 @pytest.mark.parametrize(
     ("pantalla", "texto", "sirve"),
     [
-        ("cuentas", "Agregar cuenta de simulación...", True),
+        ("cuentas", "Remover cuenta", False),
         ("cuentas", "Conectar cuenta", False),
         ("cuentas", "Agregar fondos de simulación", False),
         ("cuentas", "Restablecer cuenta de simulación", False),
@@ -501,7 +510,73 @@ def test_medir_solo_anota(m: Mundo) -> None:
     ],
 )
 def test_entradas_de_alta(pantalla: str, texto: str, sirve: bool) -> None:
-    assert bool(_ALTAS[pantalla].entrada.match(texto)) is sirve
+    assert bool(ALTAS[pantalla].entrada.match(texto)) is sirve
+
+
+CREAR = {"tipo": "crear_cuenta", "cuenta": "SimCartera1"}
+
+
+def test_cuentas_del_plan_y_de_la_pantalla_son_las_mismas() -> None:
+    assert {c.value for c in Cuenta} == set(CUENTAS_DEMO)
+    with pytest.raises(ValidationError):
+        Plan.model_validate({"nombre": "t", "tareas": [{"tipo": "crear_cuenta", "cuenta": "Sim101"}]})
+
+
+def test_no_crea_la_misma_cuenta_dos_veces(m: Mundo) -> None:
+    m.correr(CREAR)
+    with pytest.raises(Detenido, match="ya se intentó"):
+        m.correr(CREAR)
+    m.creadas = {"SimCartera1"}
+    m.correr(CREAR)
+    assert m.clics == ["crear SimCartera1 100000"]
+
+
+def test_cuenta_que_falla_antes_de_aceptar_se_puede_repetir(m: Mundo) -> None:
+    def clic(_: str) -> None:
+        raise ErrorGui("la moneda no es dólar")
+
+    m.al_clic = clic
+    with pytest.raises(ErrorGui):
+        m.correr(CREAR)
+    m.al_clic = lambda _: None
+    m.correr(CREAR)
+    assert len(m.clics) == 2
+
+
+def test_cuenta_con_resultado_dudoso_corta_y_no_se_repite(m: Mundo) -> None:
+    def clic(_: str) -> None:
+        raise CambioInesperado("no se sabe si se creó")
+
+    m.al_clic = clic
+    with pytest.raises(Corte):
+        _seguir(m, CREAR, CREAR)
+    with pytest.raises(Detenido, match="ya se intentó"):
+        m.correr(CREAR)
+
+
+def test_verificar_exige_las_tres(m: Mundo) -> None:
+    m.creadas = {"SimCartera1", "SimCartera3"}
+    with pytest.raises(Detenido, match="SimCartera2"):
+        m.correr({"tipo": "verificar_cuentas"})
+
+
+@pytest.mark.parametrize(
+    ("texto", "valor"),
+    [
+        ("100000", 100000),
+        ("100.000", 100000),
+        ("100.000,00", 100000),
+        ("$100,000.00", 100000),
+        ("100000,00", 100000),
+        ("10000", 10000),
+        ("1.000.000", 1000000),
+        ("0", 0),
+        ("", None),
+        ("abc", None),
+    ],
+)
+def test_entero(texto: str, valor: int | None) -> None:
+    assert entero(texto) == valor
 
 
 def test_lectura_pasajera_se_repite_antes_de_ejecutar(m: Mundo) -> None:
