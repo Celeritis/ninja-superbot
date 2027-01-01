@@ -494,6 +494,8 @@ def test_medir_solo_anota(m: Mundo) -> None:
         ("cuentas", "Agregar fondos de simulación", False),
         ("cuentas", "Restablecer cuenta de simulación", False),
         ("estrategias", "Nueva estrategia...", True),
+        ("estrategias", "Estrategia nueva...", True),
+        ("cuentas", "Añadir cuenta de simulación", True),
         ("estrategias", "Activar", False),
         ("estrategias", "Cerrar estrategia", False),
     ],

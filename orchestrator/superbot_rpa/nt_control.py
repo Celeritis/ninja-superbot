@@ -88,7 +88,7 @@ _ALTAS = {
     ),
     "estrategias": _Alta(
         re.compile(r"^(Estrategias|Strategies)$", re.I),
-        re.compile(r"^(Nueva|Agregar|Añadir|New) (estrategia|strategy)(\.\.\.|…)?$", re.I),
+        re.compile(r"^((Nueva|Agregar|Añadir|New) (estrategia|strategy)|Estrategia nueva)(\.\.\.|…)?$", re.I),
     ),
 }
 
