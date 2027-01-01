@@ -17,7 +17,7 @@ from superbot_rpa.corridas import (
     diferencias,
 )
 from superbot_rpa.ejecutor import Corte, Detenido, Ejecutor
-from superbot_rpa.nt_control import PERMITIDAS, Menu
+from superbot_rpa.nt_control import PERMITIDAS, ErrorGui, Menu, Reaccion
 from superbot_rpa.nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from superbot_rpa.tareas import Plan, leer_plan
 
@@ -39,6 +39,9 @@ class Mundo:
         self.dll.write_text("a")
         self.clics: list[str] = []
         self.activas: list[bool] = [False]
+        self.antes_del_raton: Callable[[], None] = lambda: None
+        self.dialogos: list[str] = []
+        self.ilegible = False
         self.al_clic: Callable[[str], None] = lambda _: None
         self.reloj = datetime.now().timestamp()
         self.notas: list[str] = []
@@ -71,14 +74,26 @@ class Mundo:
             f.writelines(f"2027-01-01T16:37:07Z {m}\r\n" for m in mensajes)
 
     def estrategias_activas(self) -> list[bool]:
+        if self.ilegible:
+            raise ErrorGui("la lista no cierra")
         return self.activas
 
-    def elegir(self, menu: Menu, texto: str, raton: bool = False) -> None:
+    def bloqueadas(self) -> list[str]:
+        return self.dialogos
+
+    def abrir_editor(self) -> None:
+        pass
+
+    def elegir(self, menu: Menu, texto: str, raton: Reaccion | None = None) -> None:
         assert (menu, texto) in PERMITIDAS
+        if raton is not None:
+            self.antes_del_raton()
+            if raton():
+                return
         self.clics.append(f"{texto} (ratón)" if raton else texto)
         self.al_clic(self.clics[-1])
 
-    def desconectar(self, conexion: str, raton: bool = False) -> str:
+    def desconectar(self, conexion: str, raton: Reaccion | None = None) -> str:
         self.elegir(Menu.CONEXIONES, conexion, raton)
         return "submenú=False"
 
@@ -189,6 +204,13 @@ def test_no_repite_el_clic_si_se_activo_una_estrategia(m: Mundo) -> None:
     assert m.clics == ["Simulación"]
 
 
+def test_reaccion_justo_antes_del_raton_no_se_revierte(m: Mundo) -> None:
+    m.conexion("Simulación", "Connected")
+    m.antes_del_raton = lambda: m.conexion("Simulación", "Disconnected")
+    m.correr(DESCONECTAR)
+    assert m.clics == ["Simulación"]
+
+
 def _seguir(m: Mundo, *tareas: dict[str, str]) -> int:
     return m.ejecutor.correr(Plan.model_validate({"nombre": "t", "seguir": True, "tareas": tareas}))
 
@@ -206,6 +228,36 @@ def test_plan_de_prueba_corta_si_falta_seguridad(m: Mundo) -> None:
     with pytest.raises(Corte):
         _seguir(m, {"tipo": "compilar"}, CONECTAR, CONECTAR)
     assert m.clics == ["F5"]
+
+
+def test_plan_de_prueba_corta_con_un_dialogo(m: Mundo) -> None:
+    m.al_clic = lambda _: m.dialogos.append("Centro de Control")
+    with pytest.raises(Corte, match="diálogo"):
+        _seguir(m, {"tipo": "compilar"}, CONECTAR)
+    assert m.clics == ["F5"]
+
+
+def test_plan_de_prueba_corta_si_no_puede_leer(m: Mundo) -> None:
+    m.ilegible = True
+    with pytest.raises(Corte, match="no se pudo comprobar"):
+        _seguir(m, CONECTAR, CONECTAR)
+    assert m.clics == []
+
+
+def test_plan_de_prueba_corta_si_el_backtest_no_termina(m: Mundo) -> None:
+    m.termina = False
+    with pytest.raises(Corte, match="termine"):
+        _seguir(m, {"tipo": "backtest", "corrida": "ejemplo"}, {"tipo": "compilar"})
+    assert "F5" not in m.clics
+
+
+def test_fallo_de_acceso_previo_no_se_reintenta(m: Mundo) -> None:
+    with m.nt.open("a", encoding="utf-8") as f:
+        f.write("2027-01-01 13:31:00:591|0|2|Simulación:  (Logon failed)\n")
+    m.conexion("Simulación", "Disconnected")
+    with pytest.raises(Corte, match="fallo de acceso"):
+        m.correr(CONECTAR)
+    assert m.clics == []
 
 
 def test_la_cartera_nunca_sigue_tras_un_fallo() -> None:

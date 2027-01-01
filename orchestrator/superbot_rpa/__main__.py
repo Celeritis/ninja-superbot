@@ -10,7 +10,7 @@ from pathlib import Path
 import psutil
 
 from .corridas import CORRIDAS
-from .ejecutor import Detenido, Ejecutor
+from .ejecutor import Detenido, Ejecutor, SinLeer
 from .nt_control import ErrorGui, GuiUia
 from .nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from .tareas import Backtest, Plan, leer_plan
@@ -44,7 +44,7 @@ def _revisar(gui: GuiUia, ejecutor: Ejecutor, plan: Plan, anotar: Callable[[str]
     try:
         ejecutor.comprobar()
         anotar("estrategias: ninguna activada")
-    except ErrorGui as e:
+    except SinLeer as e:
         completa = False
         anotar(f"estrategias: sin comprobar, {e}")
     for tarea in plan.tareas:

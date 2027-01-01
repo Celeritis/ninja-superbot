@@ -5,7 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .corridas import CARPETA_REGISTRO, CORRIDAS, Corrida, diferencias, registros
-from .nt_control import Gui, Menu
+from .nt_control import Gui, Menu, Reaccion
 from .nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from .tareas import Backtest, Compilar, Conectar, Conexion, Desconectar, Historial, Pedido, Plan, Tarea
 
@@ -17,6 +17,7 @@ ESPERA_COMPILAR_S = 180.0
 SILENCIO_DESCARGA_S = 600.0
 ESPERA_ARRANQUE_BACKTEST_S = 120.0
 ESPERA_REGISTRO_S = 60.0
+FALLO_ACCESO = "fallo de acceso: cerrá NinjaTrader, abrilo, iniciá sesión y volvé a lanzar el RPA"
 _PEDIDOS = {
     Pedido.PRUEBA: ("SuperBot historial: 1 - prueba", "pedido_prueba.txt", 300.0),
     Pedido.M1: ("SuperBot historial: 2 - velas de 1 minuto", "pedido_m1.txt", 3600.0),
@@ -29,6 +30,10 @@ class Detenido(Exception):
 
 class Corte(Detenido):
     """Falta una condición de seguridad: no se sigue ni siquiera en un plan de prueba."""
+
+
+class SinLeer(Corte):
+    """La pantalla no dejó comprobar la seguridad."""
 
 
 class Ejecutor:
@@ -77,7 +82,14 @@ class Ejecutor:
     def comprobar(self) -> None:
         """Ninguna estrategia activa y ninguna conexión fuera de Simulación y Reproducción."""
         self.comprobar_conexiones()
-        if any(self._gui.estrategias_activas()):
+        try:
+            bloqueadas = self._gui.bloqueadas()
+            activas = self._gui.estrategias_activas()
+        except Exception as e:  # noqa: BLE001 - sin lectura no hay seguridad, sea cual sea el error
+            raise SinLeer(f"no se pudo comprobar la pantalla: {type(e).__name__}: {e}") from e
+        if bloqueadas:
+            raise Corte(f"hay un diálogo abierto en NinjaTrader sobre: {', '.join(bloqueadas)}")
+        if any(activas):
             raise Corte("hay una estrategia activada en el Centro de Control")
 
     def comprobar_conexiones(self) -> None:
@@ -110,16 +122,17 @@ class Ejecutor:
     def _esperar(self, listo: Callable[[], bool], limite_s: float, que: str) -> None:
         fin = self._ahora() + limite_s
         while not listo():
+            self.comprobar_conexiones()
             if self._ahora() >= fin:
                 raise Detenido(f"pasaron {limite_s:.0f} s sin {que}")
             self._dormir(1.0)
 
-    def _pulsar_hasta(self, pulsar: Callable[[bool], None], reacciono: Callable[[], bool]) -> None:
+    def _pulsar_hasta(self, pulsar: Callable[[Reaccion | None], None], reacciono: Reaccion) -> None:
         """Invoke y, solo si NinjaTrader no dejó ningún rastro, un clic de ratón.
 
         El mismo clic conecta y desconecta: no se pulsa de nuevo si hubo alguna reacción.
         """
-        pulsar(False)
+        pulsar(None)
         fin = self._ahora() + ESPERA_REACCION_S
         while self._ahora() < fin:
             if reacciono():
@@ -129,7 +142,8 @@ class Ejecutor:
         if reacciono():
             return
         self._anotar("NinjaTrader no reaccionó; se repite con el ratón")
-        pulsar(True)
+        pulsar(reacciono)
+        self.comprobar()
 
     def _sin_descarga(self) -> None:
         if self._descarga.en_curso(self._ahora(), SILENCIO_DESCARGA_S):
@@ -140,6 +154,8 @@ class Ejecutor:
         self.comprobar()
         if self._lista(conexion):
             return "ya estaba conectada"
+        if self._registro.fallo_sin_resolver(conexion.value):
+            raise Corte(FALLO_ACCESO)
         for c in Conexion:
             if self._abierta(c):
                 raise Detenido(f"{c.value} está abierta; hay que desconectarla antes")
@@ -152,9 +168,7 @@ class Ejecutor:
         def conecto() -> bool:
             for e in self._registro.eventos()[previos:]:
                 if e.conexion == conexion.value and e.fallo_acceso:
-                    raise Corte(
-                        "fallo de acceso: cerrá NinjaTrader, abrilo, iniciá sesión y volvé a lanzar el RPA"
-                    )
+                    raise Corte(FALLO_ACCESO)
             return self._lista(conexion)
 
         self._esperar(conecto, ESPERA_CONEXION_S, f"conectar {conexion.value}")
@@ -173,6 +187,7 @@ class Ejecutor:
             lambda: len(self._registro.eventos()) > previos,
         )
         self._esperar(lambda: not self._abierta(conexion), ESPERA_CONEXION_S, f"desconectar {conexion.value}")
+        self.comprobar()
         return "desconectada"
 
     def _historial(self, pedido: Pedido) -> str:
@@ -210,6 +225,8 @@ class Ejecutor:
         self.comprobar()
         self._sin_descarga()
         self._sin_backtest(LIMITE_BACKTEST_S)
+        self._gui.abrir_editor()
+        self.comprobar()
         antes = previo = self._dll.stat().st_mtime_ns
         self._gui.compilar()
 
@@ -261,16 +278,20 @@ class Ejecutor:
         def termino() -> bool:
             return self._analizador.hay_nuevo("xml", finales)
 
-        self._esperar(
-            lambda: self._analizador.hay_nuevo("cs", arranques) or termino(),
-            ESPERA_ARRANQUE_BACKTEST_S,
-            "ver arrancar el backtest; revisá la pantalla antes de repetirlo",
-        )
-        self._anotar("el backtest arrancó")
-        self._esperar(termino, config.limite_s, "que termine el backtest")
+        try:
+            self._esperar(
+                lambda: self._analizador.hay_nuevo("cs", arranques) or termino(),
+                ESPERA_ARRANQUE_BACKTEST_S,
+                "ver arrancar el backtest; revisá la pantalla antes de repetirlo",
+            )
+            self._anotar("el backtest arrancó")
+            self._esperar(termino, config.limite_s, "que termine el backtest")
+        except Detenido as e:
+            # Puede seguir corriendo: nada más se pulsa encima.
+            raise Corte(str(e)) from e
         nuevas = [v for h, v in self._gui.ventanas().items() if h not in ventanas]
         if nuevas:
-            raise Detenido(f"NinjaTrader abrió una ventana inesperada: {', '.join(sorted(nuevas))}")
+            raise Corte(f"NinjaTrader abrió una ventana inesperada: {', '.join(sorted(nuevas))}")
         if not config.es_cartera:
             return "terminado, NinjaTrader guardó su registro"
         self._esperar(

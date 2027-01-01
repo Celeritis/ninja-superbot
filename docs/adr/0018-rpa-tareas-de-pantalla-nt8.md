@@ -13,7 +13,7 @@ Conectar fuentes de precios, lanzar descargas de historial, compilar y correr ba
 4. El resultado se confirma con los registros de NinjaTrader y de la descarga, no con la pantalla.
 5. Ante un fallo de acceso se detiene: no reintenta ni escribe claves.
 6. Cada clic va primero por UI Automation. Si en 15 s NinjaTrader no registra ninguna reacción, se repite una sola vez con el ratón, después de comprobar que bajo el puntero está esa entrada y no otra cosa.
-7. Un plan con `seguir` anota la tarea fallida y pasa a la próxima. Sirve para probar el RPA y no admite corridas de la cartera. Una estrategia activada, una conexión ajena o un fallo de acceso cortan siempre.
+7. Un plan con `seguir` anota la tarea fallida y pasa a la próxima. Sirve para probar el RPA y no admite corridas de la cartera. Cortan siempre: una estrategia activada, una conexión ajena, un fallo de acceso, un diálogo abierto, una pantalla ilegible o un backtest que no termina.
 8. `--revisar` hace las comprobaciones sin tocar la pantalla.
 
 ## Consecuencias
