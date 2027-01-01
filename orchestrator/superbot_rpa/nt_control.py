@@ -71,17 +71,22 @@ class GuiUia:
         return halladas[0]
 
     @staticmethod
-    def _uno(raiz: Any, **criterio: Any) -> Any:
-        tipo = criterio.pop("control_type", None)
-        filtro = {"control_type": tipo} if tipo else {}
-        halladas = [
-            d
-            for d in raiz.descendants(**filtro)
-            if all(getattr(d.element_info, k) == v for k, v in criterio.items())
-        ]
+    def _uno(raiz: Any, *, control_type: str | None = None, **criterio: str) -> Any:
+        """Busca por AutomationId o Name con FindAll: recorrer el árbol desde Python tarda segundos."""
+        from pywinauto.controls.uiawrapper import UIAWrapper
+        from pywinauto.uia_defines import IUIA
+        from pywinauto.uia_element_info import UIAElementInfo
+
+        ((clave, valor),) = criterio.items()
+        dll = IUIA().UIA_dll
+        propiedad = {"automation_id": dll.UIA_AutomationIdPropertyId, "name": dll.UIA_NamePropertyId}[clave]
+        condicion = IUIA().iuia.CreatePropertyCondition(propiedad, valor)
+        todos = raiz.element_info.element.FindAll(IUIA().tree_scope["descendants"], condicion)
+        infos = [UIAElementInfo(todos.GetElement(i)) for i in range(todos.Length)]
+        halladas = [i for i in infos if control_type in (None, i.control_type)]
         if len(halladas) != 1:
-            raise ErrorGui(f"se esperaba un control {criterio} y hay {len(halladas)}")
-        return halladas[0]
+            raise ErrorGui(f"se esperaba un control {valor} y hay {len(halladas)}")
+        return UIAWrapper(halladas[0])
 
     def estrategias_activas(self) -> list[bool]:
         """Lee celda y casilla de cada fila. Nunca toca la casilla. Ante cualquier duda, error."""
@@ -202,6 +207,10 @@ class GuiUia:
     def _analizador(self) -> Any:
         return self._ventana("StrategyAnalyzerWindow")
 
+    def _panel(self) -> Any:
+        """Ajustes. El informe de resultados repite algunos controles: no se busca ahí."""
+        return self._uno(self._analizador(), automation_id="splitPane")
+
     def ventanas(self) -> dict[int, str]:
         return {int(w.handle): str(w.element_info.name) for w in self._app.windows() if w.is_visible()}
 
@@ -231,7 +240,7 @@ class GuiUia:
     def diferencias_backtest(self, config: Configuracion) -> list[str]:
         malos: list[str] = []
         id_tipo = "StrategyAnalyzerTabPropertiesPropertyGridEditorBacktestType"
-        tipo = self._elegido(self._uno(self._analizador(), automation_id=id_tipo))
+        tipo = self._elegido(self._uno(self._panel(), automation_id=id_tipo))
         if tipo != "Backtest":
             malos.append(f"tipo de prueba: {tipo}")
         if self._estrategia() != config.estrategia:
@@ -262,7 +271,7 @@ class GuiUia:
         return next((n.strip() for n in nombres if n and n.strip()), "")
 
     def _raiz_estrategia(self) -> Any:
-        selector = self._uno(self._analizador(), automation_id="NinjaScriptSelector")
+        selector = self._uno(self._panel(), automation_id="NinjaScriptSelector")
         menu = self._uno(selector, automation_id="mainMenu")
         entradas = menu.children(control_type="MenuItem")
         if len(entradas) != 1:
@@ -286,11 +295,11 @@ class GuiUia:
             raise ErrorGui(f"no quedó elegida la estrategia {config.estrategia}")
 
     def _instrumento(self) -> str:
-        selector = self._uno(self._analizador(), automation_id="InstrumentSelector")
+        selector = self._uno(self._panel(), automation_id="InstrumentSelector")
         return str(selector.iface_value.CurrentValue or "").strip()
 
     def _elegir_instrumento(self, config: Configuracion) -> None:
-        selector = self._uno(self._analizador(), automation_id="InstrumentSelector")
+        selector = self._uno(self._panel(), automation_id="InstrumentSelector")
         caja = self._uno(selector, automation_id="textBox")
         caja.set_focus()
         caja.iface_value.SetValue(config.instrumento)
@@ -302,7 +311,7 @@ class GuiUia:
             raise ErrorGui(f"no quedó elegido el instrumento {config.instrumento}")
 
     def _leer(self, ajuste: Ajuste) -> str:
-        control = self._uno(self._analizador(), automation_id=ajuste.auto_id)
+        control = self._uno(self._panel(), automation_id=ajuste.auto_id)
         match ajuste.editor:
             case Editor.TEXTO:
                 return str(control.iface_value.CurrentValue or "").strip()
@@ -319,7 +328,7 @@ class GuiUia:
         return str(elegidos.GetElement(0).CurrentName or "").strip()
 
     def _poner(self, ajuste: Ajuste) -> None:
-        control = self._uno(self._analizador(), automation_id=ajuste.auto_id)
+        control = self._uno(self._panel(), automation_id=ajuste.auto_id)
         control.set_focus()
         match ajuste.editor:
             case Editor.TEXTO:

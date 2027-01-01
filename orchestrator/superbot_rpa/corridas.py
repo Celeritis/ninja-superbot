@@ -93,8 +93,9 @@ def _cartera(nombre: str, simbolo: str, contratos: int, bolsa: str | None = None
 
 
 CORRIDAS: Mapping[Corrida, Configuracion] = {
+    # Mismo tramo que las demás: uno corto puede terminar antes de que se lo vea arrancar.
     Corrida.EJEMPLO: Configuracion(
-        "Muestra de Transición de MA", None, "MES", _DIC25, "03/11/2025", "28/11/2025", 600.0
+        "Muestra de Transición de MA", None, "MES", _DIC25, "05/05/2019", "28/11/2025", 3600.0
     ),
     Corrida.C1: _cartera("CarteraRuptura", "MNQ", 7),
     Corrida.C2: _cartera("CarteraRuidoDia", "MNQ", 4),
