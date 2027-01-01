@@ -1,0 +1,4 @@
+{
+  "nombre": "Corrida 1 de la cartera",
+  "tareas": [{ "tipo": "backtest", "corrida": "1" }]
+}

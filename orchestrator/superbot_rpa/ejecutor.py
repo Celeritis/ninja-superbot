@@ -1,0 +1,249 @@
+"""Ejecuta un plan. Comprueba la seguridad antes de cada clic y se detiene en el primer desvío."""
+
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from .corridas import CARPETA_REGISTRO, CORRIDAS, Corrida, diferencias, registros
+from .nt_control import Gui, Menu
+from .nt_log import RegistroAnalizador, RegistroDescarga, RegistroNt
+from .tareas import Backtest, Compilar, Conectar, Conexion, Desconectar, Historial, Pedido, Plan, Tarea
+
+ESPERA_CONEXION_S = 60.0
+ESPERA_INICIO_S = 15.0
+ESPERA_COMPILAR_S = 180.0
+SILENCIO_DESCARGA_S = 600.0
+ESPERA_ARRANQUE_BACKTEST_S = 120.0
+ESPERA_REGISTRO_S = 60.0
+_PEDIDOS = {
+    Pedido.PRUEBA: ("SuperBot historial: 1 - prueba", "pedido_prueba.txt", 300.0),
+    Pedido.M1: ("SuperBot historial: 2 - velas de 1 minuto", "pedido_m1.txt", 3600.0),
+}
+
+
+class Detenido(Exception):
+    """El RPA no puede seguir sin riesgo. El mensaje es para René."""
+
+
+class Ejecutor:
+    def __init__(
+        self,
+        gui: Gui,
+        registro: RegistroNt,
+        descarga: RegistroDescarga,
+        analizador: RegistroAnalizador,
+        dll_custom: Path,
+        anotar: Callable[[str], None],
+        ahora: Callable[[], float] = time.time,
+        dormir: Callable[[float], None] = time.sleep,
+        carpeta_registro: Path = Path(CARPETA_REGISTRO),
+        marcas: Path = Path(r"C:\NiSuperbotRPA\work\rpa-nt8\marcas"),
+    ) -> None:
+        self._marcas = marcas
+        self._carpeta = carpeta_registro
+        self._gui = gui
+        self._registro = registro
+        self._descarga = descarga
+        self._analizador = analizador
+        self._dll = dll_custom
+        self._anotar = anotar
+        self._ahora = ahora
+        self._dormir = dormir
+
+    def correr(self, plan: Plan) -> None:
+        for numero, tarea in enumerate(plan.tareas, 1):
+            self._anotar(f"{numero}/{len(plan.tareas)} {tarea.tipo}: empieza")
+            self._anotar(f"{numero}/{len(plan.tareas)} {tarea.tipo}: {self._una(tarea)}")
+        self.comprobar()
+
+    def comprobar(self) -> None:
+        """Ninguna estrategia activa y ninguna conexión fuera de Simulación y Reproducción."""
+        self.comprobar_conexiones()
+        if any(self._gui.estrategias_activas()):
+            raise Detenido("hay una estrategia activada en el Centro de Control")
+
+    def comprobar_conexiones(self) -> None:
+        permitidas = {c.value for c in Conexion}
+        for nombre, evento in self._registro.ultimo_por_conexion().items():
+            if nombre not in permitidas and not evento.desconectada:
+                raise Detenido(f"hay una conexión que no es de prueba: {nombre}")
+
+    def _una(self, tarea: Tarea) -> str:
+        match tarea:
+            case Conectar():
+                return self._conectar(tarea.conexion)
+            case Desconectar():
+                return self._desconectar(tarea.conexion)
+            case Historial():
+                return self._historial(tarea.pedido)
+            case Compilar():
+                return self._compilar()
+            case Backtest():
+                return self._backtest(tarea.corrida)
+
+    def _abierta(self, conexion: Conexion) -> bool:
+        evento = self._registro.ultimo_por_conexion().get(conexion.value)
+        return evento is not None and not evento.desconectada
+
+    def _lista(self, conexion: Conexion) -> bool:
+        evento = self._registro.ultimo_por_conexion().get(conexion.value)
+        return evento is not None and evento.conectada
+
+    def _esperar(self, listo: Callable[[], bool], limite_s: float, que: str) -> None:
+        fin = self._ahora() + limite_s
+        while not listo():
+            if self._ahora() >= fin:
+                raise Detenido(f"pasaron {limite_s:.0f} s sin {que}")
+            self._dormir(1.0)
+
+    def _sin_descarga(self) -> None:
+        if self._descarga.en_curso(self._ahora(), SILENCIO_DESCARGA_S):
+            raise Detenido("hay una descarga en curso")
+
+    def _conectar(self, conexion: Conexion) -> str:
+        # El mismo clic conecta y desconecta: nunca pulsar sin conocer el estado.
+        self.comprobar()
+        if self._lista(conexion):
+            return "ya estaba conectada"
+        for c in Conexion:
+            if self._abierta(c):
+                raise Detenido(f"{c.value} está abierta; hay que desconectarla antes")
+        previos = len(self._registro.eventos())
+        self._gui.elegir(Menu.CONEXIONES, conexion.value)
+
+        def conecto() -> bool:
+            for e in self._registro.eventos()[previos:]:
+                if e.conexion == conexion.value and e.fallo_acceso:
+                    raise Detenido(
+                        "fallo de acceso: cerrá NinjaTrader, abrilo, iniciá sesión y volvé a lanzar el RPA"
+                    )
+            return self._lista(conexion)
+
+        self._esperar(conecto, ESPERA_CONEXION_S, f"conectar {conexion.value}")
+        self.comprobar()
+        return "conectada"
+
+    def _desconectar(self, conexion: Conexion) -> str:
+        self.comprobar()
+        if not self._abierta(conexion):
+            return "ya estaba desconectada"
+        self._sin_descarga()
+        self._anotar(f"entrada del menú: {self._gui.desconectar(conexion.value)}")
+        self._esperar(
+            lambda: not self._abierta(conexion), ESPERA_CONEXION_S, f"desconectar {conexion.value}"
+        )
+        return "desconectada"
+
+    def _historial(self, pedido: Pedido) -> str:
+        self.comprobar()
+        if not self._lista(Conexion.SIMULACION):
+            raise Detenido("Simulación no está conectada")
+        self._sin_descarga()
+        texto, archivo, limite = _PEDIDOS[pedido]
+        posicion = self._descarga.cantidad()
+        self._gui.elegir(Menu.HERRAMIENTAS, texto)
+
+        def arranco() -> bool:
+            estado = self._descarga.desde(posicion, archivo)
+            if estado.rechazo:
+                raise Detenido(estado.rechazo)
+            return estado.iniciada
+
+        self._esperar(arranco, ESPERA_INICIO_S, "que arranque la descarga")
+        self._esperar(
+            lambda: self._descarga.desde(posicion, archivo).final is not None, limite, "terminar la descarga"
+        )
+        estado = self._descarga.desde(posicion, archivo)
+        if estado.final != "FIN":
+            raise Detenido(f"la descarga terminó mal: {estado.final}")
+        # Un tramo vacío es normal: un contrato ya vencido no tiene velas. Se informa y se sigue.
+        fallidos = [p for p in estado.problemas if not p.startswith("VACIO")]
+        if fallidos:
+            raise Detenido(f"la descarga quedó incompleta: {len(fallidos)} tramos, p. ej. {fallidos[0]}")
+        return f"terminada, {estado.tramos_ok} tramos nuevos, {len(estado.problemas)} vacíos"
+
+    def _compilar(self) -> str:
+        self.comprobar()
+        self._sin_descarga()
+        antes = previo = self._dll.stat().st_mtime_ns
+        self._gui.compilar()
+
+        def estable() -> bool:
+            # Cambió y lleva una vuelta sin cambiar: ya no se está escribiendo.
+            nonlocal previo
+            actual = self._dll.stat().st_mtime_ns
+            listo = actual != antes and actual == previo
+            previo = actual
+            return listo
+
+        self._esperar(
+            estable,
+            ESPERA_COMPILAR_S,
+            "compilar; revisá los errores en el Editor de NinjaScript",
+        )
+        return "compilado"
+
+    def _backtest(self, corrida: Corrida) -> str:
+        config = CORRIDAS[corrida]
+        self.comprobar()
+        self._sin_backtest(config.limite_s)
+        self._sin_descarga()
+        if config.es_cartera:
+            # Cada corrida se hace una sola vez: repetirla invalidaría la prueba.
+            if not self._carpeta.is_dir():
+                raise Detenido(f"no existe la carpeta {self._carpeta}")
+            if registros(self._carpeta, config):
+                raise Detenido(f"la corrida {corrida} ya tiene registro; no se repite")
+            if self._marca(corrida).exists():
+                raise Detenido(f"la corrida {corrida} ya se intentó; no se repite sin revisarla")
+        self._gui.preparar_backtest(config)
+        malos = self._gui.diferencias_backtest(config)
+        if malos:
+            raise Detenido("la configuración en pantalla no coincide: " + "; ".join(malos))
+        self._anotar(f"configuración verificada: {config.estrategia}, {config.instrumento}")
+        self.comprobar()
+        self._sin_backtest(config.limite_s)
+        ventanas = self._gui.ventanas()
+        if config.es_cartera:
+            # Antes de ejecutar: si algo falla después, la corrida igual cuenta como hecha.
+            self._marcas.mkdir(parents=True, exist_ok=True)
+            with self._marca(corrida).open("x", encoding="utf-8") as f:
+                f.write(f"{config.estrategia} {config.instrumento}\n")
+        arranques = self._analizador.foto("cs")
+        finales = self._analizador.foto("xml")
+        self._gui.ejecutar_backtest()
+
+        def termino() -> bool:
+            return self._analizador.hay_nuevo("xml", finales)
+
+        self._esperar(
+            lambda: self._analizador.hay_nuevo("cs", arranques) or termino(),
+            ESPERA_ARRANQUE_BACKTEST_S,
+            "ver arrancar el backtest; revisá la pantalla antes de repetirlo",
+        )
+        self._anotar("el backtest arrancó")
+        self._esperar(termino, config.limite_s, "que termine el backtest")
+        nuevas = [v for h, v in self._gui.ventanas().items() if h not in ventanas]
+        if nuevas:
+            raise Detenido(f"NinjaTrader abrió una ventana inesperada: {', '.join(sorted(nuevas))}")
+        if not config.es_cartera:
+            return "terminado, NinjaTrader guardó su registro"
+        self._esperar(
+            lambda: bool(registros(self._carpeta, config)),
+            ESPERA_REGISTRO_S,
+            "que aparezca el registro; la corrida terminó, no la repitas",
+        )
+        archivos = registros(self._carpeta, config)
+        if len(archivos) != 1:
+            raise Detenido(f"hay {len(archivos)} registros para la corrida {corrida}")
+        malos = diferencias(archivos[0], config)
+        if malos:
+            raise Detenido("el registro no coincide con lo pedido: " + "; ".join(malos))
+        return f"terminado, registro {archivos[0].name}"
+
+    def _marca(self, corrida: Corrida) -> Path:
+        return self._marcas / f"corrida-{corrida}.intentada"
+
+    def _sin_backtest(self, limite_s: float) -> None:
+        if self._analizador.corriendo(self._ahora(), limite_s):
+            raise Detenido("ya hay un backtest corriendo")

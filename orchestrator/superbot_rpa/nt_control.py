@@ -1,0 +1,365 @@
+"""Pantalla de NinjaTrader 8 por UI Automation. Sin coordenadas y con lista cerrada de controles."""
+
+import re
+import time
+from collections.abc import Callable
+from enum import StrEnum
+from typing import Any, Protocol
+
+from .corridas import Ajuste, Configuracion, Editor
+
+
+class Menu(StrEnum):
+    CONEXIONES = "ControlCenterMenuItemConnections"
+    HERRAMIENTAS = "ControlCenterMenuItemTools"
+    NUEVA = "ControlCenterMenuItemNew"
+
+
+# Únicas entradas que se pueden pulsar.
+PERMITIDAS = frozenset(
+    {
+        (Menu.CONEXIONES, "Simulación"),
+        (Menu.CONEXIONES, "Reproducción"),
+        (Menu.HERRAMIENTAS, "SuperBot historial: 1 - prueba"),
+        (Menu.HERRAMIENTAS, "SuperBot historial: 2 - velas de 1 minuto"),
+        (Menu.NUEVA, "Analizador de Estrategia"),
+    }
+)
+_CELDA_ACTIVADO = re.compile(r"^RecordRow\d+_Activado$")
+
+
+class ErrorGui(Exception):
+    """La pantalla no está como se esperaba."""
+
+
+class Gui(Protocol):
+    def estrategias_activas(self) -> list[bool]: ...
+
+    def elegir(self, menu: Menu, texto: str) -> None: ...
+
+    def desconectar(self, conexion: str) -> str: ...
+
+    def compilar(self) -> None: ...
+
+    def preparar_backtest(self, config: Configuracion) -> None: ...
+
+    def diferencias_backtest(self, config: Configuracion) -> list[str]: ...
+
+    def ejecutar_backtest(self) -> None: ...
+
+    def ventanas(self) -> dict[int, str]: ...
+
+
+class GuiUia:
+    """Implementación con pywinauto. Solo existe en Windows."""
+
+    def __init__(self, pid: int, solo_lectura: bool = False) -> None:
+        from pywinauto import Application
+
+        self._solo_lectura = solo_lectura
+        self._app: Any = Application(backend="uia").connect(process=pid, timeout=10)
+
+    def _centro(self) -> Any:
+        return self._ventana("ControlCenter")
+
+    def _ventana(self, auto_id: str) -> Any:
+        halladas = [w for w in self._app.windows() if w.element_info.automation_id == auto_id]
+        if len(halladas) != 1:
+            raise ErrorGui(f"se esperaba una ventana {auto_id} y hay {len(halladas)}")
+        return halladas[0]
+
+    @staticmethod
+    def _uno(raiz: Any, *, control_type: str | None = None, **criterio: str) -> Any:
+        """Busca por AutomationId o Name con FindAll: recorrer el árbol desde Python tarda segundos."""
+        from pywinauto.controls.uiawrapper import UIAWrapper
+        from pywinauto.uia_defines import IUIA
+        from pywinauto.uia_element_info import UIAElementInfo
+
+        ((clave, valor),) = criterio.items()
+        dll = IUIA().UIA_dll
+        propiedad = {"automation_id": dll.UIA_AutomationIdPropertyId, "name": dll.UIA_NamePropertyId}[clave]
+        condicion = IUIA().iuia.CreatePropertyCondition(propiedad, valor)
+        todos = raiz.element_info.element.FindAll(IUIA().tree_scope["descendants"], condicion)
+        infos = [UIAElementInfo(todos.GetElement(i)) for i in range(todos.Length)]
+        halladas = [i for i in infos if control_type in (None, i.control_type)]
+        if len(halladas) != 1:
+            raise ErrorGui(f"se esperaba un control {valor} y hay {len(halladas)}")
+        return UIAWrapper(halladas[0])
+
+    def estrategias_activas(self) -> list[bool]:
+        """Lee celda y casilla de cada fila. Nunca toca la casilla. Ante cualquier duda, error."""
+        centro = self._centro()
+        if centro.is_minimized() and not self._solo_lectura:
+            centro.restore()
+        pestana = self._uno(centro, automation_id="StrategiesGridTabItem")
+        if not pestana.is_selected():
+            self._exigir_escritura("la pestaña Estrategias no está a la vista")
+            pestana.select()
+            time.sleep(1.0)
+        grilla = self._uno(centro, automation_id="grdStrategies")
+        celdas = [
+            d
+            for d in grilla.descendants()
+            if _CELDA_ACTIVADO.match(d.element_info.automation_id or "")
+        ]
+        casillas = [
+            d
+            for d in grilla.descendants(control_type="CheckBox")
+            if d.element_info.automation_id == "EnableDisableSingleStrategyCommand"
+        ]
+        if len(celdas) != len(casillas):
+            raise ErrorGui(f"la lista de estrategias no cierra: {len(celdas)} y {len(casillas)}")
+        filas = self._uno(grilla, name="Records", control_type="DataGrid").iface_grid.CurrentRowCount
+        if filas != len(celdas):
+            raise ErrorGui(f"la lista de estrategias no está completa a la vista: {len(celdas)} de {filas}")
+        valores = [str(c.iface_value.CurrentValue).strip().lower() for c in celdas]
+        if any(v not in ("true", "false") for v in valores):
+            raise ErrorGui("no se pudo leer si una estrategia está activada")
+        # 0 = Off; On e Indeterminate cuentan como activada.
+        return [v == "true" or c.get_toggle_state() != 0 for v, c in zip(valores, casillas, strict=True)]
+
+    def _exigir_escritura(self, motivo: str) -> None:
+        if self._solo_lectura:
+            raise ErrorGui(f"{motivo} (modo revisión: no se toca la pantalla)")
+
+    def elegir(self, menu: Menu, texto: str) -> None:
+        self._exigir_escritura("no se pulsa ninguna entrada de menú")
+        if (menu, texto) not in PERMITIDAS:
+            raise ErrorGui(f"entrada de menú no permitida: {texto}")
+        padre = self._uno(self._centro(), automation_id=menu.value, control_type="MenuItem")
+        padre.expand()
+        try:
+            self._reintentar(lambda: self._entrada(padre, texto)).invoke()
+        finally:
+            self._cerrar(padre)
+
+    def desconectar(self, conexion: str) -> str:
+        """Según la versión, se pulsa la conexión o su submenú «Desconectar»: se mira cuál hay.
+
+        El 01/01/2027 Invoke sobre la conexión no dio error ni tuvo efecto. Devuelve lo que vio, para
+        corregirlo con datos: con el menú cerrado no se puede leer.
+        """
+        self._exigir_escritura("no se desconecta")
+        if (Menu.CONEXIONES, conexion) not in PERMITIDAS:
+            raise ErrorGui(f"conexión no permitida: {conexion}")
+        padre = self._uno(self._centro(), automation_id=Menu.CONEXIONES.value, control_type="MenuItem")
+        padre.expand()
+        try:
+            entrada = self._reintentar(lambda: self._entrada(padre, conexion))
+            hijas = [d.element_info.name for d in entrada.descendants()]
+            submenu = self._tiene_submenu(entrada)
+            visto = f"submenú={submenu}, habilitada={entrada.is_enabled()}, hijas={hijas}"
+            if submenu:
+                entrada.expand()
+                entrada = self._reintentar(lambda: self._entrada(entrada, "Desconectar"))
+            entrada.invoke()
+            return visto
+        finally:
+            self._cerrar(padre)
+
+    @staticmethod
+    def _tiene_submenu(entrada: Any) -> bool:
+        from pywinauto.uia_defines import NoPatternInterfaceError
+
+        try:
+            # 3 = LeafNode: no se despliega.
+            return int(entrada.get_expand_state()) != 3
+        except NoPatternInterfaceError:
+            return False
+
+    @staticmethod
+    def _cerrar(padre: Any) -> None:
+        try:
+            if padre.is_expanded():
+                padre.collapse()
+        except Exception as e:  # noqa: BLE001 - cerrar el menú es accesorio; no debe tapar el error real
+            print(f"aviso: no se pudo cerrar el menú ({type(e).__name__})")
+
+    def _entrada(self, padre: Any, texto: str) -> Any:
+        """Los submenús WPF pueden colgar del menú o de una ventana emergente del mismo proceso."""
+        vistas: dict[tuple[int, ...], Any] = {}
+        for raiz in [padre, *self._app.windows()]:
+            for d in raiz.descendants(control_type="MenuItem"):
+                if (d.element_info.name or "").strip() == texto:
+                    vistas[tuple(d.element_info.runtime_id)] = d
+        if len(vistas) != 1:
+            raise ErrorGui(f"se esperaba una entrada «{texto}» y hay {len(vistas)}")
+        return next(iter(vistas.values()))
+
+    @staticmethod
+    def _reintentar(buscar: Callable[[], Any], limite_s: float = 5.0) -> Any:
+        fin = time.monotonic() + limite_s
+        while True:
+            try:
+                return buscar()
+            except ErrorGui:
+                if time.monotonic() >= fin:
+                    raise
+                time.sleep(0.3)
+
+    def compilar(self) -> None:
+        self._exigir_escritura("no se compila")
+        editor = self._ventana("NinjaScriptEditorWindow")
+        if editor.is_minimized():
+            editor.restore()
+        editor.set_focus()
+        if not editor.is_active():
+            raise ErrorGui("el Editor de NinjaScript no quedó al frente; no se envía F5")
+        editor.type_keys("{F5}")
+
+    # --- Analizador de Estrategia: siempre por patrones UIA. Por coordenadas, una fila tapada
+    # cae encima del botón Ejecute.
+
+    def _analizador(self) -> Any:
+        return self._ventana("StrategyAnalyzerWindow")
+
+    def _panel(self) -> Any:
+        """Ajustes. El informe de resultados repite algunos controles: no se busca ahí."""
+        return self._uno(self._analizador(), automation_id="splitPane")
+
+    def ventanas(self) -> dict[int, str]:
+        return {int(w.handle): str(w.element_info.name) for w in self._app.windows() if w.is_visible()}
+
+    def preparar_backtest(self, config: Configuracion) -> None:
+        self._exigir_escritura("no se configura ningún backtest")
+        if not any(w.element_info.automation_id == "StrategyAnalyzerWindow" for w in self._app.windows()):
+            self.elegir(Menu.NUEVA, "Analizador de Estrategia")
+            self._reintentar(self._analizador, 20.0)
+            time.sleep(2.0)
+        ventana = self._analizador()
+        if ventana.is_minimized():
+            ventana.restore()
+        ventana.set_focus()
+        if self._estrategia() != config.estrategia:
+            self._elegir_estrategia(config)
+        if not config.es_instrumento(self._instrumento()):
+            self._elegir_instrumento(config)
+        panel = self._panel()
+        for ajuste in config.ajustes:
+            if self._leer(ajuste, panel) != ajuste.valor:
+                self._poner(ajuste, panel)
+        # El último campo escrito recién se guarda al perder el foco.
+        self._uno(self._analizador(), automation_id="Run", control_type="Button").set_focus()
+        time.sleep(1.0)
+
+    def diferencias_backtest(self, config: Configuracion) -> list[str]:
+        malos: list[str] = []
+        panel = self._panel()
+        id_tipo = "StrategyAnalyzerTabPropertiesPropertyGridEditorBacktestType"
+        tipo = self._elegido(self._uno(panel, automation_id=id_tipo))
+        if tipo != "Backtest":
+            malos.append(f"tipo de prueba: {tipo}")
+        if self._estrategia() != config.estrategia:
+            malos.append(f"estrategia: {self._estrategia()}")
+        if not config.es_instrumento(self._instrumento()):
+            malos.append(f"instrumento: {self._instrumento() or 'vacío'}")
+        for ajuste in config.ajustes:
+            try:
+                actual = self._leer(ajuste, panel)
+            except ErrorGui:
+                actual = "no está en pantalla"
+            if actual != ajuste.valor:
+                malos.append(f"{ajuste.auto_id.rpartition('_')[2]}: {actual or 'vacío'} (va {ajuste.valor})")
+        return malos
+
+    def ejecutar_backtest(self) -> None:
+        self._exigir_escritura("no se ejecuta ningún backtest")
+        self._uno(self._analizador(), automation_id="Run", control_type="Button").invoke()
+
+    def _estrategia(self) -> str:
+        menu = self._raiz_estrategia()
+        textos = menu.descendants(control_type="Text")
+        nombres = [menu.element_info.name, *(t.element_info.name for t in textos)]
+        return next((n.strip() for n in nombres if n and n.strip()), "")
+
+    def _raiz_estrategia(self) -> Any:
+        selector = self._uno(self._panel(), automation_id="NinjaScriptSelector")
+        menu = self._uno(selector, automation_id="mainMenu")
+        entradas = menu.children(control_type="MenuItem")
+        if len(entradas) != 1:
+            raise ErrorGui(f"selector de estrategia inesperado: {len(entradas)} entradas")
+        return entradas[0]
+
+    def _elegir_estrategia(self, config: Configuracion) -> None:
+        raiz = self._raiz_estrategia()
+        raiz.expand()
+        try:
+            nivel = raiz
+            if config.carpeta_menu:
+                carpeta = config.carpeta_menu
+                nivel = self._reintentar(lambda: self._entrada(raiz, carpeta))
+                nivel.expand()
+            self._reintentar(lambda: self._entrada(nivel, config.estrategia)).invoke()
+        finally:
+            self._cerrar(raiz)
+        time.sleep(1.5)
+        if self._estrategia() != config.estrategia:
+            raise ErrorGui(f"no quedó elegida la estrategia {config.estrategia}")
+
+    def _instrumento(self) -> str:
+        selector = self._uno(self._panel(), automation_id="InstrumentSelector")
+        return str(selector.iface_value.CurrentValue or "").strip()
+
+    def _elegir_instrumento(self, config: Configuracion) -> None:
+        selector = self._uno(self._panel(), automation_id="InstrumentSelector")
+        caja = self._uno(selector, automation_id="textBox")
+        caja.set_focus()
+        caja.iface_value.SetValue(config.instrumento)
+        if not caja.has_keyboard_focus():
+            raise ErrorGui("el campo Instrumento no quedó activo; no se envía Enter")
+        caja.type_keys("{ENTER}", set_foreground=False)
+        time.sleep(1.5)
+        if not config.es_instrumento(self._instrumento()):
+            raise ErrorGui(f"no quedó elegido el instrumento {config.instrumento}")
+
+    def _leer(self, ajuste: Ajuste, panel: Any) -> str:
+        control = self._uno(panel, automation_id=ajuste.auto_id)
+        match ajuste.editor:
+            case Editor.TEXTO:
+                return str(control.iface_value.CurrentValue or "").strip()
+            case Editor.CASILLA:
+                return {0: "Off", 1: "On"}.get(control.iface_toggle.CurrentToggleState, "indefinido")
+            case Editor.LISTA:
+                return self._elegido(control)
+
+    @staticmethod
+    def _elegido(combo: Any) -> str:
+        elegidos = combo.iface_selection.GetCurrentSelection()
+        if elegidos.Length != 1:
+            return ""
+        return str(elegidos.GetElement(0).CurrentName or "").strip()
+
+    def _poner(self, ajuste: Ajuste, panel: Any) -> None:
+        control = self._uno(panel, automation_id=ajuste.auto_id)
+        control.set_focus()
+        match ajuste.editor:
+            case Editor.TEXTO:
+                control.iface_value.SetValue(ajuste.valor)
+            case Editor.CASILLA:
+                control.iface_toggle.Toggle()
+            case Editor.LISTA:
+                self._elegir_en_lista(control, ajuste.valor)
+        time.sleep(0.3)
+
+    @staticmethod
+    def _elegir_en_lista(combo: Any, valor: str) -> None:
+        """ItemContainer encuentra también los elementos que la lista todavía no dibujó."""
+        from pywinauto.controls.uiawrapper import UIAWrapper
+        from pywinauto.uia_defines import IUIA
+        from pywinauto.uia_element_info import UIAElementInfo
+
+        combo.expand()
+        try:
+            time.sleep(0.5)
+            nombre = IUIA().UIA_dll.UIA_NamePropertyId
+            hallado = combo.iface_item_container.FindItemByProperty(0, nombre, valor)
+            if not hallado:
+                raise ErrorGui(f"la lista no tiene «{valor}»")
+            elemento = UIAWrapper(UIAElementInfo(hallado))
+            try:
+                elemento.iface_virtualized_item.Realize()
+            except Exception as e:  # noqa: BLE001 - un elemento ya dibujado no ofrece este patrón
+                print(f"aviso: «{valor}» ya estaba dibujado ({type(e).__name__})")
+            elemento.iface_selection_item.Select()
+        finally:
+            combo.collapse()

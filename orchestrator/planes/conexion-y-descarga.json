@@ -1,0 +1,9 @@
+{
+  "nombre": "Conectar Simulación, descargar y desconectar",
+  "tareas": [
+    { "tipo": "desconectar", "conexion": "Reproducción" },
+    { "tipo": "conectar", "conexion": "Simulación" },
+    { "tipo": "historial", "pedido": "m1" },
+    { "tipo": "desconectar", "conexion": "Simulación" }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "nombre": "Corridas 2 a 6 de la cartera",
+  "tareas": [
+    { "tipo": "backtest", "corrida": "2" },
+    { "tipo": "backtest", "corrida": "3" },
+    { "tipo": "backtest", "corrida": "4" },
+    { "tipo": "backtest", "corrida": "5" },
+    { "tipo": "backtest", "corrida": "6" }
+  ]
+}
