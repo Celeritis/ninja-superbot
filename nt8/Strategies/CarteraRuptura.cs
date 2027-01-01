@@ -26,6 +26,16 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         protected override int HistoryDays { get { return 180; } }
 
+        protected override int DemoContracts(string masterName)
+        {
+            return 7;
+        }
+
+        protected override bool InStep
+        {
+            get { return !_sent.Active || Position.MarketPosition != MarketPosition.Flat; } // la orden vigente la mira la base
+        }
+
         protected override void CreateEngine()
         {
             _engine = new BreakoutEngine();
@@ -44,7 +54,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             BreakoutOrder order = _engine.OnMinute(endUtc, Open[0], High[0], Low[0], Close[0], inPosition);
             if (!order.Active)
             {
-                if (_sent.Active && !inPosition && _working != null) CancelOrder(_working);
+                if ((_sent.Active || State == State.Realtime) && !inPosition && _working != null) CancelOrder(_working);
                 _sent = order;
                 return;
             }
@@ -56,7 +66,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             double level = Instrument.MasterInstrument.RoundToTickSize(order.Level);
             if (Close[0] >= level)
             {
-                if (_working != null) CancelOrder(_working);
+                if (_working != null)
+                {
+                    CancelOrder(_working);
+                    if (State == State.Realtime) return; // espera la cancelación: la compra sale al minuto siguiente
+                }
                 EnterLong(Contratos, Entry);
             }
             else EnterLongStopMarket(0, true, Contratos, level, Entry);
@@ -66,6 +80,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         protected override void OnRealtimeStart()
         {
             if (_working != null && _working.IsBacktestOrder) _working = GetRealtimeOrder(_working);
+            if (_working == null) _sent = new BreakoutOrder(); // se vuelve a enviar
         }
 
         protected override void CloseAll()

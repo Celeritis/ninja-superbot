@@ -32,6 +32,20 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         protected override int HistoryDays { get { return 400; } }
 
+        protected override int DemoContracts(string masterName)
+        {
+            switch (masterName)
+            {
+                case "MNQ": return 3;
+                case "MES": return 4;
+                case "MYM": return 6;
+                case "MNK": return 5;
+                default: return 0;
+            }
+        }
+
+        protected override bool InStep { get { return _sent == (Position.MarketPosition == MarketPosition.Long); } }
+
         protected override void CloseAll()
         {
             if (Position.MarketPosition == MarketPosition.Long) ExitLong(Entry);

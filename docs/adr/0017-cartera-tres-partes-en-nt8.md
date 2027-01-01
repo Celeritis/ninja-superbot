@@ -41,10 +41,17 @@ En futuros, el backtest cumplió los cuatro criterios fijados antes de calcular 
 
 1. **Una cuenta simulada por parte:** `SimCartera1`, `SimCartera2` y `SimCartera3`. Las tres partes operan MNQ y podrían ir en sentidos opuestos.
 2. **Sin estado propio de posiciones.** Cada arranque rehace la historia con las mismas reglas, y NT8 lleva la cuenta a la posición resultante (`ImmediatelySubmitSynchronizeAccount`). Con un corte de más de unos segundos, NT8 hace lo mismo al volver (`Recalculate`). Consecuencia aceptada: al encender, puede entrar en una operación ya empezada. En una cuenta ajena no se sincroniza nada.
-3. **Historia mínima:** 180, 60 y 400 días (partes 1, 2 y 3). Con menos, no opera.
-4. **Límite de caída común** (`PortfolioGuard`): 18% desde el máximo pausa y 23% descarta, sobre USD 250.000 fijos y sumando las tres cuentas. Tiene que verse en dos lecturas seguidas. Cierra todo y no se levanta solo: lo levanta René borrando `limite.txt`. Archivo dañado o cuenta faltante: no opera.
+3. **Condiciones para operar.** Si falta una, no opera: historia mínima (180, 60 y 400 días para las partes 1, 2 y 3), unión `MergeBackAdjusted`, los contratos exactos del diseño, el contrato principal según NT8 y una sola estrategia por cuenta e instrumento.
+4. **Límite de caída común** (`PortfolioGuard`): 18% desde el máximo pausa y 23% descarta, sobre USD 250.000 fijos y sumando las tres cuentas. El máximo y los límites valen solo con dos lecturas seguidas, separadas por 50 segundos o más. Cierra todo y no se levanta solo: lo levanta René borrando `limite.txt`. Una falla de lectura o escritura se tolera 5 minutos; al arrancar, no.
 5. **Cambio de contrato:** cierra a las 16:00 ET de la víspera del cambio que usa NT8 y deja de operar. Hay que activar la estrategia en el contrato siguiente.
-6. **Rechazos:** la orden se reintenta al minuto siguiente; con 5 rechazos seguidos, cierra y deja de operar. Si rechazan el stop de protección, cierra a mercado.
-7. **Registro** en la carpeta elegida: ejecuciones, eventos, minutos por hora, estado actual y un renglón diario del resultado.
+6. **Órdenes:** un rechazo se reintenta al minuto siguiente y una orden perdida, a los 2 minutos. Con 5 rechazos seguidos, o si rechazan el stop de protección, cierra y deja de operar.
+7. **Cuenta distinta de la estrategia durante 3 minutos:** cierra lo que tenga la cuenta en ese instrumento y deja de operar. Las cuentas son exclusivas de la cartera.
+8. **Registro** en una carpeta común: ejecuciones, eventos, minutos por hora, estado actual y un renglón diario del resultado. La orden de sincronización de NT8 no figura en las ejecuciones; el precio queda en el estado.
 
-Limitaciones: NT8 no vuelve a activar estrategias después de reiniciarse; el FLATTEN del RPA no conoce estas cuentas; sin conexión, una cuenta simulada no ejecuta sus stops.
+Limitaciones:
+- NT8 no vuelve a activar estrategias después de reiniciarse, y en un corte largo puede deshabilitarlas (`docs/03` §4.1). La posición simulada queda sin vigilancia hasta reactivarlas. Se detecta porque `estado_*.txt` deja de actualizarse.
+- Sin conexión, una cuenta simulada no ejecuta sus stops.
+- El FLATTEN del RPA puede cerrar también estas cuentas; la cartera lo toma como el punto 7.
+- Las partes 2 y 3 no tienen stop en el mercado, igual que en las pruebas. El límite común se controla cuando llegan velas.
+- Detener por rechazos no se recuerda si NT8 reinicia la estrategia.
+- En Playback, probar una parte por vez y borrar la carpeta `playback` antes de cada prueba.

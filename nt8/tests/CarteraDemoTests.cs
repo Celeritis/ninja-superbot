@@ -20,7 +20,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Assert.True(g.Update(T0, Values(100000, 50000, 100000)));
             Assert.Equal(0, g.Result);
             g.Update(T0.AddMinutes(1), Values(110000, 50000, 100000));
-            g.Update(T0.AddMinutes(2), Values(105000, 52000, 98000));
+            g.Update(T0.AddMinutes(2), Values(110000, 50000, 100000));
+            g.Update(T0.AddMinutes(3), Values(105000, 52000, 98000));
             Assert.Equal(5000, g.Result);
             Assert.Equal(10000, g.Peak);
             Assert.Equal(0.02, g.Drop, 10);
@@ -52,6 +53,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             g.Update(T0.AddMinutes(1), Values(55000, 100000, 100000));
             g.Update(T0.AddMinutes(2), Values(55000, 100000, 100000));
             g.Update(T0.AddMinutes(3), Values(42500, 100000, 100000)); // 57.500 = 23%
+            Assert.Equal(PortfolioStatus.Paused, g.Status); // también exige dos lecturas
+            g.Update(T0.AddMinutes(4), Values(42500, 100000, 100000));
             Assert.Equal(PortfolioStatus.Discarded, g.Status);
         }
 
@@ -67,17 +70,41 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
         }
 
         [Fact]
+        public void Un_precio_suelto_equivocado_no_sube_el_maximo()
+        {
+            var g = new PortfolioGuard();
+            g.Update(T0, Values(100000, 100000, 100000));
+            g.Update(T0.AddMinutes(1), Values(100000, 300000, 100000));
+            for (int i = 2; i < 6; i++) g.Update(T0.AddMinutes(i), Values(100000, 100000, 100000));
+            Assert.Equal(0, g.Peak);
+            Assert.Equal(PortfolioStatus.Active, g.Status);
+        }
+
+        [Fact]
+        public void Dos_lecturas_en_el_mismo_momento_o_con_la_hora_hacia_atras_no_confirman()
+        {
+            var g = new PortfolioGuard();
+            g.Update(T0, Values(100000, 100000, 100000));
+            g.Update(T0.AddMinutes(10), Values(40000, 100000, 100000));
+            g.Update(T0.AddMinutes(10).AddSeconds(1), Values(40000, 100000, 100000));
+            g.Update(T0.AddMinutes(5), Values(40000, 100000, 100000));
+            Assert.Equal(PortfolioStatus.Active, g.Status);
+        }
+
+        [Fact]
         public void El_estado_sobrevive_a_un_reinicio()
         {
             var g = new PortfolioGuard();
             g.Update(T0, Values(100000, 100000.25, 100000));
             g.Update(T0.AddMinutes(1), Values(130000, 100000.25, 100000));
+            g.Update(T0.AddMinutes(2), Values(130000, 100000.25, 100000));
             g.LastDaily = new DateTime(2027, 1, 4);
             PortfolioGuard b = PortfolioGuard.Parse(g.Serialize().Replace("\n", "\r\n"));
             Assert.Equal(30000, b.Peak);
             Assert.Equal(g.LastDaily, b.LastDaily);
-            b.Update(T0.AddMinutes(2), Values(85000, 100000.25, 100000));
             b.Update(T0.AddMinutes(3), Values(85000, 100000.25, 100000));
+            Assert.Equal(PortfolioStatus.Active, b.Status);
+            b.Update(T0.AddMinutes(4), Values(85000, 100000.25, 100000));
             Assert.Equal(PortfolioStatus.Paused, b.Status);
             Assert.Equal(PortfolioStatus.Paused, PortfolioGuard.Parse(b.Serialize()).Status);
         }
@@ -115,6 +142,18 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Assert.False(ContractRoll.IsDue(new DateTime(2027, 3, 10, 15, 59, 0), day));
             Assert.True(ContractRoll.IsDue(new DateTime(2027, 3, 10, 16, 0, 0), day));
             Assert.True(ContractRoll.IsDue(new DateTime(2027, 4, 1), day));
+        }
+
+        [Fact]
+        public void El_contrato_empieza_el_dia_en_que_termina_el_anterior()
+        {
+            var rolls = new Dictionary<DateTime, DateTime>
+            {
+                { new DateTime(2027, 3, 1), new DateTime(2026, 12, 10) },
+                { new DateTime(2027, 6, 1), new DateTime(2027, 3, 11) }
+            };
+            Assert.Equal(new DateTime(2026, 12, 10), ContractRoll.StartDay(new DateTime(2027, 3, 19), rolls));
+            Assert.Equal(new DateTime(2027, 3, 11), ContractRoll.StartDay(new DateTime(2027, 6, 1), rolls));
         }
 
         [Fact]

@@ -26,6 +26,18 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         protected override int HistoryDays { get { return 60; } }
 
+        protected override int DemoContracts(string masterName)
+        {
+            return 4;
+        }
+
+        protected override bool InStep { get { return _sent == Direction; } }
+
+        private int Direction
+        {
+            get { return Position.MarketPosition == MarketPosition.Flat ? 0 : Position.MarketPosition == MarketPosition.Long ? 1 : -1; }
+        }
+
         protected override void CloseAll()
         {
             if (Position.MarketPosition == MarketPosition.Long) ExitLong(LongEntry);
@@ -34,7 +46,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         protected override void OnRejected()
         {
-            _sent = Position.MarketPosition == MarketPosition.Flat ? 0 : Position.MarketPosition == MarketPosition.Long ? 1 : -1;
+            _sent = Direction;
         }
 
         protected override void CreateEngine()

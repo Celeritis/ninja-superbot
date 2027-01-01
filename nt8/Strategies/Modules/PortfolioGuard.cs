@@ -17,22 +17,30 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         public const double Capital = 250000;
         public const double PauseDrop = 0.18;
         public const double DiscardDrop = 0.23;
-        /// <summary>Un límite tiene que verse en dos lecturas separadas por este tiempo: evita actuar por un dato suelto.</summary>
+        /// <summary>
+        /// Separación mínima entre lecturas. Un máximo o un límite valen solo si dos lecturas seguidas los muestran: un precio
+        /// suelto equivocado no puede subir el máximo ni cerrar la cartera.
+        /// </summary>
         public static readonly TimeSpan Confirmation = TimeSpan.FromSeconds(50);
 
         private const string Header = "cartera-limite-v1";
         private readonly SortedDictionary<string, double> _initial = new SortedDictionary<string, double>(StringComparer.Ordinal);
-        private DateTime _breachUtc = DateTime.MinValue;
+        private DateTime _lastUtc = DateTime.MinValue;
 
         public PortfolioStatus Status { get; private set; }
         /// <summary>Resultado acumulado de todas las cuentas, en USD.</summary>
         public double Result { get; private set; }
         public double Peak { get; private set; }
-        public double Drop { get { return (Peak - Result) / Capital; } }
+        public double Drop { get { return Math.Max(0, Peak - Result) / Capital; } }
+        /// <summary>Hubo al menos una lectura válida.</summary>
+        public bool HasReading { get { return _initial.Count > 0; } }
         /// <summary>Último día (ET) con cierre anotado.</summary>
         public DateTime LastDaily { get; set; }
 
-        /// <summary>Lectura del valor de cada cuenta. Falta o es inválido un valor: no cambia nada y devuelve false.</summary>
+        /// <summary>
+        /// Lectura del valor de cada cuenta. Devuelve false, sin cambiar nada, si falta una cuenta o un valor no es mayor que
+        /// cero: quien llama no debe seguir operando mucho tiempo sin lecturas válidas.
+        /// </summary>
         public bool Update(DateTime utc, IDictionary<string, double> values)
         {
             if (values == null || values.Count == 0) return false;
@@ -41,26 +49,24 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             foreach (string known in _initial.Keys)
                 if (!values.ContainsKey(known)) return false;
 
+            if (utc >= _lastUtc && _lastUtc != DateTime.MinValue && utc - _lastUtc < Confirmation) return true;
+
             double result = 0;
             foreach (KeyValuePair<string, double> v in values)
             {
                 if (!_initial.ContainsKey(v.Key)) _initial[v.Key] = v.Value;
                 result += v.Value - _initial[v.Key];
             }
+            double previous = Result;
+            bool hasPrevious = _lastUtc != DateTime.MinValue && utc > _lastUtc; // tras un reinicio hace falta otra lectura
             Result = result;
-            Peak = Math.Max(Peak, result);
+            _lastUtc = utc;
+            if (!hasPrevious) return true;
 
-            if (Drop < PauseDrop)
-            {
-                _breachUtc = DateTime.MinValue;
-                return true;
-            }
-            if (_breachUtc == DateTime.MinValue || utc < _breachUtc) _breachUtc = utc;
-            else if (utc - _breachUtc >= Confirmation)
-            {
-                if (Drop >= DiscardDrop) Status = PortfolioStatus.Discarded;
-                else if (Status == PortfolioStatus.Active) Status = PortfolioStatus.Paused;
-            }
+            Peak = Math.Max(Peak, Math.Min(previous, result));
+            double drop = (Peak - Math.Max(previous, result)) / Capital;
+            if (drop >= DiscardDrop) Status = PortfolioStatus.Discarded;
+            else if (drop >= PauseDrop && Status == PortfolioStatus.Active) Status = PortfolioStatus.Paused;
             return true;
         }
 
@@ -120,7 +126,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 }
             }
             bool complete = end && seen.Contains("estado") && seen.Contains("resultado") && seen.Contains("maximo") && seen.Contains("ultimo_dia");
-            return complete && guard._initial.Count > 0 && guard.Peak >= guard.Result ? guard : null;
+            return complete && guard._initial.Count > 0 && guard.Peak >= 0 ? guard : null;
         }
     }
 
@@ -148,6 +154,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             var first = new DateTime(expiry.Year, expiry.Month, 1);
             DateTime thirdFriday = first.AddDays(((int)DayOfWeek.Friday - (int)first.DayOfWeek + 7) % 7 + 14);
             return thirdFriday.AddDays(-8);
+        }
+
+        /// <summary>Día (ET) en que este contrato pasa a ser el principal: el de salida del trimestre anterior.</summary>
+        public static DateTime StartDay(DateTime expiry, IEnumerable<KeyValuePair<DateTime, DateTime>> rolls)
+        {
+            return RollDay(new DateTime(expiry.Year, expiry.Month, 1).AddMonths(-3), rolls);
         }
 
         /// <summary>Se sale a las 16:00 ET de la víspera; la sesión que abre a las 18:00 ya es la del contrato nuevo.</summary>

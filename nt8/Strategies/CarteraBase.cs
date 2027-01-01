@@ -32,6 +32,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private string _folder;
         private string _halt;        // motivo por el que dejó de operar; cierra lo que quede abierto
         private DateTime _rollDay;
+        private string _claim;
+        private bool _closeAccount;
+        private int _outOfStep;
         private int _rejections;
         private int _mismatch;
         private DateTime _hour;
@@ -44,6 +47,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         /// <summary>Días de historia que necesita para llegar a la misma posición que con toda la historia.</summary>
         protected abstract int HistoryDays { get; }
+
+        /// <summary>Contratos del diseño para este instrumento; 0 si no se opera en demo.</summary>
+        protected abstract int DemoContracts(string masterName);
+
+        /// <summary>La posición es la que pidió el motor, o falta llenar una orden vigente.</summary>
+        protected abstract bool InStep { get; }
 
         /// <summary>Cancela la entrada pendiente y cierra la posición a mercado.</summary>
         protected abstract void CloseAll();
@@ -94,9 +103,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         {
             if (State == State.Configure)
             {
-                // Cuenta ajena: que NT8 no toque su posición.
-                if (Account == null || Account.Name != "Backtest" && !CarteraCuenta.IsAllowed(Account, Part))
-                    StartBehavior = StartBehavior.WaitUntilFlat;
+                // Solo la estrategia bien configurada y única de su cuenta puede mover la posición de la cuenta al arrancar.
+                bool backtest = Account != null && Account.Name == "Backtest";
+                bool sync = backtest || CarteraCuenta.IsAllowed(Account, Part) && ConfigurationError() == null && ClaimAccount();
+                StartBehavior = sync ? StartBehavior.ImmediatelySubmitSynchronizeAccount : StartBehavior.WaitUntilFlat;
             }
             else if (State == State.DataLoaded)
             {
@@ -108,7 +118,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 bool instrument = IsExpectedInstrument(Instrument.MasterInstrument.Name) &&
                                   Instrument.MasterInstrument.InstrumentType == InstrumentType.Future;
                 _halt = null;
-                _rejections = _mismatch = _hourBars = 0;
+                _rejections = _mismatch = _hourBars = _outOfStep = 0;
+                _closeAccount = false;
                 _hour = DateTime.MinValue;
                 _demo = CarteraCuenta.IsAllowed(Account, Part);
                 _playback = _demo && Account.Name == CarteraCuenta.Playback;
@@ -130,7 +141,14 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             else if (State == State.Terminated)
             {
                 SaveExecutions();
-                if (_demo && _enabled) Event("detenida");
+                if (_demo && _enabled)
+                {
+                    Event("detenida; estrategia " + Signed(Position) + "; cuenta " + Signed(PositionAccount));
+                    if (Signed(PositionAccount) != 0)
+                        Log(Name + " " + Instrument.FullName + ": detenida con posición abierta en la cuenta. Volver a activarla.", LogLevel.Alert);
+                }
+                CarteraCuenta.Release(_claim, this);
+                _claim = null;
             }
         }
 
@@ -148,21 +166,27 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// <summary>Condiciones para operar en demo. Si falta alguna no opera y NT8 deja la cuenta sin posición.</summary>
         private void StartDemo()
         {
-            string reason = null;
-            if (string.IsNullOrEmpty(CarpetaRegistro)) reason = "falta la carpeta de registro";
-            else
+            string reason = ConfigurationError();
+            if (reason == null && _claim == null) reason = "ya hay otra estrategia de esta parte activa en la misma cuenta e instrumento";
+            if (reason == null)
             {
-                _folder = CarteraCuenta.Folder(CarpetaRegistro, _playback);
                 DateTime now = _playback ? Bars.LastBarTime : Core.Globals.Now;
-                _rollDay = ContractRoll.RollDay(Instrument.Expiry, Instrument.MasterInstrument.RolloverCollection
-                    .Select(x => new KeyValuePair<DateTime, DateTime>(x.ContractMonth, x.Date)));
-                try { Directory.CreateDirectory(_folder); }
+                List<KeyValuePair<DateTime, DateTime>> rolls = Instrument.MasterInstrument.RolloverCollection
+                    .Select(x => new KeyValuePair<DateTime, DateTime>(x.ContractMonth, x.Date)).ToList();
+                _rollDay = ContractRoll.RollDay(Instrument.Expiry, rolls);
+                try
+                {
+                    _folder = CarteraCuenta.Folder(CarpetaRegistro, _playback);
+                    Directory.CreateDirectory(_folder);
+                }
                 catch (Exception ex) { reason = "no se pudo crear la carpeta de registro: " + ex.Message; }
+                if (reason == null && !ContractRoll.IsDue(SessionFilter.UtcToEt(ToUtc(now)), ContractRoll.StartDay(Instrument.Expiry, rolls)))
+                    reason = "este contrato todavía no es el principal; usar el anterior";
                 if (reason == null && (Bars.Count == 0 || Bars.GetTime(0) > now.AddDays(-HistoryDays)))
                     reason = "falta historia: necesita " + HistoryDays + " días";
                 if (reason == null && ContractRoll.IsDue(SessionFilter.UtcToEt(ToUtc(now)), _rollDay))
                     reason = "el contrato ya pasó su fecha de cambio; usar el siguiente";
-                if (reason == null) reason = CarteraCuenta.Check(_folder, _playback, ToUtc(now));
+                if (reason == null) reason = CarteraCuenta.Check(_folder, _playback, ToUtc(now), true);
             }
             if (reason == null) return;
             _enabled = false;
@@ -171,20 +195,67 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             Status(DateTime.UtcNow, reason);
         }
 
+        /// <summary>Lo que se puede comprobar antes de cargar velas.</summary>
+        private string ConfigurationError()
+        {
+            if (string.IsNullOrEmpty(CarpetaRegistro)) return "falta la carpeta de registro";
+            if (BarsPeriod.BarsPeriodType != BarsPeriodType.Minute || BarsPeriod.Value != 1) return "requiere velas de 1 minuto";
+            string master = Instrument.MasterInstrument.Name;
+            int contracts = IsExpectedInstrument(master) ? DemoContracts(master) : 0;
+            if (contracts == 0) return "instrumento o bolsa que no corresponde a esta parte";
+            if (Contratos != contracts) return "en " + master + " tienen que ser " + contracts + " contratos";
+            MergePolicy merge = Instrument.MasterInstrument.MergePolicy;
+            if (merge == MergePolicy.UseGlobalSettings || merge == MergePolicy.UseDefault) merge = Core.Globals.MarketDataOptions.GlobalMergePolicy;
+            return merge == MergePolicy.MergeBackAdjusted ? null : "la unión de contratos tiene que ser MergeBackAdjusted";
+        }
+
+        private bool ClaimAccount()
+        {
+            string key = Account.Name + "|" + Instrument.MasterInstrument.Name + (Account.Name == CarteraCuenta.Playback ? "|" + Name : string.Empty);
+            if (!CarteraCuenta.Claim(key, this, o => ((CarteraBase)o).State < State.Terminated)) return false;
+            _claim = key;
+            return true;
+        }
+
         private void OnLiveMinute(DateTime utc)
         {
+            // Reloj real en demo: la vela de un contrato poco operado puede cerrarse con minutos de atraso.
+            string reason = CarteraCuenta.Check(_folder, _playback, _playback ? utc : DateTime.UtcNow, false);
+            if (reason == null && ContractRoll.IsDue(SessionFilter.UtcToEt(utc), _rollDay))
+                reason = "cambio de contrato: activar la estrategia en el siguiente";
+            if (reason != null) Halt(reason);
+            CheckAccount();
             if (_halt == null)
             {
-                string reason = CarteraCuenta.Check(_folder, _playback, utc);
-                if (reason == null && ContractRoll.IsDue(SessionFilter.UtcToEt(utc), _rollDay))
-                    reason = "cambio de contrato: activar la estrategia en el siguiente";
-                if (reason != null) Halt(reason);
+                CheckOrders();
+                OnMinute(utc);
             }
-            if (_halt == null) OnMinute(utc);
-            else CloseAll(); // cada minuto, hasta quedar sin posición ni órdenes
-            CheckAccount();
+            else CloseEverything(); // cada minuto, hasta quedar sin posición ni órdenes
             CountMinute(utc);
             Status(utc, _halt);
+        }
+
+        private void CloseEverything()
+        {
+            if (!_closeAccount) CloseAll();
+            // La cuenta es simulada y exclusiva de la cartera: se cierra lo que haya en este instrumento.
+            else if (Signed(PositionAccount) != 0 || HasLiveOrders()) Account.Flatten(new[] { Instrument });
+        }
+
+        protected bool HasLiveOrders()
+        {
+            lock (Account.Orders)
+                return Account.Orders.Any(o => o.Instrument == Instrument && !Order.IsTerminalState(o.OrderState));
+        }
+
+        /// <summary>Una orden que se perdió sin rechazo se vuelve a pedir a los 2 minutos.</summary>
+        private void CheckOrders()
+        {
+            _outOfStep = InStep || HasLiveOrders() ? 0 : _outOfStep + 1;
+            if (_outOfStep < 2) return;
+            _outOfStep = 0;
+            Event("orden perdida: se vuelve a pedir");
+            OnRejected();
         }
 
         private void Halt(string reason)
@@ -195,14 +266,18 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             Event("deja de operar: " + reason);
         }
 
-        /// <summary>La cuenta tiene que tener lo mismo que la estrategia. Solo avisa: no corrige por su cuenta.</summary>
+        /// <summary>
+        /// La cuenta tiene que tener lo mismo que la estrategia. Tres minutos distintos: alguien operó a mano, otro programa cerró
+        /// la cuenta o falló la sincronización. Se cierra la cuenta y se deja de operar.
+        /// </summary>
         private void CheckAccount()
         {
             _mismatch = Signed(Position) == Signed(PositionAccount) ? 0 : _mismatch + 1;
-            if (_mismatch != 3) return;
+            if (_mismatch < 3 || _playback || _closeAccount) return; // en reproducción las partes comparten cuenta
+            _closeAccount = true;
             string text = "la cuenta tiene " + Signed(PositionAccount) + " y la estrategia " + Signed(Position);
-            Log(Name + " " + Instrument.FullName + ": " + text, LogLevel.Alert);
-            Event(text);
+            if (_halt == null) Halt(text);
+            else Event(text);
         }
 
         private static int Signed(Position position)
@@ -221,10 +296,12 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             if (orderState != OrderState.Rejected) return;
             _rejections++;
             Event("orden rechazada: " + order.Name + " " + error + " " + comment);
-            if (_rejections >= MaxRejections) Halt(MaxRejections + " órdenes rechazadas seguidas");
-            OnRejected();
             // Sin stop no se queda comprado. Las entradas de la parte 1 también son stop, pero de compra.
-            if (order.OrderType == OrderType.StopMarket && order.OrderAction == OrderAction.Sell) CloseAll();
+            bool protective = order.OrderType == OrderType.StopMarket && order.OrderAction == OrderAction.Sell;
+            if (protective) Halt("NT8 rechazó el stop de protección");
+            else if (_rejections >= MaxRejections) Halt(MaxRejections + " órdenes rechazadas seguidas");
+            OnRejected();
+            if (protective) CloseAll(); // si todavía no figura la posición, se repite cada minuto
         }
 
         private void CountMinute(DateTime utc)
@@ -252,7 +329,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 CarteraCuenta.WriteAtomic(FileFor("estado", ".txt"),
                     "contrato=" + Instrument.FullName + "\r\nvela=" + Iso(utc) + "\r\nescrito=" + Iso(DateTime.UtcNow) +
                     "\r\nopera=" + (reason == null ? "si" : "no") + "\r\nmotivo=" + reason +
-                    "\r\nestrategia=" + Signed(Position) + "\r\ncuenta=" + Signed(PositionAccount) +
+                    "\r\nestrategia=" + Signed(Position) + "\r\ncuenta=" + Signed(PositionAccount) + "\r\nprecio_cuenta=" + PositionAccount.AveragePrice.ToString("R", CultureInfo.InvariantCulture) +
+                    "\r\ncontratos=" + Contratos.ToString(CultureInfo.InvariantCulture) +
                     "\r\ncambio_de_contrato=" + _rollDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "\r\n");
             }
             catch (Exception ex)
