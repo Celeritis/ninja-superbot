@@ -23,6 +23,7 @@ PERMITIDAS = frozenset(
         (Menu.HERRAMIENTAS, "SuperBot historial: 1 - prueba"),
         (Menu.HERRAMIENTAS, "SuperBot historial: 2 - velas de 1 minuto"),
         (Menu.NUEVA, "Analizador de Estrategia"),
+        (Menu.NUEVA, "Editor de NinjaScript"),
     }
 )
 _CELDA_ACTIVADO = re.compile(r"^RecordRow\d+_Activado$")
@@ -35,9 +36,9 @@ class ErrorGui(Exception):
 class Gui(Protocol):
     def estrategias_activas(self) -> list[bool]: ...
 
-    def elegir(self, menu: Menu, texto: str) -> None: ...
+    def elegir(self, menu: Menu, texto: str, raton: bool = False) -> None: ...
 
-    def desconectar(self, conexion: str) -> str: ...
+    def desconectar(self, conexion: str, raton: bool = False) -> str: ...
 
     def compilar(self) -> None: ...
 
@@ -122,18 +123,17 @@ class GuiUia:
         if self._solo_lectura:
             raise ErrorGui(f"{motivo} (modo revisión: no se toca la pantalla)")
 
-    def elegir(self, menu: Menu, texto: str) -> None:
+    def elegir(self, menu: Menu, texto: str, raton: bool = False) -> None:
         self._exigir_escritura("no se pulsa ninguna entrada de menú")
         if (menu, texto) not in PERMITIDAS:
             raise ErrorGui(f"entrada de menú no permitida: {texto}")
-        padre = self._uno(self._centro(), automation_id=menu.value, control_type="MenuItem")
-        padre.expand()
+        padre = self._abrir_menu(menu, raton)
         try:
-            self._reintentar(lambda: self._entrada(padre, texto)).invoke()
+            self._pulsar(self._reintentar(lambda: self._entrada(padre, texto)), raton)
         finally:
             self._cerrar(padre)
 
-    def desconectar(self, conexion: str) -> str:
+    def desconectar(self, conexion: str, raton: bool = False) -> str:
         """Según la versión, se pulsa la conexión o su submenú «Desconectar»: se mira cuál hay.
 
         El 01/01/2027 Invoke sobre la conexión no dio error ni tuvo efecto. Devuelve lo que vio, para
@@ -142,8 +142,7 @@ class GuiUia:
         self._exigir_escritura("no se desconecta")
         if (Menu.CONEXIONES, conexion) not in PERMITIDAS:
             raise ErrorGui(f"conexión no permitida: {conexion}")
-        padre = self._uno(self._centro(), automation_id=Menu.CONEXIONES.value, control_type="MenuItem")
-        padre.expand()
+        padre = self._abrir_menu(Menu.CONEXIONES, raton)
         try:
             entrada = self._reintentar(lambda: self._entrada(padre, conexion))
             hijas = [d.element_info.name for d in entrada.descendants()]
@@ -152,10 +151,50 @@ class GuiUia:
             if submenu:
                 entrada.expand()
                 entrada = self._reintentar(lambda: self._entrada(entrada, "Desconectar"))
-            entrada.invoke()
+            self._pulsar(entrada, raton)
             return visto
         finally:
             self._cerrar(padre)
+
+    def _abrir_menu(self, menu: Menu, raton: bool) -> Any:
+        centro = self._centro()
+        if centro.is_minimized():
+            centro.restore()
+        if raton:
+            centro.set_focus()
+        padre = self._uno(centro, automation_id=menu.value, control_type="MenuItem")
+        padre.expand()
+        return padre
+
+    @staticmethod
+    def _pulsar(entrada: Any, raton: bool) -> None:
+        """Con ratón, pulsa solo si lo que hay bajo el puntero es esa entrada o algo que contiene."""
+        if not raton:
+            entrada.invoke()
+            return
+        from pywinauto.uia_element_info import UIAElementInfo
+
+        nombre = entrada.element_info.name
+        if not entrada.is_enabled():
+            raise ErrorGui(f"la entrada «{nombre}» está deshabilitada")
+        time.sleep(0.5)  # el menú termina de desplegarse
+        zona = entrada.rectangle()
+        if zona.width() <= 0 or zona.height() <= 0:
+            raise ErrorGui(f"la entrada «{nombre}» no está a la vista")
+        centro = zona.mid_point()
+        buscada = entrada.element_info.runtime_id
+        if not buscada:
+            raise ErrorGui(f"no se pudo identificar la entrada «{nombre}»")
+        debajo: Any = UIAElementInfo.from_point(centro.x, centro.y)
+        for _ in range(6):
+            if debajo is None or debajo.runtime_id == buscada:
+                break
+            debajo = debajo.parent
+        else:
+            debajo = None
+        if debajo is None:
+            raise ErrorGui(f"otra cosa tapa la entrada «{nombre}»; no se pulsa")
+        entrada.click_input()
 
     @staticmethod
     def _tiene_submenu(entrada: Any) -> bool:
@@ -199,6 +238,10 @@ class GuiUia:
 
     def compilar(self) -> None:
         self._exigir_escritura("no se compila")
+        if not any(w.element_info.automation_id == "NinjaScriptEditorWindow" for w in self._app.windows()):
+            self.elegir(Menu.NUEVA, "Editor de NinjaScript")
+            self._reintentar(lambda: self._ventana("NinjaScriptEditorWindow"), 30.0)
+            time.sleep(3.0)
         editor = self._ventana("NinjaScriptEditorWindow")
         if editor.is_minimized():
             editor.restore()

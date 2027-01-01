@@ -6,11 +6,13 @@ from pathlib import Path
 
 from .corridas import CARPETA_REGISTRO, CORRIDAS, Corrida, diferencias, registros
 from .nt_control import Gui, Menu
-from .nt_log import RegistroAnalizador, RegistroDescarga, RegistroNt
+from .nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from .tareas import Backtest, Compilar, Conectar, Conexion, Desconectar, Historial, Pedido, Plan, Tarea
 
 ESPERA_CONEXION_S = 60.0
 ESPERA_INICIO_S = 15.0
+ESPERA_REACCION_S = 15.0
+LIMITE_BACKTEST_S = 3600.0
 ESPERA_COMPILAR_S = 180.0
 SILENCIO_DESCARGA_S = 600.0
 ESPERA_ARRANQUE_BACKTEST_S = 120.0
@@ -23,6 +25,10 @@ _PEDIDOS = {
 
 class Detenido(Exception):
     """El RPA no puede seguir sin riesgo. El mensaje es para René."""
+
+
+class Corte(Detenido):
+    """Falta una condición de seguridad: no se sigue ni siquiera en un plan de prueba."""
 
 
 class Ejecutor:
@@ -50,23 +56,35 @@ class Ejecutor:
         self._ahora = ahora
         self._dormir = dormir
 
-    def correr(self, plan: Plan) -> None:
+    def correr(self, plan: Plan) -> int:
+        """Devuelve cuántas tareas fallaron; sin `seguir`, la primera corta el plan."""
+        fallos = 0
         for numero, tarea in enumerate(plan.tareas, 1):
-            self._anotar(f"{numero}/{len(plan.tareas)} {tarea.tipo}: empieza")
-            self._anotar(f"{numero}/{len(plan.tareas)} {tarea.tipo}: {self._una(tarea)}")
+            rotulo = f"{numero}/{len(plan.tareas)} {tarea.tipo}"
+            self._anotar(f"{rotulo}: empieza")
+            try:
+                self._anotar(f"{rotulo}: BIEN, {self._una(tarea)}")
+            except (Corte, RegistroIlegible):
+                raise
+            except Exception as e:  # noqa: BLE001 - la pantalla también falla con errores COM
+                if not plan.seguir:
+                    raise
+                fallos += 1
+                self._anotar(f"{rotulo}: FALLÓ, {type(e).__name__}: {e}")
         self.comprobar()
+        return fallos
 
     def comprobar(self) -> None:
         """Ninguna estrategia activa y ninguna conexión fuera de Simulación y Reproducción."""
         self.comprobar_conexiones()
         if any(self._gui.estrategias_activas()):
-            raise Detenido("hay una estrategia activada en el Centro de Control")
+            raise Corte("hay una estrategia activada en el Centro de Control")
 
     def comprobar_conexiones(self) -> None:
         permitidas = {c.value for c in Conexion}
         for nombre, evento in self._registro.ultimo_por_conexion().items():
             if nombre not in permitidas and not evento.desconectada:
-                raise Detenido(f"hay una conexión que no es de prueba: {nombre}")
+                raise Corte(f"hay una conexión que no es de prueba: {nombre}")
 
     def _una(self, tarea: Tarea) -> str:
         match tarea:
@@ -96,6 +114,23 @@ class Ejecutor:
                 raise Detenido(f"pasaron {limite_s:.0f} s sin {que}")
             self._dormir(1.0)
 
+    def _pulsar_hasta(self, pulsar: Callable[[bool], None], reacciono: Callable[[], bool]) -> None:
+        """Invoke y, solo si NinjaTrader no dejó ningún rastro, un clic de ratón.
+
+        El mismo clic conecta y desconecta: no se pulsa de nuevo si hubo alguna reacción.
+        """
+        pulsar(False)
+        fin = self._ahora() + ESPERA_REACCION_S
+        while self._ahora() < fin:
+            if reacciono():
+                return
+            self._dormir(1.0)
+        self.comprobar()
+        if reacciono():
+            return
+        self._anotar("NinjaTrader no reaccionó; se repite con el ratón")
+        pulsar(True)
+
     def _sin_descarga(self) -> None:
         if self._descarga.en_curso(self._ahora(), SILENCIO_DESCARGA_S):
             raise Detenido("hay una descarga en curso")
@@ -109,12 +144,15 @@ class Ejecutor:
             if self._abierta(c):
                 raise Detenido(f"{c.value} está abierta; hay que desconectarla antes")
         previos = len(self._registro.eventos())
-        self._gui.elegir(Menu.CONEXIONES, conexion.value)
+        self._pulsar_hasta(
+            lambda raton: self._gui.elegir(Menu.CONEXIONES, conexion.value, raton),
+            lambda: len(self._registro.eventos()) > previos,
+        )
 
         def conecto() -> bool:
             for e in self._registro.eventos()[previos:]:
                 if e.conexion == conexion.value and e.fallo_acceso:
-                    raise Detenido(
+                    raise Corte(
                         "fallo de acceso: cerrá NinjaTrader, abrilo, iniciá sesión y volvé a lanzar el RPA"
                     )
             return self._lista(conexion)
@@ -128,10 +166,13 @@ class Ejecutor:
         if not self._abierta(conexion):
             return "ya estaba desconectada"
         self._sin_descarga()
-        self._anotar(f"entrada del menú: {self._gui.desconectar(conexion.value)}")
-        self._esperar(
-            lambda: not self._abierta(conexion), ESPERA_CONEXION_S, f"desconectar {conexion.value}"
+        self._sin_backtest(LIMITE_BACKTEST_S)
+        previos = len(self._registro.eventos())
+        self._pulsar_hasta(
+            lambda raton: self._anotar(f"entrada del menú: {self._gui.desconectar(conexion.value, raton)}"),
+            lambda: len(self._registro.eventos()) > previos,
         )
+        self._esperar(lambda: not self._abierta(conexion), ESPERA_CONEXION_S, f"desconectar {conexion.value}")
         return "desconectada"
 
     def _historial(self, pedido: Pedido) -> str:
@@ -141,7 +182,10 @@ class Ejecutor:
         self._sin_descarga()
         texto, archivo, limite = _PEDIDOS[pedido]
         posicion = self._descarga.cantidad()
-        self._gui.elegir(Menu.HERRAMIENTAS, texto)
+        self._pulsar_hasta(
+            lambda raton: self._gui.elegir(Menu.HERRAMIENTAS, texto, raton),
+            lambda: self._descarga.cantidad() > posicion,
+        )
 
         def arranco() -> bool:
             estado = self._descarga.desde(posicion, archivo)
@@ -165,6 +209,7 @@ class Ejecutor:
     def _compilar(self) -> str:
         self.comprobar()
         self._sin_descarga()
+        self._sin_backtest(LIMITE_BACKTEST_S)
         antes = previo = self._dll.stat().st_mtime_ns
         self._gui.compilar()
 

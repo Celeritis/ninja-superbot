@@ -109,9 +109,9 @@ def main() -> int:
             return _revisar(gui, ejecutor, plan, anotar)
         ejecutor.comprobar()
         anotar("comprobación inicial correcta: ninguna estrategia activada")
-        ejecutor.correr(plan)
-        anotar("TERMINADO")
-        return 0
+        fallos = ejecutor.correr(plan)
+        anotar(f"TERMINADO: {len(plan.tareas) - fallos} de {len(plan.tareas)} tareas bien")
+        return 1 if fallos else 0
     except (Detenido, ErrorGui, RegistroIlegible) as e:
         anotar(f"DETENIDO: {e}")
     except KeyboardInterrupt:

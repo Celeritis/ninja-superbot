@@ -16,7 +16,7 @@ from superbot_rpa.corridas import (
     Corrida,
     diferencias,
 )
-from superbot_rpa.ejecutor import Detenido, Ejecutor
+from superbot_rpa.ejecutor import Corte, Detenido, Ejecutor
 from superbot_rpa.nt_control import PERMITIDAS, Menu
 from superbot_rpa.nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from superbot_rpa.tareas import Plan, leer_plan
@@ -73,13 +73,13 @@ class Mundo:
     def estrategias_activas(self) -> list[bool]:
         return self.activas
 
-    def elegir(self, menu: Menu, texto: str) -> None:
+    def elegir(self, menu: Menu, texto: str, raton: bool = False) -> None:
         assert (menu, texto) in PERMITIDAS
-        self.clics.append(texto)
-        self.al_clic(texto)
+        self.clics.append(f"{texto} (ratón)" if raton else texto)
+        self.al_clic(self.clics[-1])
 
-    def desconectar(self, conexion: str) -> str:
-        self.elegir(Menu.CONEXIONES, conexion)
+    def desconectar(self, conexion: str, raton: bool = False) -> str:
+        self.elegir(Menu.CONEXIONES, conexion, raton)
         return "submenú=False"
 
     def compilar(self) -> None:
@@ -163,7 +163,63 @@ def test_fallo_de_acceso_no_reintenta(m: Mundo) -> None:
 def test_sin_respuesta_se_detiene(m: Mundo) -> None:
     with pytest.raises(Detenido, match="60 s"):
         m.correr(CONECTAR)
-    assert len(m.clics) == 1
+    assert m.clics == ["Simulación", "Simulación (ratón)"]
+
+
+def test_el_raton_entra_solo_si_no_hubo_reaccion(m: Mundo) -> None:
+    m.conexion("Simulación", "Connected")
+    m.al_clic = lambda t: m.conexion("Simulación", "Disconnected") if "ratón" in t else None
+    m.correr(DESCONECTAR)
+    assert m.clics == ["Simulación", "Simulación (ratón)"]
+
+
+def test_reaccion_lenta_no_se_pulsa_dos_veces(m: Mundo) -> None:
+    m.conexion("Simulación", "Connected")
+    m.al_clic = lambda _: m.conexion("Simulación", "Disconnecting")
+    with pytest.raises(Detenido, match="60 s"):
+        m.correr(DESCONECTAR)
+    assert m.clics == ["Simulación"]
+
+
+def test_no_repite_el_clic_si_se_activo_una_estrategia(m: Mundo) -> None:
+    m.conexion("Simulación", "Connected")
+    m.al_clic = lambda _: m.activas.append(True)
+    with pytest.raises(Corte):
+        m.correr(DESCONECTAR)
+    assert m.clics == ["Simulación"]
+
+
+def _seguir(m: Mundo, *tareas: dict[str, str]) -> int:
+    return m.ejecutor.correr(Plan.model_validate({"nombre": "t", "seguir": True, "tareas": tareas}))
+
+
+def test_plan_de_prueba_sigue_tras_un_fallo(m: Mundo) -> None:
+    m.conexion("Simulación", "Connected")
+    m.al_clic = lambda t: m.bajar("INICIO pedido_prueba.txt | 1 tramos", "FIN") if "historial" in t else None
+    assert _seguir(m, {"tipo": "compilar"}, HISTORIAL) == 1
+    assert any("compilar: FALLÓ" in n for n in m.notas)
+    assert "historial: BIEN" in m.notas[-1]
+
+
+def test_plan_de_prueba_corta_si_falta_seguridad(m: Mundo) -> None:
+    m.al_clic = lambda _: m.activas.append(True)
+    with pytest.raises(Corte):
+        _seguir(m, {"tipo": "compilar"}, CONECTAR, CONECTAR)
+    assert m.clics == ["F5"]
+
+
+def test_la_cartera_nunca_sigue_tras_un_fallo() -> None:
+    with pytest.raises(ValidationError, match="primer desvío"):
+        Plan.model_validate({"nombre": "t", "seguir": True, "tareas": [C1]})
+
+
+@pytest.mark.parametrize("tarea", [DESCONECTAR, {"tipo": "compilar"}])
+def test_no_interrumpe_un_backtest(m: Mundo, tarea: dict[str, str]) -> None:
+    m.conexion("Simulación", "Connected")
+    (m.corridas / "@@@X_0.cs").write_text("")
+    with pytest.raises(Detenido, match="ya hay un backtest"):
+        m.correr(tarea)
+    assert m.clics == []
 
 
 def test_eventos_anteriores_al_arranque_no_cuentan(m: Mundo) -> None:
