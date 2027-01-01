@@ -49,3 +49,9 @@ Thumbs.db
 
 # Go (core)
 core/bin/
+
+# Respaldos (scripts/backup)
+/work/
+*.7z
+*.7z.parcial
+*.dump

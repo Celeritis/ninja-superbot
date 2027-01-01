@@ -28,3 +28,5 @@ Copia cifrada de la instalación completa, sin cerrar NinjaTrader. Requiere Wind
 4. PostgreSQL, si hace falta: crear la base `superbot` vacía y los roles, `pg_restore -h 127.0.0.1 -U postgres -d superbot superbot.dump` y después `migrate ... force <n>`, con `<n>` la última migración aplicada. El volcado no trae `schema_migrations`, porque el usuario `ingest` no puede leerla.
 
 Para volver atrás: cerrar NinjaTrader y devolver el contenido de `work\backup-nt8\previo_*`.
+
+La carpeta de ensayo y `previo_*` contienen tokens en claro: borrarlas al terminar de verificar.

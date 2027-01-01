@@ -27,6 +27,10 @@ param(
 . (Join-Path $PSScriptRoot 'Comun.ps1')
 
 if ($ConfigurarClave) {
+  if ($null -ne [SuperBot.Credencial]::Leer($CredencialClave)) {
+    Write-Warning 'Ya hay una clave. Los respaldos hechos con ella solo se abren si la tenés anotada.'
+    if ((Read-Host 'Escribí REEMPLAZAR para cambiarla') -cne 'REEMPLAZAR') { Write-Host 'Sin cambios.'; return }
+  }
   $a = ConvertFrom-Segura (Read-Host 'Clave del respaldo (16 caracteres o más)' -AsSecureString)
   $b = ConvertFrom-Segura (Read-Host 'Repetila' -AsSecureString)
   if ($a -cne $b) { throw 'Las claves no coinciden. No se guardó nada.' }
@@ -44,6 +48,10 @@ if (-not $yo.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
   throw 'Hace falta una consola de administrador para crear la instantánea de volumen.'
 }
 if (-not $NT8) { $NT8 = Get-CarpetaNT8 }
+$NT8 = Resolve-Absoluta $NT8
+$Proyecto = Resolve-Absoluta $Proyecto
+$SuperBot = Resolve-Absoluta $SuperBot
+$Destinos = @($Destinos | ForEach-Object { Resolve-Absoluta $_ })
 if (-not (Test-Path -LiteralPath (Join-Path $NT8 'db\NinjaTrader.sqlite'))) { throw "No parece la carpeta de NinjaTrader 8: $NT8" }
 $exe7z = Resolve-7Zip $Ruta7z
 $textoClave = Get-Clave $Clave
@@ -73,10 +81,14 @@ $nombre = "nt8_$(Get-Date -Format 'yyyyMMdd_HHmmss')"
 $trabajo = Join-Path $Proyecto "work\backup-nt8\tmp_$nombre"
 $datos = Join-Path $trabajo 'datos'
 $enlace = Join-Path $trabajo 'instantanea'
-$sombra = $null
+$sombraId = $null
+Get-ChildItem -Path (Join-Path $Proyecto 'work\backup-nt8') -Directory -ErrorAction SilentlyContinue |
+  Where-Object { $_.Name -like 'tmp_*' -or $_.Name -like 'extraido_*' } |
+  ForEach-Object { Write-Warning "Quedó de una corrida interrumpida, con tokens en claro. Revisala y borrala: $($_.FullName)" }
 $reloj = [Diagnostics.Stopwatch]::StartNew()
-New-Item -ItemType Directory -Path $datos -Force | Out-Null
+New-CarpetaPrivada $trabajo
 try {
+  New-Item -ItemType Directory -Path $datos | Out-Null
   if (-not $SinPostgres) {
     $b = [SuperBot.Credencial]::Leer('superbot/postgres')
     if ($null -eq $b) { throw 'Falta la credencial superbot/postgres. Usá -SinPostgres para omitir la base.' }
@@ -91,7 +103,8 @@ try {
 
   $r = Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{ Volume = $volumen; Context = 'ClientAccessible' }
   if ($r.ReturnValue -ne 0) { throw "No se pudo crear la instantánea (código $($r.ReturnValue))." }
-  $sombra = Get-CimInstance Win32_ShadowCopy -Filter "ID='$($r.ShadowID)'"
+  $sombraId = $r.ShadowID
+  $sombra = Get-CimInstance Win32_ShadowCopy -Filter "ID='$sombraId'"
   cmd.exe /c mklink /d "$enlace" "$($sombra.DeviceObject)\" | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'No se pudo montar la instantánea.' }
   foreach ($c in $componentes) {
@@ -144,8 +157,12 @@ try {
   Write-Host ("{0} archivos, {1:N0} MB, cifrado {2:N0} MB, {3:N0} s" -f $filas.Count,
     (($filas | Measure-Object bytes -Sum).Sum / 1MB), ((Get-Item -LiteralPath $archivo).Length / 1MB), $reloj.Elapsed.TotalSeconds)
 } finally {
-  # Primero el enlace: un borrado recursivo no debe entrar en la instantánea.
-  if (Test-Path -LiteralPath $enlace) { [IO.Directory]::Delete($enlace) }
-  if ($sombra) { Remove-CimInstance -InputObject $sombra }
-  if (Test-Path -LiteralPath $trabajo) { Remove-Item -LiteralPath $trabajo -Recurse -Force }
+  # Cada paso se intenta aunque falle el anterior. Primero el enlace: un borrado
+  # recursivo no debe entrar en la instantánea.
+  $fallas = @()
+  try { if (Test-Path -LiteralPath $enlace) { [IO.Directory]::Delete($enlace) } } catch { $fallas += "enlace: $_" }
+  try { if ($sombraId) { Get-CimInstance Win32_ShadowCopy -Filter "ID='$sombraId'" | Remove-CimInstance } } catch { $fallas += "instantánea ${sombraId}: $_" }
+  try { if (Test-Path -LiteralPath $datos) { Remove-Item -LiteralPath $datos -Recurse -Force } } catch { $fallas += "datos en claro: $_" }
+  try { if ((Test-Path -LiteralPath $trabajo) -and -not (Test-Path -LiteralPath $enlace)) { Remove-Item -LiteralPath $trabajo -Recurse -Force } } catch { $fallas += "temporales: $_" }
+  foreach ($f in $fallas) { Write-Warning "Limpieza incompleta en ${trabajo}: $f" }
 }

@@ -152,6 +152,22 @@ function Compare-Manifiesto([string]$Datos, [string]$Manifiesto) {
   foreach ($r in $esperado.Keys) { "falta: $r" }
 }
 
+# 7-Zip no conoce la ubicación actual de PowerShell: las rutas se pasan siempre absolutas.
+function Resolve-Absoluta([string]$Ruta) {
+  $r = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Ruta).TrimEnd('\')
+  if ($r -match '^[A-Za-z]:$') { throw "No puede ser la raíz de una unidad: $Ruta" }
+  $r
+}
+
+# Lo que se extrae trae tokens en claro: solo el usuario actual, SYSTEM y Administradores.
+function New-CarpetaPrivada([string]$Ruta, [switch]$PuedeExistir) {
+  if ((Test-Path -LiteralPath $Ruta) -and -not $PuedeExistir) { throw "Ya existe: $Ruta" }
+  New-Item -ItemType Directory -Path $Ruta -Force | Out-Null
+  $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  & icacls.exe $Ruta /inheritance:r /grant:r "*${sid}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "No se pudo restringir el acceso a $Ruta" }
+}
+
 function Get-VersionNT8 {
   $exe = Join-Path $env:ProgramFiles 'NinjaTrader 8\bin\NinjaTrader.exe'
   if (Test-Path -LiteralPath $exe) { (Get-Item -LiteralPath $exe).VersionInfo.FileVersion }
