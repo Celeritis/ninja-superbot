@@ -34,6 +34,8 @@ class Gui(Protocol):
 
     def elegir(self, menu: Menu, texto: str) -> None: ...
 
+    def desconectar(self, conexion: str) -> None: ...
+
     def compilar(self) -> None: ...
 
     def captura(self, destino: Path) -> None: ...
@@ -110,11 +112,41 @@ class GuiUia:
         try:
             self._reintentar(lambda: self._entrada(padre, texto)).invoke()
         finally:
-            try:
-                if padre.is_expanded():
-                    padre.collapse()
-            except Exception as e:  # noqa: BLE001 - cerrar el menú es accesorio; no debe tapar el error real
-                print(f"aviso: no se pudo cerrar el menú ({type(e).__name__})")
+            self._cerrar(padre)
+
+    def desconectar(self, conexion: str) -> None:
+        """Según la versión, se pulsa la conexión o su submenú «Desconectar»: se mira cuál hay."""
+        self._exigir_escritura("no se desconecta")
+        if (Menu.CONEXIONES, conexion) not in PERMITIDAS:
+            raise ErrorGui(f"conexión no permitida: {conexion}")
+        padre = self._uno(self._centro(), automation_id=Menu.CONEXIONES.value, control_type="MenuItem")
+        padre.expand()
+        try:
+            entrada = self._reintentar(lambda: self._entrada(padre, conexion))
+            if self._tiene_submenu(entrada):
+                entrada.expand()
+                entrada = self._reintentar(lambda: self._entrada(entrada, "Desconectar"))
+            entrada.invoke()
+        finally:
+            self._cerrar(padre)
+
+    @staticmethod
+    def _tiene_submenu(entrada: Any) -> bool:
+        from pywinauto.uia_defines import NoPatternInterfaceError
+
+        try:
+            # 3 = LeafNode: no se despliega.
+            return int(entrada.get_expand_state()) != 3
+        except NoPatternInterfaceError:
+            return False
+
+    @staticmethod
+    def _cerrar(padre: Any) -> None:
+        try:
+            if padre.is_expanded():
+                padre.collapse()
+        except Exception as e:  # noqa: BLE001 - cerrar el menú es accesorio; no debe tapar el error real
+            print(f"aviso: no se pudo cerrar el menú ({type(e).__name__})")
 
     def _entrada(self, padre: Any, texto: str) -> Any:
         """Los submenús WPF pueden colgar del menú o de una ventana emergente del mismo proceso."""

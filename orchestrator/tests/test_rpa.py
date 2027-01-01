@@ -59,6 +59,9 @@ class Mundo:
         self.clics.append(texto)
         self.al_clic(texto)
 
+    def desconectar(self, conexion: str) -> None:
+        self.elegir(Menu.CONEXIONES, conexion)
+
     def compilar(self) -> None:
         self.clics.append("F5")
         self.al_clic("F5")
