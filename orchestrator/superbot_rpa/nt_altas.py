@@ -15,6 +15,8 @@ _CAMPO = "AccountWrapperPropertyGridEditor"
 _CELDA = re.compile(r"^RecordRow(\d+)_")
 # CarteraRuidoDia da vuelta la posición con 8 contratos; SimCartera3 llega a 13.
 _MINIMO_TAMANO = 20
+# Único aviso que se acepta. Medido el 01/01/2027, sin tildes.
+_AVISO_RECONECTAR = "Desconexion y reconexion es necesario para que el cambio tome efecto."
 _SIN_RIESGO = re.compile(r"^(|<?(Ning[uú]n[oa]?|None)>?)$", re.I)
 _DOLAR = re.compile(r"d[oó]lar|dollar|USD", re.I)
 _OTRO_DOLAR = re.compile(r"canad|austral|hong|singap|zeland|zealand|taiw|\b(AUD|CAD|NZD|HKD|SGD|TWD)\b", re.I)
@@ -145,16 +147,41 @@ class GuiAltas(GuiUia):
             self._cancelar(dialogo)
             raise
         ventana = int(dialogo.handle)
+        antes = set(self.ventanas())
         try:
             aceptar.invoke()
             fin = time.monotonic() + 10.0
             while ventana in self.ventanas() and time.monotonic() < fin:
                 time.sleep(0.5)
             cerrada = ventana not in self.ventanas()
+            if cerrada:
+                self._aceptar_aviso(antes)
+        except CambioInesperado:
+            raise
         except Exception as e:  # noqa: BLE001 - pudo crearse igual: no se da por no hecha
             raise CambioInesperado(f"no se sabe si se creó {nombre}: {type(e).__name__}") from e
         if not cerrada:
             raise CambioInesperado("la ventana de la cuenta no se cerró al aceptar")
+
+    def _aceptar_aviso(self, antes: set[int]) -> None:
+        """Tras crear una cuenta, NinjaTrader avisa que hay que reconectar. Otro texto no se toca."""
+        from pywinauto.controls.uiawrapper import UIAWrapper
+        from pywinauto.uia_element_info import UIAElementInfo
+
+        fin = time.monotonic() + 5.0
+        while not (nuevas := [h for h in self.ventanas() if h not in antes]):
+            if time.monotonic() >= fin:
+                return
+            time.sleep(0.3)
+        aviso = UIAWrapper(UIAElementInfo(nuevas[0]))
+        if len(nuevas) != 1 or aviso.element_info.automation_id != "NTMessageBox":
+            return
+        time.sleep(0.5)
+        texto = (self._uno(aviso, automation_id="txtScrollBar").element_info.name or "").strip()
+        if texto != _AVISO_RECONECTAR:
+            raise CambioInesperado(f"NinjaTrader avisó: {texto}")
+        self._uno(aviso, automation_id="NTMessageBoxOKButton", control_type="Button").invoke()
+        time.sleep(1.0)
 
     def _riesgo(self, combo: Any) -> str:
         """Vacío solo si no hay nada elegido ni texto a la vista."""
