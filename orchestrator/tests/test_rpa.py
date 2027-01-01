@@ -474,7 +474,8 @@ def test_ventana_inesperada_se_informa(m: Mundo) -> None:
 
 
 def test_configuracion_de_las_seis_corridas() -> None:
-    tabla = [(c.estrategia, c.simbolo, c.contratos, c.bolsa) for k, c in CORRIDAS.items() if c.es_cartera]
+    cartera = [CORRIDAS[Corrida(str(n))] for n in range(1, 7)]
+    tabla = [(c.estrategia, c.simbolo, c.contratos, c.bolsa) for c in cartera]
     assert tabla == [
         ("CarteraRuptura", "MNQ", 7, None),
         ("CarteraRuidoDia", "MNQ", 4, None),
@@ -489,3 +490,19 @@ def test_instrumento_de_otro_vencimiento_no_sirve(m: Mundo) -> None:
     _registro(m, instrumento="MNQ MAR26")
     archivo = next(m.dll.parent.glob("Cartera*.csv"))
     assert diferencias(archivo, CORRIDAS[Corrida.C1]) == ["instrumento=MNQ MAR26"]
+
+
+def test_la_repeticion_demo_solo_cambia_la_carpeta() -> None:
+    for n in range(1, 7):
+        original, demo = CORRIDAS[Corrida(str(n))], CORRIDAS[Corrida(f"demo-{n}")]
+        assert demo.carpeta == original.carpeta + "-demo"
+        distintos = {(a, b) for a, b in zip(original.ajustes, demo.ajustes, strict=True) if a != b}
+        assert [b.valor for _, b in distintos] == [demo.carpeta]
+
+
+def test_la_marca_original_no_bloquea_la_repeticion(m: Mundo) -> None:
+    m.arranca = m.termina = False
+    for corrida in ("1", "demo-1"):
+        with pytest.raises(Detenido, match="ver arrancar"):
+            m.correr({"tipo": "backtest", "corrida": corrida})
+    assert m.clics.count("Ejecute") == 2

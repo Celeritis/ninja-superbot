@@ -4,7 +4,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from .corridas import CARPETA_REGISTRO, CORRIDAS, Corrida, diferencias, registros
+from .corridas import CORRIDAS, Corrida, diferencias, registros
 from .nt_control import Gui, Menu, Reaccion
 from .nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from .tareas import Backtest, Compilar, Conectar, Conexion, Desconectar, Historial, Pedido, Plan, Tarea
@@ -47,7 +47,7 @@ class Ejecutor:
         anotar: Callable[[str], None],
         ahora: Callable[[], float] = time.time,
         dormir: Callable[[float], None] = time.sleep,
-        carpeta_registro: Path = Path(CARPETA_REGISTRO),
+        carpeta_registro: Path | None = None,
         marcas: Path = Path(r"C:\NiSuperbotRPA\work\rpa-nt8\marcas"),
     ) -> None:
         self._marcas = marcas
@@ -247,14 +247,15 @@ class Ejecutor:
 
     def _backtest(self, corrida: Corrida) -> str:
         config = CORRIDAS[corrida]
+        carpeta = self._carpeta or Path(config.carpeta)
         self.comprobar()
         self._sin_backtest(config.limite_s)
         self._sin_descarga()
         if config.es_cartera:
             # Cada corrida se hace una sola vez: repetirla invalidaría la prueba.
-            if not self._carpeta.is_dir():
-                raise Detenido(f"no existe la carpeta {self._carpeta}")
-            if registros(self._carpeta, config):
+            if not carpeta.is_dir():
+                raise Detenido(f"no existe la carpeta {carpeta}")
+            if registros(carpeta, config):
                 raise Detenido(f"la corrida {corrida} ya tiene registro; no se repite")
             if self._marca(corrida).exists():
                 raise Detenido(f"la corrida {corrida} ya se intentó; no se repite sin revisarla")
@@ -295,11 +296,11 @@ class Ejecutor:
         if not config.es_cartera:
             return "terminado, NinjaTrader guardó su registro"
         self._esperar(
-            lambda: bool(registros(self._carpeta, config)),
+            lambda: bool(registros(carpeta, config)),
             ESPERA_REGISTRO_S,
             "que aparezca el registro; la corrida terminó, no la repitas",
         )
-        archivos = registros(self._carpeta, config)
+        archivos = registros(carpeta, config)
         if len(archivos) != 1:
             raise Detenido(f"hay {len(archivos)} registros para la corrida {corrida}")
         malos = diferencias(archivos[0], config)
