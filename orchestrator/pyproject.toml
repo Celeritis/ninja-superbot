@@ -30,9 +30,8 @@ python_version = "3.12"
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["pywinauto.*", "comtypes.*"]
+module = ["pywinauto.*"]
 ignore_missing_imports = true
-follow_imports = "skip"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

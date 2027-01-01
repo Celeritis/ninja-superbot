@@ -18,7 +18,7 @@ from superbot_rpa.corridas import (
 )
 from superbot_rpa.ejecutor import Detenido, Ejecutor
 from superbot_rpa.nt_control import PERMITIDAS, Menu
-from superbot_rpa.nt_log import RegistroDescarga, RegistroIlegible, RegistroNt
+from superbot_rpa.nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from superbot_rpa.tareas import Plan, leer_plan
 
 INICIO = datetime(2027, 1, 1, 13, 0, 0)
@@ -32,6 +32,8 @@ class Mundo:
         self.log.mkdir()
         self.nt = self.log / "log.20270101.00000.txt"
         self.nt.write_text("", encoding="utf-8")
+        self.corridas = raiz / "strategyanalyzerlogs"
+        self.corridas.mkdir()
         self.bajada = raiz / "descarga.log"
         self.dll = raiz / "c.dll"
         self.dll.write_text("a")
@@ -44,6 +46,7 @@ class Mundo:
             self,
             RegistroNt(self.log, INICIO),
             RegistroDescarga(self.bajada),
+            RegistroAnalizador(self.corridas),
             self.dll,
             self.notas.append,
             ahora=lambda: self.reloj,
@@ -52,7 +55,7 @@ class Mundo:
             marcas=raiz / "marcas",
         )
         self.malos: list[str] = []
-        self.corriendo = [False, True, True, False, False, False]
+        self.arranca = self.termina = True
         self.abiertas = {1: "cc"}
 
     def _dormir(self, s: float) -> None:
@@ -90,10 +93,11 @@ class Mundo:
 
     def ejecutar_backtest(self) -> None:
         self.clics.append("Ejecute")
+        if self.arranca:
+            (self.corridas / "@@@X_0.cs").write_text("")
+        if self.termina:
+            (self.corridas / "@@@X_01.xml").write_text("")
         self.al_clic("Ejecute")
-
-    def backtest_corriendo(self) -> bool:
-        return self.corriendo.pop(0) if self.corriendo else False
 
     def ventanas(self) -> dict[int, str]:
         return self.abiertas
@@ -240,18 +244,18 @@ def test_formato_desconocido_no_se_ignora(m: Mundo) -> None:
 
 
 def test_corrida_fallida_no_se_repite(m: Mundo) -> None:
-    m.corriendo = []
-    with pytest.raises(Detenido, match="no se vio arrancar"):
+    m.arranca = m.termina = False
+    with pytest.raises(Detenido, match="ver arrancar"):
         m.correr(C1)
     m.clics.clear()
-    m.corriendo = [False, True, False, False, False]
+    m.arranca = m.termina = True
     with pytest.raises(Detenido, match="ya se intentó"):
         m.correr(C1)
     assert m.clics == []
 
 
 def test_no_ejecuta_encima_de_otro_backtest(m: Mundo) -> None:
-    m.corriendo = [True]
+    (m.corridas / "@@@X_0.cs").write_text("")
     with pytest.raises(Detenido, match="ya hay un backtest"):
         m.correr(C1)
     assert "Ejecute" not in m.clics
@@ -340,14 +344,14 @@ def test_backtest_no_se_repite(m: Mundo) -> None:
 
 
 def test_backtest_sin_arranque_visible_se_detiene(m: Mundo) -> None:
-    m.corriendo = []
-    with pytest.raises(Detenido, match="no se vio arrancar"):
+    m.arranca = m.termina = False
+    with pytest.raises(Detenido, match="ver arrancar"):
         m.correr(C1)
 
 
 def test_backtest_sin_fin_se_detiene(m: Mundo) -> None:
-    m.corriendo = [False] + [True] * 5000
-    with pytest.raises(Detenido, match="no terminó"):
+    m.termina = False
+    with pytest.raises(Detenido, match="que termine"):
         m.correr({"tipo": "backtest", "corrida": "ejemplo"})
 
 

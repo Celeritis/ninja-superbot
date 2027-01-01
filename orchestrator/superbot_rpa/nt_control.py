@@ -47,8 +47,6 @@ class Gui(Protocol):
 
     def ejecutar_backtest(self) -> None: ...
 
-    def backtest_corriendo(self) -> bool: ...
-
     def ventanas(self) -> dict[int, str]: ...
 
 
@@ -59,7 +57,6 @@ class GuiUia:
         from pywinauto import Application
 
         self._solo_lectura = solo_lectura
-        self._abordar: Any = None
         self._app: Any = Application(backend="uia").connect(process=pid, timeout=10)
 
     def _centro(self) -> Any:
@@ -221,8 +218,6 @@ class GuiUia:
             self.elegir(Menu.NUEVA, "Analizador de Estrategia")
             self._reintentar(self._analizador, 20.0)
             time.sleep(2.0)
-        if self.backtest_corriendo():
-            raise ErrorGui("ya hay un backtest corriendo")
         ventana = self._analizador()
         if ventana.is_minimized():
             ventana.restore()
@@ -262,19 +257,6 @@ class GuiUia:
     def ejecutar_backtest(self) -> None:
         self._exigir_escritura("no se ejecuta ningún backtest")
         self._uno(self._analizador(), automation_id="Run", control_type="Button").invoke()
-
-    def backtest_corriendo(self) -> bool:
-        # «Abordar» solo está a la vista mientras corre.
-        # Ubicarlo tarda casi 1 s; releer la referencia, menos de 1 ms.
-        from comtypes import COMError
-
-        if self._abordar is not None:
-            try:
-                return not self._abordar.CurrentIsOffscreen
-            except COMError:
-                self._abordar = None
-        self._abordar = self._uno(self._panel(), automation_id="btnCancel").element_info.element
-        return not self._abordar.CurrentIsOffscreen
 
     def _estrategia(self) -> str:
         menu = self._raiz_estrategia()

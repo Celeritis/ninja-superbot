@@ -12,7 +12,7 @@ import psutil
 from .corridas import CORRIDAS
 from .ejecutor import Detenido, Ejecutor
 from .nt_control import ErrorGui, GuiUia
-from .nt_log import RegistroDescarga, RegistroIlegible, RegistroNt
+from .nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from .tareas import Backtest, Plan, leer_plan
 
 DOCUMENTOS = Path.home() / "Documents" / "NinjaTrader 8"
@@ -101,6 +101,7 @@ def main() -> int:
             gui,
             RegistroNt(DOCUMENTOS / "log", datetime.fromtimestamp(proceso.create_time())),
             RegistroDescarga(DESCARGA),
+            RegistroAnalizador(DOCUMENTOS / "strategyanalyzerlogs"),
             DOCUMENTOS / "bin" / "Custom" / "NinjaTrader.Custom.dll",
             anotar,
         )

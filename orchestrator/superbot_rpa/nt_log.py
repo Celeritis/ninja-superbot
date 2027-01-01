@@ -137,3 +137,25 @@ class RegistroDescarga:
             elif any(p in m for p in _PROBLEMAS):
                 problemas.append(m)
         return EstadoDescarga(iniciada, final, ok, tuple(problemas), rechazo)
+
+
+class RegistroAnalizador:
+    """Carpeta strategyanalyzerlogs: un .cs nuevo al arrancar un backtest y un .xml nuevo al terminar.
+
+    Medido en NT8 8.1.9.3. Solo se miran nombre y fecha: el .xml trae resultados y no se abre.
+    """
+
+    def __init__(self, carpeta: Path) -> None:
+        self._carpeta = carpeta
+
+    def foto(self, extension: str) -> dict[str, int]:
+        return {p.name: p.stat().st_mtime_ns for p in self._carpeta.glob(f"*.{extension}")}
+
+    def hay_nuevo(self, extension: str, antes: dict[str, int]) -> bool:
+        return any(antes.get(n) != fecha for n, fecha in self.foto(extension).items())
+
+    def corriendo(self, ahora: float, limite_s: float) -> bool:
+        """El último arranque no tiene final. Pasado el límite se lo da por cancelado."""
+        arranque = max(self.foto("cs").values(), default=0)
+        final = max(self.foto("xml").values(), default=0)
+        return arranque > final and ahora - arranque / 1e9 < limite_s

@@ -6,14 +6,14 @@ from pathlib import Path
 
 from .corridas import CARPETA_REGISTRO, CORRIDAS, Corrida, diferencias, registros
 from .nt_control import Gui, Menu
-from .nt_log import RegistroDescarga, RegistroNt
+from .nt_log import RegistroAnalizador, RegistroDescarga, RegistroNt
 from .tareas import Backtest, Compilar, Conectar, Conexion, Desconectar, Historial, Pedido, Plan, Tarea
 
 ESPERA_CONEXION_S = 60.0
 ESPERA_INICIO_S = 15.0
 ESPERA_COMPILAR_S = 180.0
 SILENCIO_DESCARGA_S = 600.0
-ESPERA_ARRANQUE_BACKTEST_S = 30.0
+ESPERA_ARRANQUE_BACKTEST_S = 120.0
 ESPERA_REGISTRO_S = 60.0
 _PEDIDOS = {
     Pedido.PRUEBA: ("SuperBot historial: 1 - prueba", "pedido_prueba.txt", 300.0),
@@ -31,6 +31,7 @@ class Ejecutor:
         gui: Gui,
         registro: RegistroNt,
         descarga: RegistroDescarga,
+        analizador: RegistroAnalizador,
         dll_custom: Path,
         anotar: Callable[[str], None],
         ahora: Callable[[], float] = time.time,
@@ -43,6 +44,7 @@ class Ejecutor:
         self._gui = gui
         self._registro = registro
         self._descarga = descarga
+        self._analizador = analizador
         self._dll = dll_custom
         self._anotar = anotar
         self._ahora = ahora
@@ -184,6 +186,7 @@ class Ejecutor:
     def _backtest(self, corrida: Corrida) -> str:
         config = CORRIDAS[corrida]
         self.comprobar()
+        self._sin_backtest(config.limite_s)
         self._sin_descarga()
         if config.es_cartera:
             # Cada corrida se hace una sola vez: repetirla invalidaría la prueba.
@@ -199,21 +202,32 @@ class Ejecutor:
             raise Detenido("la configuración en pantalla no coincide: " + "; ".join(malos))
         self._anotar(f"configuración verificada: {config.estrategia}, {config.instrumento}")
         self.comprobar()
-        if self._gui.backtest_corriendo():
-            raise Detenido("ya hay un backtest corriendo")
+        self._sin_backtest(config.limite_s)
         ventanas = self._gui.ventanas()
         if config.es_cartera:
             # Antes de ejecutar: si algo falla después, la corrida igual cuenta como hecha.
             self._marcas.mkdir(parents=True, exist_ok=True)
             with self._marca(corrida).open("x", encoding="utf-8") as f:
                 f.write(f"{config.estrategia} {config.instrumento}\n")
+        arranques = self._analizador.foto("cs")
+        finales = self._analizador.foto("xml")
         self._gui.ejecutar_backtest()
-        self._esperar_backtest(config.limite_s)
+
+        def termino() -> bool:
+            return self._analizador.hay_nuevo("xml", finales)
+
+        self._esperar(
+            lambda: self._analizador.hay_nuevo("cs", arranques) or termino(),
+            ESPERA_ARRANQUE_BACKTEST_S,
+            "ver arrancar el backtest; revisá la pantalla antes de repetirlo",
+        )
+        self._anotar("el backtest arrancó")
+        self._esperar(termino, config.limite_s, "que termine el backtest")
         nuevas = [v for h, v in self._gui.ventanas().items() if h not in ventanas]
         if nuevas:
             raise Detenido(f"NinjaTrader abrió una ventana inesperada: {', '.join(sorted(nuevas))}")
         if not config.es_cartera:
-            return "dejó de correr; falta confirmar el resultado en la ventana"
+            return "terminado, NinjaTrader guardó su registro"
         self._esperar(
             lambda: bool(registros(self._carpeta, config)),
             ESPERA_REGISTRO_S,
@@ -230,15 +244,6 @@ class Ejecutor:
     def _marca(self, corrida: Corrida) -> Path:
         return self._marcas / f"corrida-{corrida}.intentada"
 
-    def _esperar_backtest(self, limite_s: float) -> None:
-        inicio = self._ahora()
-        while not self._gui.backtest_corriendo():
-            if self._ahora() - inicio >= ESPERA_ARRANQUE_BACKTEST_S:
-                raise Detenido("no se vio arrancar el backtest; revisá la pantalla antes de repetirlo")
-            self._dormir(0.2)
-        quietas = 0
-        while quietas < 3:
-            if self._ahora() - inicio >= limite_s:
-                raise Detenido(f"el backtest no terminó en {limite_s:.0f} s")
-            self._dormir(1.0)
-            quietas = 0 if self._gui.backtest_corriendo() else quietas + 1
+    def _sin_backtest(self, limite_s: float) -> None:
+        if self._analizador.corriendo(self._ahora(), limite_s):
+            raise Detenido("ya hay un backtest corriendo")
