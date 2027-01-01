@@ -1,10 +1,4 @@
 {
-  "nombre": "Desconectar, corrida 1 de la cartera y prueba de conexión",
-  "tareas": [
-    { "tipo": "desconectar", "conexion": "Simulación" },
-    { "tipo": "backtest", "corrida": "1" },
-    { "tipo": "conectar", "conexion": "Simulación" },
-    { "tipo": "historial", "pedido": "prueba" },
-    { "tipo": "desconectar", "conexion": "Simulación" }
-  ]
+  "nombre": "Corrida 1 de la cartera",
+  "tareas": [{ "tipo": "backtest", "corrida": "1" }]
 }
