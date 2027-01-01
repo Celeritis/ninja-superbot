@@ -152,6 +152,12 @@ function Compare-Manifiesto([string]$Datos, [string]$Manifiesto) {
   foreach ($r in $esperado.Keys) { "falta: $r" }
 }
 
+# Move-Item mueve una carpeta por partes si algo está bloqueado y deja mezcla.
+# Estas llamadas son todo o nada dentro del mismo volumen.
+function Move-Entero([string]$De, [string]$A) {
+  if ([IO.Directory]::Exists($De)) { [IO.Directory]::Move($De, $A) } else { [IO.File]::Move($De, $A) }
+}
+
 # 7-Zip no conoce la ubicación actual de PowerShell: las rutas se pasan siempre absolutas.
 function Resolve-Absoluta([string]$Ruta) {
   $r = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Ruta).TrimEnd('\')

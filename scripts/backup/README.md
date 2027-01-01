@@ -14,7 +14,7 @@ Copia cifrada de la instalación completa, sin cerrar NinjaTrader. Requiere Wind
 
 ## Qué incluye
 - `Documents\NinjaTrader 8`: código, plantillas, espacios de trabajo, configuración, base de datos e historial. Sin cachés ni navegador embebido. Reproducción (`db\replay`), solo con `-ConReproduccion`.
-- `C:\SuperBot`, las carpetas `work` de la cartera y del RPA (sin `.venv`), volcado de PostgreSQL, tareas programadas `SuperBot*` y accesos del Escritorio.
+- `C:\SuperBot`, `config` y todas las carpetas de `work` (sin `.venv`, `respaldos` ni `backup-nt8`), volcado de PostgreSQL, tareas programadas `SuperBot*` y accesos del Escritorio.
 - `-Extras` agrega archivos sueltos, como el instalador de NinjaTrader de la misma versión.
 
 ## Qué no incluye
@@ -23,7 +23,7 @@ Copia cifrada de la instalación completa, sin cerrar NinjaTrader. Requiere Wind
 
 ## Restaurar
 1. Sin posiciones abiertas y con las estrategias apagadas, cerrar NinjaTrader.
-2. Ejecutar `Restaurar.ps1 -EnLugar`. Restaura `nt8`; lo demás se elige con `-Componentes nt8,superbot,work\cartera-demo`.
+2. Ejecutar `Restaurar.ps1 -EnLugar`. Restaura `nt8`; lo demás se elige con `-Componentes nt8,superbot,work\cartera-demo` o `-Componentes todo`.
 3. Abrir NinjaTrader, tildar "Modo de simulación global" y revisar cuentas simuladas, estrategias y parámetros antes de conectar.
 4. PostgreSQL, si hace falta: crear la base `superbot` vacía y los roles, `pg_restore -h 127.0.0.1 -U postgres -d superbot superbot.dump` y después `migrate ... force <n>`, con `<n>` la última migración aplicada. El volcado no trae `schema_migrations`, porque el usuario `ingest` no puede leerla.
 

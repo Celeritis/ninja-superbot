@@ -15,7 +15,7 @@ param(
   [string]$Proyecto = 'C:\NiSuperbotRPA',
   [string]$SuperBot = 'C:\SuperBot',
   [string]$NT8,
-  [string[]]$CarpetasWork = @('cartera-demo', 'cartera-nt8', 'rpa-nt8'),
+  [string[]]$CarpetasWork,
   [string[]]$Extras = @(),
   [string]$PgBin = 'C:\Program Files\PostgreSQL\17\bin',
   [string]$Ruta7z,
@@ -67,11 +67,18 @@ if (-not $ConReproduccion) { $sinCache += 'db\replay' }
 $componentes = @(@{ Nombre = 'nt8'; Origen = $NT8; Rutas = $sinCache; Nombres = @() })
 if (Test-Path -LiteralPath $SuperBot) { $componentes += @{ Nombre = 'superbot'; Origen = $SuperBot; Rutas = @(); Nombres = @() } }
 $ausentes = @()
+if (-not $CarpetasWork) {
+  # Todo work, salvo los temporales de este script y los respaldos parciales viejos.
+  $CarpetasWork = @(Get-ChildItem -LiteralPath (Join-Path $Proyecto 'work') -Directory |
+      Where-Object { $_.Name -notin 'backup-nt8', 'respaldos' } | ForEach-Object { $_.Name })
+}
+$CarpetasWork = @($CarpetasWork | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 foreach ($c in $CarpetasWork) {
   $o = Join-Path $Proyecto "work\$c"
   if (Test-Path -LiteralPath $o) { $componentes += @{ Nombre = "work\$c"; Origen = $o; Rutas = @(); Nombres = @('.venv', '__pycache__') } }
   else { $ausentes += $c; Write-Warning "No existe, no se respalda: $o" }
 }
+if (Test-Path -LiteralPath (Join-Path $Proyecto 'config')) { $componentes += @{ Nombre = 'config'; Origen = (Join-Path $Proyecto 'config'); Rutas = @(); Nombres = @() } }
 $volumen = [IO.Path]::GetPathRoot($NT8)
 foreach ($c in $componentes) {
   if ([IO.Path]::GetPathRoot($c.Origen) -ne $volumen) { throw "Todo debe estar en $volumen para usar una sola instantánea: $($c.Origen)" }

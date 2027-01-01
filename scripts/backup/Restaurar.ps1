@@ -44,7 +44,7 @@ function Assert-Cerrado {
   # Con -NT8 en otra carpeta se puede ensayar el reemplazo completo sin cerrar NinjaTrader.
   $esLaReal = $NT8 -eq (Resolve-Absoluta (Get-CarpetaNT8))
   if ($esLaReal -and (Get-Process -Name NinjaTrader -ErrorAction SilentlyContinue)) { throw 'NinjaTrader está abierto. Cerralo sin posiciones abiertas y repetí.' }
-  if ($Componentes -contains 'superbot' -and (Get-Process -Name superbot-core -ErrorAction SilentlyContinue)) { throw 'superbot-core está en marcha. Detenelo antes de restaurar superbot.' }
+  if (($Componentes -contains 'superbot' -or $Componentes -contains 'todo') -and (Get-Process -Name superbot-core -ErrorAction SilentlyContinue)) { throw 'superbot-core está en marcha. Detenelo antes de restaurar superbot.' }
 }
 
 # Al mover dentro del volumen se conservan los permisos de origen: se vuelve a los heredados del destino.
@@ -103,6 +103,7 @@ try {
   if ($instalada -ne $inv.version_nt8 -and -not $PermitirOtraVersion) {
     throw "Versión instalada '$instalada', respaldo '$($inv.version_nt8)'. Instalá la misma o usá -PermitirOtraVersion."
   }
+  if ($Componentes -contains 'todo') { $Componentes = @($inv.componentes) }
   $pares = foreach ($c in $Componentes) {
     if (@($inv.componentes) -notcontains $c) { throw "El respaldo no tiene '$c'. Tiene: $($inv.componentes -join ', ')" }
     $o = Join-Path $datos $c
@@ -133,9 +134,9 @@ try {
       $paso = @{ A = $p.A; Guardado = $guardado; De = $p.De; Habia = (Test-Path -LiteralPath $p.A) }
       $hechos.Add($paso)
       New-Item -ItemType Directory -Path (Split-Path $guardado -Parent), (Split-Path $p.A -Parent) -Force | Out-Null
-      if ($paso.Habia) { Move-Item -LiteralPath $p.A -Destination $guardado }
+      if ($paso.Habia) { Move-Entero $p.A $guardado }
       if ($p.De) {
-        Move-Item -LiteralPath $p.De -Destination $p.A
+        Move-Entero $p.De $p.A
         Reset-Permisos $p.A $guardado $p.Rel
       }
     }
@@ -148,8 +149,8 @@ try {
         $h = $hechos[$i]
         try {
           # Se decide por lo que hay en disco: el corte pudo caer entre dos movimientos.
-          if ($h.De -and -not (Test-Path -LiteralPath $h.De) -and (Test-Path -LiteralPath $h.A)) { Move-Item -LiteralPath $h.A -Destination $h.De }
-          if ($h.Habia -and (Test-Path -LiteralPath $h.Guardado)) { Move-Item -LiteralPath $h.Guardado -Destination $h.A }
+          if ($h.De -and -not (Test-Path -LiteralPath $h.De) -and (Test-Path -LiteralPath $h.A)) { Move-Entero $h.A $h.De }
+          if ($h.Habia -and (Test-Path -LiteralPath $h.Guardado)) { Move-Entero $h.Guardado $h.A }
         } catch {
           $reversionIncompleta = $true
           Write-Warning "Sin revertir: $($h.A). Lo anterior está en $($h.Guardado). $_"
