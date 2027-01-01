@@ -168,6 +168,8 @@ class Ejecutor:
 
     def _crear_cuenta(self, cuenta: Cuenta) -> str:
         self.comprobar()
+        if not self._lista(Conexion.SIMULACION):
+            raise Detenido("Simulación no está conectada: una cuenta existente podría no verse")
         if cuenta.value in self._gui.cuentas_demo(self._sangria):
             return "ya estaba creada"
         # NinjaTrader puede no mostrarla hasta reconectar: la marca evita crearla dos veces.

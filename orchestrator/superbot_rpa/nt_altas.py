@@ -15,8 +15,9 @@ _CAMPO = "AccountWrapperPropertyGridEditor"
 _CELDA = re.compile(r"^RecordRow(\d+)_")
 # CarteraRuidoDia da vuelta la posición con 8 contratos; SimCartera3 llega a 13.
 _MINIMO_TAMANO = 20
-_SIN_RIESGO = re.compile(r"^(|Ning[uú]n[oa]?|None|<.*>)$", re.I)
+_SIN_RIESGO = re.compile(r"^(|<?(Ning[uú]n[oa]?|None)>?)$", re.I)
 _DOLAR = re.compile(r"d[oó]lar|dollar|USD", re.I)
+_OTRO_DOLAR = re.compile(r"canad|austral|hong|singap|zeland|zealand|taiw|\b(AUD|CAD|NZD|HKD|SGD|TWD)\b", re.I)
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,11 @@ def entero(texto: str) -> int | None:
     if not re.fullmatch(r"\d+|\d{1,3}([.,]\d{3})+", limpio):
         return None
     return int(re.sub(r"\D", "", limpio))
+
+
+def es_dolar(moneda: str) -> bool:
+    """Dólar estadounidense. El texto exacto de NinjaTrader en español no está medido."""
+    return bool(_DOLAR.search(moneda)) and not _OTRO_DOLAR.search(moneda)
 
 
 class GuiAltas(GuiUia):
@@ -76,6 +82,8 @@ class GuiAltas(GuiUia):
         for celdas in filas.values():
             nombres = {v for v in celdas.values() if v in CUENTAS_DEMO}
             if len(nombres) == 1:
+                if nombres <= propias:
+                    raise ErrorGui(f"hay dos cuentas {nombres}")
                 propias |= nombres
                 anotar(f"{nombres}: {celdas}")
         return propias
@@ -104,9 +112,11 @@ class GuiAltas(GuiUia):
             aceptar = self._uno(dialogo, automation_id="btnOk", control_type="Button")
             aceptar.set_focus()
             time.sleep(0.5)
+            if not aceptar.has_keyboard_focus():
+                raise ErrorGui("el botón OK no quedó activo; el último campo puede no haberse guardado")
             moneda = self._elegido(self._uno(dialogo, automation_id=f"{_CAMPO}Denomination"))
             comision = self._elegido(self._uno(dialogo, automation_id=f"{_CAMPO}CommissionName"))
-            riesgo = self._elegido(self._uno(dialogo, automation_id=f"{_CAMPO}RiskName"))
+            riesgo = self._riesgo(self._uno(dialogo, automation_id=f"{_CAMPO}RiskName"))
             textos = {
                 c: self._valor(self._uno(dialogo, automation_id=f"{_CAMPO}{c}"))
                 for c in (
@@ -129,7 +139,7 @@ class GuiAltas(GuiUia):
                 raise ErrorGui(f"la comisión quedó en «{comision}»")
             if not _SIN_RIESGO.match(riesgo):
                 raise ErrorGui(f"trae la plantilla de riesgo «{riesgo}», que puede cerrar posiciones")
-            if not _DOLAR.search(moneda):
+            if not es_dolar(moneda):
                 raise ErrorGui(f"la moneda es «{moneda}», no dólar")
         except BaseException:
             self._cancelar(dialogo)
@@ -137,11 +147,20 @@ class GuiAltas(GuiUia):
         ventana = int(dialogo.handle)
         try:
             aceptar.invoke()
+            fin = time.monotonic() + 10.0
+            while ventana in self.ventanas() and time.monotonic() < fin:
+                time.sleep(0.5)
+            cerrada = ventana not in self.ventanas()
         except Exception as e:  # noqa: BLE001 - pudo crearse igual: no se da por no hecha
             raise CambioInesperado(f"no se sabe si se creó {nombre}: {type(e).__name__}") from e
-        time.sleep(2.0)
-        if ventana in self.ventanas():
+        if not cerrada:
             raise CambioInesperado("la ventana de la cuenta no se cerró al aceptar")
+
+    def _riesgo(self, combo: Any) -> str:
+        """Vacío solo si no hay nada elegido ni texto a la vista."""
+        if combo.iface_selection.GetCurrentSelection().Length == 1:
+            return self._elegido(combo)
+        return self._valor(combo)
 
     # --- Piezas comunes
 

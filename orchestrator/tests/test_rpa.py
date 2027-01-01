@@ -18,7 +18,7 @@ from superbot_rpa.corridas import (
     diferencias,
 )
 from superbot_rpa.ejecutor import Corte, Detenido, Ejecutor
-from superbot_rpa.nt_altas import ALTAS, CUENTAS_DEMO, entero
+from superbot_rpa.nt_altas import ALTAS, CUENTAS_DEMO, entero, es_dolar
 from superbot_rpa.nt_control import PERMITIDAS, CambioInesperado, ErrorGui, Menu, Reaccion
 from superbot_rpa.nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from superbot_rpa.tareas import Cuenta, Plan, leer_plan
@@ -522,7 +522,33 @@ def test_cuentas_del_plan_y_de_la_pantalla_son_las_mismas() -> None:
         Plan.model_validate({"nombre": "t", "tareas": [{"tipo": "crear_cuenta", "cuenta": "Sim101"}]})
 
 
+def test_sin_simulacion_no_crea_cuentas(m: Mundo) -> None:
+    with pytest.raises(Detenido, match="no está conectada"):
+        m.correr(CREAR)
+    assert m.clics == []
+
+
+@pytest.mark.parametrize(
+    ("moneda", "sirve"),
+    [
+        ("Dólar", True),
+        ("Dólar estadounidense", True),
+        ("US Dollar", True),
+        ("UsDollar", True),
+        ("USD", True),
+        ("Dólar canadiense", False),
+        ("Dólar australiano", False),
+        ("AUD dollar", False),
+        ("Euro", False),
+        ("", False),
+    ],
+)
+def test_solo_dolar_estadounidense(moneda: str, sirve: bool) -> None:
+    assert es_dolar(moneda) is sirve
+
+
 def test_no_crea_la_misma_cuenta_dos_veces(m: Mundo) -> None:
+    m.conexion("Simulación", "Connected")
     m.correr(CREAR)
     with pytest.raises(Detenido, match="ya se intentó"):
         m.correr(CREAR)
@@ -532,6 +558,7 @@ def test_no_crea_la_misma_cuenta_dos_veces(m: Mundo) -> None:
 
 
 def test_cuenta_que_falla_antes_de_aceptar_se_puede_repetir(m: Mundo) -> None:
+    m.conexion("Simulación", "Connected")
     def clic(_: str) -> None:
         raise ErrorGui("la moneda no es dólar")
 
@@ -544,6 +571,7 @@ def test_cuenta_que_falla_antes_de_aceptar_se_puede_repetir(m: Mundo) -> None:
 
 
 def test_cuenta_con_resultado_dudoso_corta_y_no_se_repite(m: Mundo) -> None:
+    m.conexion("Simulación", "Connected")
     def clic(_: str) -> None:
         raise CambioInesperado("no se sabe si se creó")
 
