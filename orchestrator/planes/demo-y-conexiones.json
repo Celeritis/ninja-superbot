@@ -1,0 +1,16 @@
+{
+  "nombre": "Compilar, repetir los 6 backtests y probar las conexiones",
+  "tareas": [
+    { "tipo": "compilar" },
+    { "tipo": "backtest", "corrida": "demo-1" },
+    { "tipo": "backtest", "corrida": "demo-2" },
+    { "tipo": "backtest", "corrida": "demo-3" },
+    { "tipo": "backtest", "corrida": "demo-4" },
+    { "tipo": "backtest", "corrida": "demo-5" },
+    { "tipo": "backtest", "corrida": "demo-6" },
+    { "tipo": "desconectar", "conexion": "Simulación" },
+    { "tipo": "conectar", "conexion": "Reproducción" },
+    { "tipo": "desconectar", "conexion": "Reproducción" },
+    { "tipo": "conectar", "conexion": "Simulación" }
+  ]
+}

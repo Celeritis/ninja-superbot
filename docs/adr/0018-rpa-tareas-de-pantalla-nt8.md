@@ -25,4 +25,5 @@ Conectar fuentes de precios, lanzar descargas de historial, compilar y correr ba
 - Los 6 backtests de la cartera corrieron por el RPA, uno por vez y sin errores; el ensayo previo usó una estrategia de ejemplo. Cada corrida fue autorizada por René.
 - El fin de un backtest se reconoce por un `.xml` nuevo en `strategyanalyzerlogs`. El botón «Abordar» no se vio durante la corrida. El `.cs` de arranque apareció con la estrategia de ejemplo y no con las propias.
 - La estrategia escribe su CSV al terminar el backtest y no procesa la última vela guardada.
-- Desconectar Simulación con `Invoke` no tuvo efecto: pendiente. Conectar, descargar y compilar siguen sin probar.
+- Prueba completa: compilar tardó 7 s y el pedido de descarga funcionó, sin tramos nuevos que bajar.
+- Desconectar: pulsar la entrada «Simulación», por `Invoke` o con ratón, no tiene efecto. La entrada contiene dos elementos «Desconectar»; ahora se pulsa ese. Falta probarlo, igual que conectar.

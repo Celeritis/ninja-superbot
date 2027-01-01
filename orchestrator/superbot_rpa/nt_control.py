@@ -42,6 +42,8 @@ class Gui(Protocol):
 
     def elegir(self, menu: Menu, texto: str, raton: Reaccion | None = None) -> None: ...
 
+    def conectar(self, conexion: str, raton: Reaccion | None = None) -> str: ...
+
     def desconectar(self, conexion: str, raton: Reaccion | None = None) -> str: ...
 
     def bloqueadas(self) -> list[str]: ...
@@ -141,28 +143,43 @@ class GuiUia:
         finally:
             self._cerrar(padre)
 
-    def desconectar(self, conexion: str, raton: Reaccion | None = None) -> str:
-        """Según la versión, se pulsa la conexión o su submenú «Desconectar»: se mira cuál hay.
+    def conectar(self, conexion: str, raton: Reaccion | None = None) -> str:
+        return self._en_conexion(conexion, "Conectar", raton)
 
-        El 01/01/2027 Invoke sobre la conexión no dio error ni tuvo efecto. Devuelve lo que vio, para
-        corregirlo con datos: con el menú cerrado no se puede leer.
+    def desconectar(self, conexion: str, raton: Reaccion | None = None) -> str:
+        """Medido el 01/01/2027: con la conexión abierta, pulsar la entrada no hace nada.
+
+        La entrada no tiene submenú y contiene dos elementos «Desconectar»: se pulsa ese.
         """
-        self._exigir_escritura("no se desconecta")
+        return self._en_conexion(conexion, "Desconectar", raton)
+
+    def _en_conexion(self, conexion: str, accion: str, raton: Reaccion | None) -> str:
+        """Pulsa la acción que la entrada tenga adentro. Devuelve lo que vio y lo que hizo."""
+        self._exigir_escritura("no se toca ninguna conexión")
         if (Menu.CONEXIONES, conexion) not in PERMITIDAS:
             raise ErrorGui(f"conexión no permitida: {conexion}")
         padre = self._abrir_menu(Menu.CONEXIONES, raton)
         try:
             entrada = self._reintentar(lambda: self._entrada(padre, conexion))
-            hijas = [d.element_info.name for d in entrada.descendants()]
-            submenu = self._tiene_submenu(entrada)
-            visto = f"submenú={submenu}, habilitada={entrada.is_enabled()}, hijas={hijas}"
-            if submenu:
-                entrada.expand()
-                entrada = self._reintentar(lambda: self._entrada(entrada, "Desconectar", solo_propias=True))
-            self._pulsar(entrada, raton)
-            return visto
+            dentro = entrada.descendants()
+            visto = "; ".join(self._describir(d) for d in dentro) or "nada"
+            propias = [d for d in dentro if (d.element_info.name or "").strip() == accion]
+            botones = [d for d in propias if d.element_info.control_type == "Button"]
+            if len(botones) > 1 or (accion == "Desconectar" and not propias):
+                raise ErrorGui(f"no se reconoce «{accion}» dentro de {conexion}: {visto}")
+            # Botón; si no hay, el elemento de más afuera; si tampoco, la entrada (solo al conectar).
+            blanco = (botones or propias or [entrada])[0]
+            if raton is None and propias and not botones:
+                return f"sin botón «{accion}», se deja para el ratón; adentro: {visto}"
+            self._pulsar(blanco, raton)
+            return f"se pulsó {self._describir(blanco)}; adentro: {visto}"
         finally:
             self._cerrar(padre)
+
+    @staticmethod
+    def _describir(d: Any) -> str:
+        info = d.element_info
+        return f"{info.control_type} «{info.name}» id={info.automation_id} {info.rectangle}"
 
     def _abrir_menu(self, menu: Menu, raton: Reaccion | None) -> Any:
         centro = self._centro()
@@ -216,16 +233,6 @@ class GuiUia:
         win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
 
     @staticmethod
-    def _tiene_submenu(entrada: Any) -> bool:
-        from pywinauto.uia_defines import NoPatternInterfaceError
-
-        try:
-            # 3 = LeafNode: no se despliega.
-            return int(entrada.get_expand_state()) != 3
-        except NoPatternInterfaceError:
-            return False
-
-    @staticmethod
     def _cerrar(padre: Any) -> None:
         try:
             if padre.is_expanded():
@@ -233,10 +240,10 @@ class GuiUia:
         except Exception as e:  # noqa: BLE001 - cerrar el menú es accesorio; no debe tapar el error real
             print(f"aviso: no se pudo cerrar el menú ({type(e).__name__})")
 
-    def _entrada(self, padre: Any, texto: str, solo_propias: bool = False) -> Any:
+    def _entrada(self, padre: Any, texto: str) -> Any:
         """Los submenús WPF pueden colgar del menú o de una ventana emergente del mismo proceso."""
         vistas: dict[tuple[int, ...], Any] = {}
-        for raiz in [padre] if solo_propias else [padre, *self._app.windows()]:
+        for raiz in [padre, *self._app.windows()]:
             for d in raiz.descendants(control_type="MenuItem"):
                 if (d.element_info.name or "").strip() == texto:
                     vistas[tuple(d.element_info.runtime_id)] = d

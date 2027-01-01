@@ -93,6 +93,10 @@ class Mundo:
         self.clics.append(f"{texto} (ratón)" if raton else texto)
         self.al_clic(self.clics[-1])
 
+    def conectar(self, conexion: str, raton: Reaccion | None = None) -> str:
+        self.elegir(Menu.CONEXIONES, conexion, raton)
+        return "se pulsó"
+
     def desconectar(self, conexion: str, raton: Reaccion | None = None) -> str:
         self.elegir(Menu.CONEXIONES, conexion, raton)
         return "submenú=False"

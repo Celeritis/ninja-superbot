@@ -161,7 +161,7 @@ class Ejecutor:
                 raise Detenido(f"{c.value} está abierta; hay que desconectarla antes")
         previos = len(self._registro.eventos())
         self._pulsar_hasta(
-            lambda raton: self._gui.elegir(Menu.CONEXIONES, conexion.value, raton),
+            lambda raton: self._anotar(f"menú: {self._gui.conectar(conexion.value, raton)}"),
             lambda: len(self._registro.eventos()) > previos,
         )
 
@@ -183,7 +183,7 @@ class Ejecutor:
         self._sin_backtest(LIMITE_BACKTEST_S)
         previos = len(self._registro.eventos())
         self._pulsar_hasta(
-            lambda raton: self._anotar(f"entrada del menú: {self._gui.desconectar(conexion.value, raton)}"),
+            lambda raton: self._anotar(f"menú: {self._gui.desconectar(conexion.value, raton)}"),
             lambda: len(self._registro.eventos()) > previos,
         )
         self._esperar(lambda: not self._abierta(conexion), ESPERA_CONEXION_S, f"desconectar {conexion.value}")
