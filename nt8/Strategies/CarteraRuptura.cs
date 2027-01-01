@@ -31,6 +31,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             return 7;
         }
 
+        protected override bool NeedsStop { get { return true; } }
+
         protected override bool InStep
         {
             get { return !_sent.Active || Position.MarketPosition != MarketPosition.Flat; } // la orden vigente la mira la base

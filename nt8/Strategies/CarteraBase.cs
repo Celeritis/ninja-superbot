@@ -37,6 +37,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private int _outOfStep;
         private int _rejections;
         private int _mismatch;
+        private DateTime _mismatchSince;
+        private int _unprotected;
         private DateTime _hour;
         private int _hourBars;
 
@@ -50,6 +52,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         /// <summary>Contratos del diseño para este instrumento; 0 si no se opera en demo.</summary>
         protected abstract int DemoContracts(string masterName);
+
+        /// <summary>La parte tiene stop en el mercado mientras hay posición.</summary>
+        protected virtual bool NeedsStop { get { return false; } }
 
         /// <summary>La posición es la que pidió el motor, o falta llenar una orden vigente.</summary>
         protected abstract bool InStep { get; }
@@ -118,7 +123,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 bool instrument = IsExpectedInstrument(Instrument.MasterInstrument.Name) &&
                                   Instrument.MasterInstrument.InstrumentType == InstrumentType.Future;
                 _halt = null;
-                _rejections = _mismatch = _hourBars = _outOfStep = 0;
+                _rejections = _mismatch = _hourBars = _outOfStep = _unprotected = 0;
                 _closeAccount = false;
                 _hour = DateTime.MinValue;
                 _demo = CarteraCuenta.IsAllowed(Account, Part);
@@ -225,6 +230,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 reason = "cambio de contrato: activar la estrategia en el siguiente";
             if (reason != null) Halt(reason);
             CheckAccount();
+            CheckStop();
             if (_halt == null)
             {
                 CheckOrders();
@@ -242,10 +248,19 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             else if (Signed(PositionAccount) != 0 || HasLiveOrders()) Account.Flatten(new[] { Instrument });
         }
 
-        protected bool HasLiveOrders()
+        private bool HasLiveOrders(bool onlyStops = false)
         {
             lock (Account.Orders)
-                return Account.Orders.Any(o => o.Instrument == Instrument && !Order.IsTerminalState(o.OrderState));
+                return Account.Orders.Any(o => o.Instrument == Instrument && !Order.IsTerminalState(o.OrderState) &&
+                                               (!onlyStops || o.OrderType == OrderType.StopMarket && o.OrderAction == OrderAction.Sell));
+        }
+
+        /// <summary>Posición sin stop activo durante 2 minutos (cancelado a mano o perdido al arrancar): se cierra.</summary>
+        private void CheckStop()
+        {
+            bool missing = NeedsStop && Position.MarketPosition != MarketPosition.Flat && !HasLiveOrders(true);
+            _unprotected = missing ? _unprotected + 1 : 0;
+            if (_unprotected >= 2) Halt("posición sin stop de protección");
         }
 
         /// <summary>Una orden que se perdió sin rechazo se vuelve a pedir a los 2 minutos.</summary>
@@ -273,7 +288,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private void CheckAccount()
         {
             _mismatch = Signed(Position) == Signed(PositionAccount) ? 0 : _mismatch + 1;
-            if (_mismatch < 3 || _playback || _closeAccount) return; // en reproducción las partes comparten cuenta
+            if (_mismatch == 1) _mismatchSince = DateTime.UtcNow; // pueden llegar varias velas juntas
+            if (_mismatch < 3 || DateTime.UtcNow - _mismatchSince < TimeSpan.FromMinutes(2) || _playback || _closeAccount) return; // en reproducción las partes comparten cuenta
             _closeAccount = true;
             string text = "la cuenta tiene " + Signed(PositionAccount) + " y la estrategia " + Signed(Position);
             if (_halt == null) Halt(text);
