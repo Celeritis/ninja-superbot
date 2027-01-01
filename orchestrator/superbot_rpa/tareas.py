@@ -6,6 +6,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .corridas import Corrida
+
 
 class Conexion(StrEnum):
     SIMULACION = "Simulación"
@@ -40,7 +42,12 @@ class Compilar(_Tarea):
     tipo: Literal["compilar"]
 
 
-Tarea = Annotated[Conectar | Desconectar | Historial | Compilar, Field(discriminator="tipo")]
+class Backtest(_Tarea):
+    tipo: Literal["backtest"]
+    corrida: Corrida
+
+
+Tarea = Annotated[Conectar | Desconectar | Historial | Compilar | Backtest, Field(discriminator="tipo")]
 
 
 class Plan(_Tarea):

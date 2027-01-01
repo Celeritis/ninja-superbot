@@ -1,0 +1,10 @@
+{
+  "nombre": "Ensayo: backtest de ejemplo, conexión y descarga de prueba",
+  "tareas": [
+    { "tipo": "backtest", "corrida": "ejemplo" },
+    { "tipo": "desconectar", "conexion": "Simulación" },
+    { "tipo": "conectar", "conexion": "Simulación" },
+    { "tipo": "historial", "pedido": "prueba" },
+    { "tipo": "desconectar", "conexion": "Simulación" }
+  ]
+}

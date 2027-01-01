@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from superbot_rpa.corridas import COMISION, CORRIDAS, HORARIO, Configuracion, Corrida, diferencias
 from superbot_rpa.ejecutor import Detenido, Ejecutor
 from superbot_rpa.nt_control import PERMITIDAS, Menu
 from superbot_rpa.nt_log import RegistroDescarga, RegistroNt
@@ -37,7 +38,11 @@ class Mundo:
             self.notas.append,
             ahora=lambda: self.reloj,
             dormir=self._dormir,
+            carpeta_registro=raiz,
         )
+        self.malos: list[str] = []
+        self.corriendo = [True, True, False, False, False]
+        self.abiertas = {1: "cc"}
 
     def _dormir(self, s: float) -> None:
         self.reloj += s
@@ -65,6 +70,22 @@ class Mundo:
     def compilar(self) -> None:
         self.clics.append("F5")
         self.al_clic("F5")
+
+    def preparar_backtest(self, config: Configuracion) -> None:
+        self.clics.append("preparar")
+
+    def diferencias_backtest(self, config: Configuracion) -> list[str]:
+        return self.malos
+
+    def ejecutar_backtest(self) -> None:
+        self.clics.append("Ejecute")
+        self.al_clic("Ejecute")
+
+    def backtest_corriendo(self) -> bool:
+        return self.corriendo.pop(0) if self.corriendo else False
+
+    def ventanas(self) -> dict[int, str]:
+        return self.abiertas
 
     def captura(self, destino: Path) -> None: ...
 
@@ -211,3 +232,86 @@ def test_lista_cerrada(tarea: dict[str, str]) -> None:
 def test_planes_versionados_son_validos() -> None:
     for ruta in (Path(__file__).parent.parent / "planes").glob("*.json"):
         leer_plan(ruta)
+
+
+ENCABEZADO = (
+    "# instrumento={i};union=MergeBackAdjusted/MergeBackAdjusted;horario=" + HORARIO + ";"
+    "primera=2019-05-05T22:01:00Z;ultima={u};contratos=7;comision=True/" + COMISION + ";"
+    "deslizamiento=1;limiteAlTocar=True;detalle=\r\nutc,lado,cantidad,precio,orden\r\n"
+)
+C1 = {"tipo": "backtest", "corrida": "1"}
+
+
+def _registro(m: Mundo, instrumento: str = "MNQ DEC25", ultima: str = "2025-11-28T18:15:00Z") -> None:
+    ruta = m.dll.parent / "CarteraRuptura_MNQ_20270101_171530_123.csv"
+    ruta.write_text(ENCABEZADO.format(i=instrumento, u=ultima), encoding="utf-8")
+
+
+def test_backtest_de_ejemplo(m: Mundo) -> None:
+    m.correr({"tipo": "backtest", "corrida": "ejemplo"})
+    assert m.clics == ["preparar", "Ejecute"]
+
+
+def test_backtest_no_ejecuta_si_la_pantalla_no_coincide(m: Mundo) -> None:
+    m.malos = ["Slippage: 0"]
+    with pytest.raises(Detenido, match="no coincide: Slippage"):
+        m.correr(C1)
+    assert "Ejecute" not in m.clics
+
+
+def test_backtest_cartera_controla_el_registro(m: Mundo) -> None:
+    m.al_clic = lambda _: _registro(m)
+    m.correr(C1)
+    assert "CarteraRuptura_MNQ" in m.notas[-1]
+
+
+def test_backtest_cancelado_se_detecta(m: Mundo) -> None:
+    m.al_clic = lambda _: _registro(m, ultima="2022-01-03T10:00:00Z")
+    with pytest.raises(Detenido, match="ultima=2022"):
+        m.correr(C1)
+
+
+def test_backtest_no_se_repite(m: Mundo) -> None:
+    _registro(m)
+    with pytest.raises(Detenido, match="no se repite"):
+        m.correr(C1)
+    assert m.clics == []
+
+
+def test_backtest_sin_arranque_visible_se_detiene(m: Mundo) -> None:
+    m.corriendo = []
+    with pytest.raises(Detenido, match="no se vio arrancar"):
+        m.correr(C1)
+
+
+def test_backtest_sin_fin_se_detiene(m: Mundo) -> None:
+    m.corriendo = [True] * 5000
+    with pytest.raises(Detenido, match="no terminó"):
+        m.correr({"tipo": "backtest", "corrida": "ejemplo"})
+
+
+def test_ventana_inesperada_se_informa(m: Mundo) -> None:
+    def clic(_: str) -> None:
+        m.abiertas = {1: "otro título", 2: "Error"}
+
+    m.al_clic = clic
+    with pytest.raises(Detenido, match="inesperada"):
+        m.correr({"tipo": "backtest", "corrida": "ejemplo"})
+
+
+def test_configuracion_de_las_seis_corridas() -> None:
+    tabla = [(c.estrategia, c.simbolo, c.contratos, c.bolsa) for k, c in CORRIDAS.items() if c.es_cartera]
+    assert tabla == [
+        ("CarteraRuptura", "MNQ", 7, None),
+        ("CarteraRuidoDia", "MNQ", 4, None),
+        ("CarteraCaidas", "MNQ", 3, "NewYork"),
+        ("CarteraCaidas", "MES", 4, "NewYork"),
+        ("CarteraCaidas", "MYM", 6, "NewYork"),
+        ("CarteraCaidas", "NKD", 1, "Tokyo"),
+    ]
+
+
+def test_instrumento_de_otro_vencimiento_no_sirve(m: Mundo) -> None:
+    _registro(m, instrumento="MNQ MAR26")
+    archivo = next(m.dll.parent.glob("Cartera*.csv"))
+    assert diferencias(archivo, CORRIDAS[Corrida.C1]) == ["instrumento=MNQ MAR26"]

@@ -9,10 +9,11 @@ from pathlib import Path
 
 import psutil
 
+from .corridas import CORRIDAS
 from .ejecutor import Detenido, Ejecutor
 from .nt_control import ErrorGui, GuiUia
 from .nt_log import RegistroDescarga, RegistroNt
-from .tareas import leer_plan
+from .tareas import Backtest, leer_plan
 
 DOCUMENTOS = Path.home() / "Documents" / "NinjaTrader 8"
 DESCARGA = Path(r"C:\NiSuperbotRPA\work\nt8-historial\descarga.log")
@@ -85,9 +86,19 @@ def main() -> int:
             DOCUMENTOS / "bin" / "Custom" / "NinjaTrader.Custom.dll",
             anotar,
         )
-        ejecutor.comprobar()
-        anotar("comprobación inicial correcta: ninguna estrategia activada")
-        if not revisar:
+        try:
+            ejecutor.comprobar()
+            anotar("comprobación inicial correcta: ninguna estrategia activada")
+        except ErrorGui as e:
+            if not revisar:
+                raise
+            anotar(f"sin comprobar las estrategias: {e}")
+        if revisar:
+            for tarea in plan.tareas:
+                if isinstance(tarea, Backtest):
+                    malos = gui.diferencias_backtest(CORRIDAS[tarea.corrida])
+                    anotar(f"backtest {tarea.corrida}, falta ajustar: {'; '.join(malos) or 'nada'}")
+        else:
             time.sleep(1)
             ejecutor.correr(plan)
         anotar("TERMINADO")

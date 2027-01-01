@@ -4,14 +4,17 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from .corridas import CARPETA_REGISTRO, CORRIDAS, Corrida, diferencias, registros
 from .nt_control import Gui, Menu
 from .nt_log import RegistroDescarga, RegistroNt
-from .tareas import Compilar, Conectar, Conexion, Desconectar, Historial, Pedido, Plan, Tarea
+from .tareas import Backtest, Compilar, Conectar, Conexion, Desconectar, Historial, Pedido, Plan, Tarea
 
 ESPERA_CONEXION_S = 60.0
 ESPERA_INICIO_S = 15.0
 ESPERA_COMPILAR_S = 180.0
 SILENCIO_DESCARGA_S = 600.0
+ESPERA_ARRANQUE_BACKTEST_S = 30.0
+ESPERA_REGISTRO_S = 60.0
 _PEDIDOS = {
     Pedido.PRUEBA: ("SuperBot historial: 1 - prueba", "pedido_prueba.txt", 300.0),
     Pedido.M1: ("SuperBot historial: 2 - velas de 1 minuto", "pedido_m1.txt", 3600.0),
@@ -32,7 +35,9 @@ class Ejecutor:
         anotar: Callable[[str], None],
         ahora: Callable[[], float] = time.time,
         dormir: Callable[[float], None] = time.sleep,
+        carpeta_registro: Path = Path(CARPETA_REGISTRO),
     ) -> None:
+        self._carpeta = carpeta_registro
         self._gui = gui
         self._registro = registro
         self._descarga = descarga
@@ -66,6 +71,8 @@ class Ejecutor:
                 return self._historial(tarea.pedido)
             case Compilar():
                 return self._compilar()
+            case Backtest():
+                return self._backtest(tarea.corrida)
 
     def _abierta(self, conexion: Conexion) -> bool:
         evento = self._registro.ultimo_por_conexion().get(conexion.value)
@@ -155,3 +162,53 @@ class Ejecutor:
             "compilar; revisá los errores en el Editor de NinjaScript",
         )
         return "compilado"
+
+    def _backtest(self, corrida: Corrida) -> str:
+        config = CORRIDAS[corrida]
+        self.comprobar()
+        self._sin_descarga()
+        if config.es_cartera:
+            # Cada corrida se hace una sola vez: repetirla invalidaría la prueba.
+            if not self._carpeta.is_dir():
+                raise Detenido(f"no existe la carpeta {self._carpeta}")
+            if registros(self._carpeta, config):
+                raise Detenido(f"la corrida {corrida} ya tiene registro; no se repite")
+        self._gui.preparar_backtest(config)
+        malos = self._gui.diferencias_backtest(config)
+        if malos:
+            raise Detenido("la configuración en pantalla no coincide: " + "; ".join(malos))
+        self._anotar(f"configuración verificada: {config.estrategia}, {config.instrumento}")
+        self.comprobar()
+        ventanas = self._gui.ventanas()
+        self._gui.ejecutar_backtest()
+        self._esperar_backtest(config.limite_s)
+        nuevas = [v for h, v in self._gui.ventanas().items() if h not in ventanas]
+        if nuevas:
+            raise Detenido(f"NinjaTrader abrió una ventana inesperada: {', '.join(sorted(nuevas))}")
+        if not config.es_cartera:
+            return "terminado"
+        self._esperar(
+            lambda: bool(registros(self._carpeta, config)),
+            ESPERA_REGISTRO_S,
+            "que aparezca el registro; la corrida terminó, no la repitas",
+        )
+        archivos = registros(self._carpeta, config)
+        if len(archivos) != 1:
+            raise Detenido(f"hay {len(archivos)} registros para la corrida {corrida}")
+        malos = diferencias(archivos[0], config)
+        if malos:
+            raise Detenido("el registro no coincide con lo pedido: " + "; ".join(malos))
+        return f"terminado, registro {archivos[0].name}"
+
+    def _esperar_backtest(self, limite_s: float) -> None:
+        inicio = self._ahora()
+        while not self._gui.backtest_corriendo():
+            if self._ahora() - inicio >= ESPERA_ARRANQUE_BACKTEST_S:
+                raise Detenido("no se vio arrancar el backtest; revisá la pantalla antes de repetirlo")
+            self._dormir(0.2)
+        quietas = 0
+        while quietas < 3:
+            if self._ahora() - inicio >= limite_s:
+                raise Detenido(f"el backtest no terminó en {limite_s:.0f} s")
+            self._dormir(1.0)
+            quietas = 0 if self._gui.backtest_corriendo() else quietas + 1
