@@ -1,5 +1,5 @@
 {
-  "nombre": "Compilar, repetir los 6 backtests (versión 2), probar conexiones y leer pantallas",
+  "nombre": "Versión corregida: 6 backtests, conexiones y lectura de pantallas",
   "seguir": true,
   "tareas": [
     { "tipo": "conectar", "conexion": "Simulación" },

@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from .corridas import CORRIDAS, Configuracion, Corrida, diferencias, registros
-from .nt_control import ErrorGui, Gui, Menu, Reaccion
+from .nt_control import CambioInesperado, ErrorGui, Gui, Menu, Reaccion
 from .nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from .tareas import Backtest, Compilar, Conectar, Conexion, Desconectar, Historial, Medir, Pedido, Plan, Tarea
 
@@ -127,13 +127,14 @@ class Ejecutor:
                 self.comprobar()
                 ventanas = self._gui.ventanas()
                 try:
-                    for linea in self._gui.medir(tarea.pantalla.value):
-                        self._anotar(f"  {linea}")
+                    self._gui.medir(tarea.pantalla.value, lambda linea: self._anotar(f"  {linea}"))
+                except CambioInesperado as e:
+                    raise Corte(str(e)) from e
                 finally:
                     if nuevas := [v for h, v in self._gui.ventanas().items() if h not in ventanas]:
                         raise Corte(f"quedó abierta una ventana; cerrala sin aceptar: {', '.join(nuevas)}")
                 self.comprobar()
-                return "pantalla leída, sin guardar nada"
+                return "pantalla leída; la lista quedó con las mismas filas"
             case Compilar():
                 return self._compilar()
             case Backtest():

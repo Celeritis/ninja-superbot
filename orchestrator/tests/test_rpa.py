@@ -18,7 +18,7 @@ from superbot_rpa.corridas import (
     diferencias,
 )
 from superbot_rpa.ejecutor import Corte, Detenido, Ejecutor
-from superbot_rpa.nt_control import _ALTAS, PERMITIDAS, ErrorGui, Menu, Reaccion
+from superbot_rpa.nt_control import _ALTAS, PERMITIDAS, CambioInesperado, ErrorGui, Menu, Reaccion
 from superbot_rpa.nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from superbot_rpa.tareas import Plan, leer_plan
 
@@ -44,7 +44,7 @@ class Mundo:
         self.dialogos: list[str] = []
         self.dormidas: Callable[[], None] = lambda: None
         self.ilegible = False
-        self.analizador = False
+        self.analizador = self.cambia = False
         self.al_clic: Callable[[str], None] = lambda _: None
         self.reloj = datetime.now().timestamp()
         self.notas: list[str] = []
@@ -128,9 +128,11 @@ class Mundo:
             (self.corridas / "@@@X_01.xml").write_text("")
         self.al_clic("Ejecute")
 
-    def medir(self, pantalla: str) -> list[str]:
+    def medir(self, pantalla: str, anotar: Callable[[str], None]) -> None:
         self.clics.append(f"medir {pantalla}")
-        return ["diálogo: Window"]
+        anotar("diálogo: Window")
+        if self.cambia:
+            raise CambioInesperado("la lista pasó de 0 a 1 filas")
 
     def ventanas(self) -> dict[int, str]:
         return self.abiertas
@@ -281,6 +283,13 @@ def test_la_cartera_se_omite_tras_un_fallo(m: Mundo) -> None:
     assert _seguir(m, {"tipo": "compilar"}, C1, {"tipo": "medir", "pantalla": "cuentas"}) == 2
     assert m.clics == ["F5", "medir cuentas"]
     assert not (m.dll.parent / "marcas").exists()
+
+
+def test_medir_que_cambia_algo_corta(m: Mundo) -> None:
+    m.cambia = True
+    with pytest.raises(Corte, match="0 a 1"):
+        _seguir(m, {"tipo": "medir", "pantalla": "cuentas"}, CONECTAR)
+    assert m.clics == ["medir cuentas"]
 
 
 def test_medir_con_ventana_abierta_corta(m: Mundo) -> None:
@@ -482,6 +491,7 @@ def test_medir_solo_anota(m: Mundo) -> None:
     [
         ("cuentas", "Agregar cuenta de simulación...", True),
         ("cuentas", "Conectar cuenta", False),
+        ("cuentas", "Agregar fondos de simulación", False),
         ("cuentas", "Restablecer cuenta de simulación", False),
         ("estrategias", "Nueva estrategia...", True),
         ("estrategias", "Activar", False),
