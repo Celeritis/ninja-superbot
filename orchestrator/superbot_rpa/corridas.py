@@ -8,6 +8,15 @@ from pathlib import Path
 CARPETA_REGISTRO = r"C:\NiSuperbotRPA\work\cartera-nt8\registro"
 HORARIO = "CME US Index Futures ETH"
 COMISION = "NinjaTrader Brokerage Free"
+UNION = "UseGlobalSettings/MergeBackAdjusted"
+# Primera y última vela de los datos guardados (UTC): las mismas que exige control.py.
+PRIMERA = {
+    "MNQ": "2019-05-05T22:04:00Z",
+    "MES": "2019-05-05T22:01:00Z",
+    "MYM": "2019-05-05T22:22:00Z",
+    "NKD": "2019-05-05T22:01:00Z",
+}
+ULTIMA = "2025-11-28T18:15:00Z"
 _P = "PropertyGridEditorPDEX_"
 
 
@@ -64,6 +73,10 @@ class Configuracion:
             propios += [
                 Ajuste(f"CarteraBase{_P}Contratos", Editor.TEXTO, str(self.contratos)),
                 Ajuste(f"CarteraBase{_P}CarpetaRegistro", Editor.TEXTO, CARPETA_REGISTRO),
+                Ajuste(f"StrategyBase{_P}BarsRequiredToTrade", Editor.TEXTO, "0"),
+                Ajuste(f"StrategyBase{_P}EntriesPerDirection", Editor.TEXTO, "1"),
+                Ajuste(f"StrategyBase{_P}EntryHandling", Editor.LISTA, "AllEntries"),
+                Ajuste(f"StrategyBase{_P}IsExitOnSessionCloseStrategy", Editor.CASILLA, "Off"),
             ]
         if self.bolsa is not None:
             propios.append(Ajuste(f"CarteraCaidas{_P}Bolsa", Editor.LISTA, self.bolsa))
@@ -116,7 +129,10 @@ def diferencias(archivo: Path, config: Configuracion) -> list[str]:
         linea = f.readline().strip()
     campos = dict(p.partition("=")[::2] for p in linea.removeprefix("# ").split(";"))
     esperados = {
+        "union": UNION,
         "horario": HORARIO,
+        "primera": PRIMERA[config.simbolo],
+        "ultima": ULTIMA,
         "contratos": str(config.contratos),
         "comision": f"True/{COMISION}",
         "deslizamiento": "1",
@@ -126,7 +142,4 @@ def diferencias(archivo: Path, config: Configuracion) -> list[str]:
     malos = [f"{k}={campos.get(k)}" for k, v in esperados.items() if campos.get(k) != v]
     if not config.es_instrumento(campos.get("instrumento", "")):
         malos.append(f"instrumento={campos.get('instrumento')}")
-    dia, mes, anio = config.hasta.split("/")
-    if not campos.get("ultima", "").startswith(f"{anio}-{mes}-{dia}T"):
-        malos.append(f"ultima={campos.get('ultima')}")
     return malos

@@ -225,7 +225,7 @@ class Ejecutor:
         malos = diferencias(archivos[0], config)
         if malos:
             raise Detenido("el registro no coincide con lo pedido: " + "; ".join(malos))
-        return f"terminado, registro {archivos[0].name}; falta el control de cobertura de velas"
+        return f"terminado, registro {archivos[0].name}"
 
     def _marca(self, corrida: Corrida) -> Path:
         return self._marcas / f"corrida-{corrida}.intentada"

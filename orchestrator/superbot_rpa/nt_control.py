@@ -59,6 +59,7 @@ class GuiUia:
         from pywinauto import Application
 
         self._solo_lectura = solo_lectura
+        self._abordar: Any = None
         self._app: Any = Application(backend="uia").connect(process=pid, timeout=10)
 
     def _centro(self) -> Any:
@@ -230,17 +231,19 @@ class GuiUia:
             self._elegir_estrategia(config)
         if not config.es_instrumento(self._instrumento()):
             self._elegir_instrumento(config)
+        panel = self._panel()
         for ajuste in config.ajustes:
-            if self._leer(ajuste) != ajuste.valor:
-                self._poner(ajuste)
+            if self._leer(ajuste, panel) != ajuste.valor:
+                self._poner(ajuste, panel)
         # El último campo escrito recién se guarda al perder el foco.
         self._uno(self._analizador(), automation_id="Run", control_type="Button").set_focus()
         time.sleep(1.0)
 
     def diferencias_backtest(self, config: Configuracion) -> list[str]:
         malos: list[str] = []
+        panel = self._panel()
         id_tipo = "StrategyAnalyzerTabPropertiesPropertyGridEditorBacktestType"
-        tipo = self._elegido(self._uno(self._panel(), automation_id=id_tipo))
+        tipo = self._elegido(self._uno(panel, automation_id=id_tipo))
         if tipo != "Backtest":
             malos.append(f"tipo de prueba: {tipo}")
         if self._estrategia() != config.estrategia:
@@ -249,7 +252,7 @@ class GuiUia:
             malos.append(f"instrumento: {self._instrumento() or 'vacío'}")
         for ajuste in config.ajustes:
             try:
-                actual = self._leer(ajuste)
+                actual = self._leer(ajuste, panel)
             except ErrorGui:
                 actual = "no está en pantalla"
             if actual != ajuste.valor:
@@ -262,7 +265,16 @@ class GuiUia:
 
     def backtest_corriendo(self) -> bool:
         # «Abordar» solo está a la vista mientras corre.
-        return bool(self._uno(self._analizador(), automation_id="btnCancel").is_visible())
+        # Ubicarlo tarda casi 1 s; releer la referencia, menos de 1 ms.
+        from comtypes import COMError
+
+        if self._abordar is not None:
+            try:
+                return not self._abordar.CurrentIsOffscreen
+            except COMError:
+                self._abordar = None
+        self._abordar = self._uno(self._panel(), automation_id="btnCancel").element_info.element
+        return not self._abordar.CurrentIsOffscreen
 
     def _estrategia(self) -> str:
         menu = self._raiz_estrategia()
@@ -310,8 +322,8 @@ class GuiUia:
         if not config.es_instrumento(self._instrumento()):
             raise ErrorGui(f"no quedó elegido el instrumento {config.instrumento}")
 
-    def _leer(self, ajuste: Ajuste) -> str:
-        control = self._uno(self._panel(), automation_id=ajuste.auto_id)
+    def _leer(self, ajuste: Ajuste, panel: Any) -> str:
+        control = self._uno(panel, automation_id=ajuste.auto_id)
         match ajuste.editor:
             case Editor.TEXTO:
                 return str(control.iface_value.CurrentValue or "").strip()
@@ -327,8 +339,8 @@ class GuiUia:
             return ""
         return str(elegidos.GetElement(0).CurrentName or "").strip()
 
-    def _poner(self, ajuste: Ajuste) -> None:
-        control = self._uno(self._panel(), automation_id=ajuste.auto_id)
+    def _poner(self, ajuste: Ajuste, panel: Any) -> None:
+        control = self._uno(panel, automation_id=ajuste.auto_id)
         control.set_focus()
         match ajuste.editor:
             case Editor.TEXTO:

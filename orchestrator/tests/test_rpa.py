@@ -6,7 +6,16 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from superbot_rpa.corridas import COMISION, CORRIDAS, HORARIO, Configuracion, Corrida, diferencias
+from superbot_rpa.corridas import (
+    COMISION,
+    CORRIDAS,
+    HORARIO,
+    PRIMERA,
+    ULTIMA,
+    Configuracion,
+    Corrida,
+    diferencias,
+)
 from superbot_rpa.ejecutor import Detenido, Ejecutor
 from superbot_rpa.nt_control import PERMITIDAS, Menu
 from superbot_rpa.nt_log import RegistroDescarga, RegistroIlegible, RegistroNt
@@ -279,16 +288,18 @@ def test_planes_versionados_son_validos() -> None:
 
 
 ENCABEZADO = (
-    "# instrumento={i};union=MergeBackAdjusted/MergeBackAdjusted;horario=" + HORARIO + ";"
-    "primera=2019-05-05T22:01:00Z;ultima={u};contratos=7;comision=True/" + COMISION + ";"
+    "# instrumento={i};union=UseGlobalSettings/MergeBackAdjusted;horario=" + HORARIO + ";"
+    "primera={p};ultima={u};contratos=7;comision=True/" + COMISION + ";"
     "deslizamiento=1;limiteAlTocar=True;detalle=\r\nutc,lado,cantidad,precio,orden\r\n"
 )
 C1 = {"tipo": "backtest", "corrida": "1"}
 
 
-def _registro(m: Mundo, instrumento: str = "MNQ DEC25", ultima: str = "2025-11-28T18:15:00Z") -> None:
+def _registro(
+    m: Mundo, instrumento: str = "MNQ DEC25", ultima: str = ULTIMA, primera: str = PRIMERA["MNQ"]
+) -> None:
     ruta = m.dll.parent / "CarteraRuptura_MNQ_20270101_171530_123.csv"
-    ruta.write_text(ENCABEZADO.format(i=instrumento, u=ultima), encoding="utf-8")
+    ruta.write_text(ENCABEZADO.format(i=instrumento, u=ultima, p=primera), encoding="utf-8")
 
 
 def test_backtest_de_ejemplo(m: Mundo) -> None:
@@ -312,6 +323,12 @@ def test_backtest_cartera_controla_el_registro(m: Mundo) -> None:
 def test_backtest_cancelado_se_detecta(m: Mundo) -> None:
     m.al_clic = lambda _: _registro(m, ultima="2022-01-03T10:00:00Z")
     with pytest.raises(Detenido, match="ultima=2022"):
+        m.correr(C1)
+
+
+def test_historia_incompleta_se_detecta(m: Mundo) -> None:
+    m.al_clic = lambda _: _registro(m, primera="2022-01-03T10:00:00Z")
+    with pytest.raises(Detenido, match="primera=2022"):
         m.correr(C1)
 
 
