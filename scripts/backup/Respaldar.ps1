@@ -81,9 +81,10 @@ try {
     $b = [SuperBot.Credencial]::Leer('superbot/postgres')
     if ($null -eq $b) { throw 'Falta la credencial superbot/postgres. Usá -SinPostgres para omitir la base.' }
     New-Item -ItemType Directory -Path (Join-Path $datos 'postgres') | Out-Null
+    # ingest no puede leer schema_migrations; se rehace con 'migrate force' al restaurar.
     $env:PGPASSWORD = [Text.Encoding]::Unicode.GetString($b)
     try {
-      & (Join-Path $PgBin 'pg_dump.exe') -h 127.0.0.1 -U ingest -w -Fc -f (Join-Path $datos 'postgres\superbot.dump') superbot
+      & (Join-Path $PgBin 'pg_dump.exe') -h 127.0.0.1 -U ingest -w -Fc --exclude-table=public.schema_migrations -f (Join-Path $datos 'postgres\superbot.dump') superbot
       if ($LASTEXITCODE -ne 0) { throw "pg_dump falló ($LASTEXITCODE)." }
     } finally { Remove-Item Env:\PGPASSWORD }
   }

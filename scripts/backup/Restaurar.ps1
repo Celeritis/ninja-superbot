@@ -60,9 +60,11 @@ $textoClave = Get-Clave $Clave
 $sello = Get-Date -Format 'yyyyMMdd_HHmmss'
 $base = Join-Path $Proyecto 'work\backup-nt8'
 if ($EnLugar) { $extraido = Join-Path $base "extraido_$sello" } else { $extraido = $Carpeta }
+$terminado = $false
 New-Item -ItemType Directory -Path $extraido -Force | Out-Null
 try {
-  Invoke-7Zip $exe7z "x -y -p -o`"$extraido`" -- `"$Archivo`"" $textoClave
+  # Sin -p: vacío significa clave vacía y 7-Zip no la pide.
+  Invoke-7Zip $exe7z "x -y -o`"$extraido`" -- `"$Archivo`"" $textoClave
   $datos = Join-Path $extraido 'datos'
   $inv = Get-Content -LiteralPath (Join-Path $extraido 'inventario.json') -Raw -Encoding UTF8 | ConvertFrom-Json
   if ($inv.formato -ne $Formato) { throw "Formato de respaldo desconocido: $($inv.formato)" }
@@ -70,7 +72,7 @@ try {
   if ($dif.Count) { throw "El contenido no coincide con el manifiesto ($($dif.Count)): $(($dif | Select-Object -First 5) -join '; ')" }
   Write-Host "Verificado: $($inv.archivos) archivos idénticos al respaldo del $($inv.creado_utc) (NinjaTrader $($inv.version_nt8))."
   if ($SinTokens) { Clear-Tokens (Join-Path $datos 'nt8') }
-  if (-not $EnLugar) { Write-Host "Ensayo en $extraido. La instalación no se tocó."; return }
+  if (-not $EnLugar) { $terminado = $true; Write-Host "Ensayo en $extraido. La instalación no se tocó."; return }
 
   $instalada = Get-VersionNT8
   if ($instalada -ne $inv.version_nt8 -and -not $PermitirOtraVersion) {
@@ -113,5 +115,6 @@ try {
   Write-Host "Restaurado: $($Componentes -join ', '). Lo anterior quedó en $previo"
   Write-Host 'Antes de conectar: tildar "Modo de simulación global", revisar cuentas simuladas, estrategias y parámetros.'
 } finally {
-  if ($EnLugar -and (Test-Path -LiteralPath $extraido)) { Remove-Item -LiteralPath $extraido -Recurse -Force }
+  # Un ensayo fallido también se borra: lo extraído trae tokens en claro.
+  if (-not $terminado -and (Test-Path -LiteralPath $extraido)) { Remove-Item -LiteralPath $extraido -Recurse -Force }
 }

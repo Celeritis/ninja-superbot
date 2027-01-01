@@ -25,6 +25,6 @@ Copia cifrada de la instalación completa, sin cerrar NinjaTrader. Requiere Wind
 1. Sin posiciones abiertas y con las estrategias apagadas, cerrar NinjaTrader.
 2. Ejecutar `Restaurar.ps1 -EnLugar`. Restaura `nt8`; lo demás se elige con `-Componentes nt8,superbot,work\cartera-demo`.
 3. Abrir NinjaTrader, tildar "Modo de simulación global" y revisar cuentas simuladas, estrategias y parámetros antes de conectar.
-4. PostgreSQL, si hace falta: `pg_restore -h 127.0.0.1 -U postgres -d superbot --clean --if-exists superbot.dump`.
+4. PostgreSQL, si hace falta: crear la base `superbot` vacía y los roles, `pg_restore -h 127.0.0.1 -U postgres -d superbot superbot.dump` y después `migrate ... force <n>`, con `<n>` la última migración aplicada. El volcado no trae `schema_migrations`, porque el usuario `ingest` no puede leerla.
 
 Para volver atrás: cerrar NinjaTrader y devolver el contenido de `work\backup-nt8\previo_*`.
