@@ -1,0 +1,159 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+
+namespace NinjaTrader.NinjaScript.Strategies.SuperBot
+{
+    public enum PortfolioStatus { Active, Paused, Discarded }
+
+    /// <summary>
+    /// Límites de caída de la cartera completa en demo (diseño aprobado el 31/12/2026). Puro. Suma el resultado de las cuentas
+    /// simuladas desde el primer día y mide la caída desde el máximo, sobre un capital fijo de USD 250.000. La pausa no se
+    /// levanta sola: la levanta René borrando el archivo de estado.
+    /// </summary>
+    public sealed class PortfolioGuard
+    {
+        public const double Capital = 250000;
+        public const double PauseDrop = 0.18;
+        public const double DiscardDrop = 0.23;
+        /// <summary>Un límite tiene que verse en dos lecturas separadas por este tiempo: evita actuar por un dato suelto.</summary>
+        public static readonly TimeSpan Confirmation = TimeSpan.FromSeconds(50);
+
+        private const string Header = "cartera-limite-v1";
+        private readonly SortedDictionary<string, double> _initial = new SortedDictionary<string, double>(StringComparer.Ordinal);
+        private DateTime _breachUtc = DateTime.MinValue;
+
+        public PortfolioStatus Status { get; private set; }
+        /// <summary>Resultado acumulado de todas las cuentas, en USD.</summary>
+        public double Result { get; private set; }
+        public double Peak { get; private set; }
+        public double Drop { get { return (Peak - Result) / Capital; } }
+        /// <summary>Último día (ET) con cierre anotado.</summary>
+        public DateTime LastDaily { get; set; }
+
+        /// <summary>Lectura del valor de cada cuenta. Falta o es inválido un valor: no cambia nada y devuelve false.</summary>
+        public bool Update(DateTime utc, IDictionary<string, double> values)
+        {
+            if (values == null || values.Count == 0) return false;
+            foreach (KeyValuePair<string, double> v in values)
+                if (double.IsNaN(v.Value) || double.IsInfinity(v.Value) || v.Value <= 0) return false;
+            foreach (string known in _initial.Keys)
+                if (!values.ContainsKey(known)) return false;
+
+            double result = 0;
+            foreach (KeyValuePair<string, double> v in values)
+            {
+                if (!_initial.ContainsKey(v.Key)) _initial[v.Key] = v.Value;
+                result += v.Value - _initial[v.Key];
+            }
+            Result = result;
+            Peak = Math.Max(Peak, result);
+
+            if (Drop < PauseDrop)
+            {
+                _breachUtc = DateTime.MinValue;
+                return true;
+            }
+            if (_breachUtc == DateTime.MinValue || utc < _breachUtc) _breachUtc = utc;
+            else if (utc - _breachUtc >= Confirmation)
+            {
+                if (Drop >= DiscardDrop) Status = PortfolioStatus.Discarded;
+                else if (Status == PortfolioStatus.Active) Status = PortfolioStatus.Paused;
+            }
+            return true;
+        }
+
+        public string Serialize()
+        {
+            CultureInfo ci = CultureInfo.InvariantCulture;
+            var s = new StringBuilder(Header).Append('\n');
+            s.Append("estado=").Append(Status).Append('\n');
+            s.Append("resultado=").Append(Result.ToString("R", ci)).Append('\n');
+            s.Append("maximo=").Append(Peak.ToString("R", ci)).Append('\n');
+            s.Append("ultimo_dia=").Append(LastDaily.ToString("yyyy-MM-dd", ci)).Append('\n');
+            foreach (KeyValuePair<string, double> v in _initial)
+                s.Append("inicial:").Append(v.Key).Append('=').Append(v.Value.ToString("R", ci)).Append('\n');
+            return s.Append("fin\n").ToString();
+        }
+
+        /// <summary>null si el texto está incompleto o dañado: quien llama no debe operar.</summary>
+        public static PortfolioGuard Parse(string text)
+        {
+            if (text == null) return null;
+            string[] lines = text.Replace("\r", string.Empty).Split('\n');
+            if (lines.Length < 7 || lines[0] != Header) return null;
+            CultureInfo ci = CultureInfo.InvariantCulture;
+            var guard = new PortfolioGuard();
+            var seen = new HashSet<string>();
+            bool end = false;
+            for (int i = 1; i < lines.Length; i++)
+            {
+                if (lines[i].Length == 0) continue;
+                if (end) return null;
+                if (lines[i] == "fin") { end = true; continue; }
+                int at = lines[i].LastIndexOf('=');
+                if (at <= 0) return null;
+                string key = lines[i].Substring(0, at), value = lines[i].Substring(at + 1);
+                if (!seen.Add(key)) return null;
+                double number;
+                DateTime date;
+                if (key == "estado")
+                {
+                    if (value == "Active") guard.Status = PortfolioStatus.Active;
+                    else if (value == "Paused") guard.Status = PortfolioStatus.Paused;
+                    else if (value == "Discarded") guard.Status = PortfolioStatus.Discarded;
+                    else return null;
+                }
+                else if (key == "ultimo_dia")
+                {
+                    if (!DateTime.TryParseExact(value, "yyyy-MM-dd", ci, DateTimeStyles.None, out date)) return null;
+                    guard.LastDaily = date;
+                }
+                else
+                {
+                    if (!double.TryParse(value, NumberStyles.Float, ci, out number) || double.IsNaN(number) || double.IsInfinity(number)) return null;
+                    if (key == "resultado") guard.Result = number;
+                    else if (key == "maximo") guard.Peak = number;
+                    else if (key.StartsWith("inicial:", StringComparison.Ordinal)) guard._initial[key.Substring(8)] = number;
+                    else return null;
+                }
+            }
+            bool complete = end && seen.Contains("estado") && seen.Contains("resultado") && seen.Contains("maximo") && seen.Contains("ultimo_dia");
+            return complete && guard._initial.Count > 0 && guard.Peak >= guard.Result ? guard : null;
+        }
+    }
+
+    /// <summary>Cuándo dejar un contrato que vence. Puro.</summary>
+    public static class ContractRoll
+    {
+        /// <summary>
+        /// Día (ET) en que el contrato siguiente pasa a ser el principal. Sin dato de NT8, 8 días antes del tercer viernes.
+        /// </summary>
+        /// <param name="expiry">Mes del contrato que se opera.</param>
+        /// <param name="rolls">Mes de cada contrato y día en que empieza a usarse.</param>
+        public static DateTime RollDay(DateTime expiry, IEnumerable<KeyValuePair<DateTime, DateTime>> rolls)
+        {
+            int month = expiry.Year * 12 + expiry.Month, best = int.MaxValue;
+            DateTime day = DateTime.MinValue;
+            foreach (KeyValuePair<DateTime, DateTime> r in rolls)
+            {
+                int m = r.Key.Year * 12 + r.Key.Month;
+                if (m <= month || m >= best) continue;
+                best = m;
+                day = r.Value.Date;
+            }
+            // Un salto de más de tres meses indica que falta el contrato siguiente en la lista.
+            if (day != DateTime.MinValue && best - month <= 3) return day;
+            var first = new DateTime(expiry.Year, expiry.Month, 1);
+            DateTime thirdFriday = first.AddDays(((int)DayOfWeek.Friday - (int)first.DayOfWeek + 7) % 7 + 14);
+            return thirdFriday.AddDays(-8);
+        }
+
+        /// <summary>Se sale a las 16:00 ET de la víspera; la sesión que abre a las 18:00 ya es la del contrato nuevo.</summary>
+        public static bool IsDue(DateTime nowEt, DateTime rollDay)
+        {
+            return nowEt.AddHours(8).Date >= rollDay.Date;
+        }
+    }
+}

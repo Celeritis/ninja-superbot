@@ -22,6 +22,21 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             base.OnStateChange();
         }
 
+        protected override int Part { get { return 2; } }
+
+        protected override int HistoryDays { get { return 60; } }
+
+        protected override void CloseAll()
+        {
+            if (Position.MarketPosition == MarketPosition.Long) ExitLong(LongEntry);
+            else if (Position.MarketPosition == MarketPosition.Short) ExitShort(ShortEntry);
+        }
+
+        protected override void OnRejected()
+        {
+            _sent = Position.MarketPosition == MarketPosition.Flat ? 0 : Position.MarketPosition == MarketPosition.Long ? 1 : -1;
+        }
+
         protected override void CreateEngine()
         {
             _engine = new NoiseAreaEngine();

@@ -38,6 +38,7 @@
     <Compile Include="..\Strategies\Modules\NoiseAreaEngine.cs" Link="Modules\NoiseAreaEngine.cs" />
     <Compile Include="..\Strategies\Modules\BreakoutEngine.cs" Link="Modules\BreakoutEngine.cs" />
     <Compile Include="..\Strategies\Modules\MarketCalendar.cs" Link="Modules\MarketCalendar.cs" />
+    <Compile Include="..\Strategies\Modules\PortfolioGuard.cs" Link="Modules\PortfolioGuard.cs" />
   </ItemGroup>
 
   <ItemGroup>

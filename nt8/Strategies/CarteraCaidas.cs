@@ -28,6 +28,20 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             base.OnStateChange();
         }
 
+        protected override int Part { get { return 3; } }
+
+        protected override int HistoryDays { get { return 400; } }
+
+        protected override void CloseAll()
+        {
+            if (Position.MarketPosition == MarketPosition.Long) ExitLong(Entry);
+        }
+
+        protected override void OnRejected()
+        {
+            _sent = Position.MarketPosition == MarketPosition.Long;
+        }
+
         protected override void CreateEngine()
         {
             _engine = new DipEngine(Bolsa);

@@ -22,6 +22,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             base.OnStateChange();
         }
 
+        protected override int Part { get { return 1; } }
+
+        protected override int HistoryDays { get { return 180; } }
+
         protected override void CreateEngine()
         {
             _engine = new BreakoutEngine();
@@ -59,9 +63,25 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _sent = order;
         }
 
-        protected override void OnOrderUpdate(Order order, double limitPrice, double stopPrice, int quantity, int filled,
-                                              double averageFillPrice, OrderState orderState, DateTime time,
-                                              ErrorCode error, string comment)
+        protected override void OnRealtimeStart()
+        {
+            if (_working != null && _working.IsBacktestOrder) _working = GetRealtimeOrder(_working);
+        }
+
+        protected override void CloseAll()
+        {
+            if (_working != null) CancelOrder(_working);
+            if (Position.MarketPosition == MarketPosition.Long) ExitLong(Entry);
+        }
+
+        /// <summary>La orden sigue vigente para el motor: se vuelve a enviar en el minuto siguiente.</summary>
+        protected override void OnRejected()
+        {
+            _working = null;
+            _sent = new BreakoutOrder();
+        }
+
+        protected override void OnOrderChange(Order order, OrderState orderState)
         {
             if (order.Name != Entry) return;
             if (orderState == OrderState.Filled)

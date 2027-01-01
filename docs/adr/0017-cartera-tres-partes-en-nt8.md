@@ -1,6 +1,6 @@
-# ADR 0017 — Cartera de tres partes en NinjaTrader: solo backtest
+# ADR 0017 — Cartera de tres partes en NinjaTrader: backtest y demo
 
-- **Estado:** aprobado por René el 31/12/2026 (diseño y pase a NinjaTrader; el pase a demo queda pendiente de su autorización).
+- **Estado:** aprobado por René el 31/12/2026 (diseño y pase a NinjaTrader; pase a demo, el 01/01/2027).
 - **Números:** 0015 y 0016 están reservados por los PR 43 y 45.
 
 ## Contexto
@@ -15,7 +15,7 @@ La cartera de tres estrategias a riesgo igual pasó su segunda prueba por el mar
 | 2 | `CarteraRuidoDia` | `NoiseAreaEngine` | MNQ × 4 |
 | 3 | `CarteraCaidas` | `DipEngine` | MNQ × 3, MES × 4, MYM × 6, MNK × 5 |
 
-2. **Solo operan en backtest.** `CarteraBase` no envía órdenes con ninguna otra cuenta (Playback, Sim101, demo o real). Habilitarlas exige autorización de René y otro PR.
+2. **Operan en backtest y en demo, nunca con dinero real.** `CarteraBase` solo envía órdenes en la cuenta Backtest, en la cuenta simulada de su parte y en Playback101. Una cuenta real exige autorización de René y otro PR.
 3. Los tamaños corresponden a USD 250.000 simulados, con los pesos de noviembre de 2025. El FTSE 100, quinto índice de la parte 3, no está en NinjaTrader: su lugar queda vacío y no se reparte.
 4. Serie de 1 minuto y contrato continuo **MergeBackAdjusted**: las reglas usan diferencias de precio o proporciones dentro del día, y sumar una constante al precio casi no las cambia. Sin ajuste, cada vencimiento crearía un salto falso.
 5. Un tick de deslizamiento en órdenes a mercado y stop. El objetivo se llena al tocarlo, como en las pruebas. La comisión se activa en el Strategy Analyzer.
@@ -30,8 +30,21 @@ La cartera de tres estrategias a riesgo igual pasó su segunda prueba por el mar
 
 ## Consecuencias
 - El backtest no confirma nada nuevo: esos años ya se vieron. Sirve para comprobar que NinjaTrader ejecuta las mismas reglas.
-- No usan el bus, RiskGuard ni la recuperación ante cortes. Antes de demo hay que resolver: cortes y reinicios, cambio de vencimiento, una cuenta simulada por parte (las tres operan MNQ) y los límites de caída de 18% y 23%.
+- No usan el bus, RiskGuard ni `LinkRecovery`. Lo que hace falta en demo está en la sección siguiente.
 - La lista de feriados de Tokio llega a 2027.
 
 ## Resultado de la comparación de señales (31/12/2026)
 Con velas de futuros, las señales coinciden con las de las pruebas en 84%, 93% y 84% (partes 1, 2 y 3, esta solo en MNQ y MES): menos del 95% exigido. Con las mismas velas, los motores C# y los programas originales coinciden al 100%, así que la diferencia es de precios, no de código. René decidió seguir y medir la versión en futuros como una prueba nueva (N = 29), con criterio fijado antes de calcular.
+
+## Demo (autorizado por René el 01/01/2027)
+En futuros, el backtest cumplió los cuatro criterios fijados antes de calcular (t 4,35; 91,9% de la ganancia por unidad de riesgo original). Son años ya vistos: la demo busca evidencia nueva.
+
+1. **Una cuenta simulada por parte:** `SimCartera1`, `SimCartera2` y `SimCartera3`. Las tres partes operan MNQ y podrían ir en sentidos opuestos.
+2. **Sin estado propio de posiciones.** Cada arranque rehace la historia con las mismas reglas, y NT8 lleva la cuenta a la posición resultante (`ImmediatelySubmitSynchronizeAccount`). Con un corte de más de unos segundos, NT8 hace lo mismo al volver (`Recalculate`). Consecuencia aceptada: al encender, puede entrar en una operación ya empezada. En una cuenta ajena no se sincroniza nada.
+3. **Historia mínima:** 180, 60 y 400 días (partes 1, 2 y 3). Con menos, no opera.
+4. **Límite de caída común** (`PortfolioGuard`): 18% desde el máximo pausa y 23% descarta, sobre USD 250.000 fijos y sumando las tres cuentas. Tiene que verse en dos lecturas seguidas. Cierra todo y no se levanta solo: lo levanta René borrando `limite.txt`. Archivo dañado o cuenta faltante: no opera.
+5. **Cambio de contrato:** cierra a las 16:00 ET de la víspera del cambio que usa NT8 y deja de operar. Hay que activar la estrategia en el contrato siguiente.
+6. **Rechazos:** la orden se reintenta al minuto siguiente; con 5 rechazos seguidos, cierra y deja de operar. Si rechazan el stop de protección, cierra a mercado.
+7. **Registro** en la carpeta elegida: ejecuciones, eventos, minutos por hora, estado actual y un renglón diario del resultado.
+
+Limitaciones: NT8 no vuelve a activar estrategias después de reiniciarse; el FLATTEN del RPA no conoce estas cuentas; sin conexión, una cuenta simulada no ejecuta sus stops.
