@@ -167,6 +167,11 @@ class GuiUia:
             botones = [d for d in propias if d.element_info.control_type == "Button"]
             if len(botones) > 1 or (accion == "Desconectar" and not propias):
                 raise ErrorGui(f"no se reconoce «{accion}» dentro de {conexion}: {visto}")
+            if accion == "Conectar" and any(
+                (d.element_info.name or "").strip() == "Desconectar" and d.element_info.rectangle.width() > 0
+                for d in dentro
+            ):
+                raise ErrorGui(f"{conexion} ofrece «Desconectar»: ya está conectada en pantalla; no se pulsa")
             # Botón; si no hay, el elemento de más afuera; si tampoco, la entrada (solo al conectar).
             blanco = (botones or propias or [entrada])[0]
             if raton is None and propias and not botones:

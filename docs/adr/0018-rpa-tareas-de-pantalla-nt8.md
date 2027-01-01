@@ -27,3 +27,4 @@ Conectar fuentes de precios, lanzar descargas de historial, compilar y correr ba
 - La estrategia escribe su CSV al terminar el backtest y no procesa la última vela guardada.
 - Prueba completa: compilar tardó 7 s y el pedido de descarga funcionó, sin tramos nuevos que bajar.
 - Desconectar: pulsar la entrada «Simulación», por `Invoke` o con ratón, no tiene efecto. La entrada contiene dos elementos «Desconectar»; ahora se pulsa ese. Falta probarlo, igual que conectar.
+- Las corridas `demo-1` a `demo-6` repiten las seis con el código para demo, en otra carpeta: sirven para comparar operaciones y no reemplazan el resultado original. Las autoriza René al arrancar el plan.
