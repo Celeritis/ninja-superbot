@@ -13,7 +13,7 @@ Conectar fuentes de precios, lanzar descargas de historial, compilar y correr ba
 4. El resultado se confirma con los registros de NinjaTrader y de la descarga, no con la pantalla.
 5. Ante un fallo de acceso se detiene: no reintenta ni escribe claves.
 6. Cada clic va primero por UI Automation. Si en 15 s NinjaTrader no registra ninguna reacción, se repite una sola vez con el ratón, después de comprobar que bajo el puntero está esa entrada y no otra cosa.
-7. Un plan con `seguir` anota la tarea fallida y pasa a la próxima. Mientras falte una corrida de la cartera, el primer desvío detiene igual. Cortan siempre: una estrategia activada, una conexión ajena, un fallo de acceso, un diálogo abierto, una pantalla ilegible o un backtest que no termina.
+7. Un plan con `seguir` anota la tarea fallida y pasa a la próxima. Después de un fallo, las corridas de la cartera que falten se omiten, sin gastarse. Cortan siempre: una estrategia activada, una conexión ajena, un fallo de acceso, un diálogo abierto, una pantalla ilegible o un backtest que no termina.
 8. `--revisar` hace las comprobaciones sin tocar la pantalla.
 
 ## Consecuencias
@@ -29,3 +29,6 @@ Conectar fuentes de precios, lanzar descargas de historial, compilar y correr ba
 - Desconectar: pulsar la entrada «Simulación», por `Invoke` o con ratón, no tiene efecto. La entrada contiene dos elementos «Desconectar»; el botón `btnDisconnect` funcionó al primer `Invoke` el 01/01/2027. Con la conexión cerrada ese botón existe pero sin superficie.
 - Conectar Reproducción no dejó rastro en el registro, ni por `Invoke` ni con ratón. Causa sin confirmar; ahora el menú queda abierto 3 s tras el clic y hay un tercer intento con Enter, solo sobre la entrada activa. Falta probarlo.
 - Las corridas `demo-*` y `demo2-*` repiten las seis con el código para demo, en otra carpeta: sirven para comparar operaciones y no reemplazan el resultado original. Las autoriza René al arrancar el plan.
+
+## Excepción del 01/01/2027: cartera demo
+René aprobó ese día, **por esta única vez**, que el RPA cree tres cuentas simuladas, cargue las cinco estrategias de la cartera demo y las active. Fuera de ese caso sigue vigente la decisión 2. Primero se miden los diálogos con la tarea `medir`, que los abre, anota sus controles y los cierra sin aceptar.

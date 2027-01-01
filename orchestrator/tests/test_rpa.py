@@ -18,7 +18,7 @@ from superbot_rpa.corridas import (
     diferencias,
 )
 from superbot_rpa.ejecutor import Corte, Detenido, Ejecutor
-from superbot_rpa.nt_control import PERMITIDAS, ErrorGui, Menu, Reaccion
+from superbot_rpa.nt_control import _ALTAS, PERMITIDAS, ErrorGui, Menu, Reaccion
 from superbot_rpa.nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from superbot_rpa.tareas import Plan, leer_plan
 
@@ -127,6 +127,10 @@ class Mundo:
         if self.termina:
             (self.corridas / "@@@X_01.xml").write_text("")
         self.al_clic("Ejecute")
+
+    def medir(self, pantalla: str) -> list[str]:
+        self.clics.append(f"medir {pantalla}")
+        return ["diálogo: Window"]
 
     def ventanas(self) -> dict[int, str]:
         return self.abiertas
@@ -273,10 +277,18 @@ def test_fallo_de_acceso_previo_no_se_reintenta(m: Mundo) -> None:
     assert m.clics == []
 
 
-def test_la_cartera_nunca_sigue_tras_un_fallo(m: Mundo) -> None:
-    with pytest.raises(Detenido, match="compilar"):
-        _seguir(m, {"tipo": "compilar"}, C1)
-    assert m.clics == ["F5"]
+def test_la_cartera_se_omite_tras_un_fallo(m: Mundo) -> None:
+    assert _seguir(m, {"tipo": "compilar"}, C1, {"tipo": "medir", "pantalla": "cuentas"}) == 2
+    assert m.clics == ["F5", "medir cuentas"]
+    assert not (m.dll.parent / "marcas").exists()
+
+
+def test_medir_con_ventana_abierta_corta(m: Mundo) -> None:
+    abiertas = iter([{1: "cc"}, {1: "cc", 2: "Nueva estrategia"}])
+    m.ventanas = lambda: next(abiertas)  # type: ignore[method-assign]
+    with pytest.raises(Corte, match="Nueva estrategia"):
+        _seguir(m, {"tipo": "medir", "pantalla": "estrategias"}, CONECTAR)
+    assert m.clics == ["medir estrategias"]
 
 
 def test_despues_de_la_cartera_si_puede_seguir(m: Mundo) -> None:
@@ -457,6 +469,27 @@ def test_compilar_y_probar_exige_un_analizador_nuevo(m: Mundo) -> None:
     with pytest.raises(Detenido, match="cerrá el Analizador"):
         m.correr({"tipo": "compilar"}, {"tipo": "backtest", "corrida": "demo-1"})
     assert m.clics == []
+
+
+def test_medir_solo_anota(m: Mundo) -> None:
+    m.correr({"tipo": "medir", "pantalla": "cuentas"}, {"tipo": "medir", "pantalla": "estrategias"})
+    assert m.clics == ["medir cuentas", "medir estrategias"]
+    assert "  diálogo: Window" in m.notas
+
+
+@pytest.mark.parametrize(
+    ("pantalla", "texto", "sirve"),
+    [
+        ("cuentas", "Agregar cuenta de simulación...", True),
+        ("cuentas", "Conectar cuenta", False),
+        ("cuentas", "Restablecer cuenta de simulación", False),
+        ("estrategias", "Nueva estrategia...", True),
+        ("estrategias", "Activar", False),
+        ("estrategias", "Cerrar estrategia", False),
+    ],
+)
+def test_entradas_de_alta(pantalla: str, texto: str, sirve: bool) -> None:
+    assert bool(_ALTAS[pantalla].entrada.match(texto)) is sirve
 
 
 def test_lectura_pasajera_se_repite_antes_de_ejecutar(m: Mundo) -> None:

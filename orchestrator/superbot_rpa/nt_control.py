@@ -3,6 +3,7 @@
 import re
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
 
@@ -61,6 +62,28 @@ class Gui(Protocol):
     def ejecutar_backtest(self) -> None: ...
 
     def ventanas(self) -> dict[int, str]: ...
+
+    def medir(self, pantalla: str) -> list[str]: ...
+
+
+@dataclass(frozen=True)
+class _Alta:
+    """Dónde se abre un diálogo de alta. La entrada se busca por patrón: el texto exacto no está medido."""
+
+    pestana: re.Pattern[str]
+    entrada: re.Pattern[str]
+
+
+_ALTAS = {
+    "cuentas": _Alta(
+        re.compile(r"^(Cuentas|Accounts)$", re.I),
+        re.compile(r"^(Agregar|Añadir|Nueva|Crear|Add)\b.*\b(simulaci[oó]n|simulada|simulation)\b.*$", re.I),
+    ),
+    "estrategias": _Alta(
+        re.compile(r"^(Estrategias|Strategies)$", re.I),
+        re.compile(r"^(Nueva|Agregar|Añadir|New) (estrategia|strategy)(\.\.\.|…)?$", re.I),
+    ),
+}
 
 
 class GuiUia:
@@ -210,10 +233,6 @@ class GuiUia:
         if ya_reacciono is None:
             entrada.invoke()
             return
-        import win32api
-        import win32con
-        from pywinauto.uia_element_info import UIAElementInfo
-
         nombre = entrada.element_info.name
         buscada = entrada.element_info.runtime_id
         if not buscada or not entrada.is_enabled():
@@ -229,25 +248,42 @@ class GuiUia:
         zona = entrada.rectangle()
         if zona.width() <= 0 or zona.height() <= 0:
             raise ErrorGui(f"la entrada «{nombre}» no está a la vista")
+        GuiUia._clic(entrada, ya_reacciono)
+
+    @staticmethod
+    def _clic(blanco: Any, ya_reacciono: Reaccion, derecho: bool = False, niveles: int = 6) -> None:
+        """La comprobación de qué hay bajo el puntero es lo último antes del clic."""
+        import win32api
+        import win32con
+        from pywinauto.uia_element_info import UIAElementInfo
+
+        nombre = blanco.element_info.name or blanco.element_info.automation_id
+        buscada = blanco.element_info.runtime_id
+        zona = blanco.rectangle()
         punto = (zona.mid_point().x, zona.mid_point().y)
         win32api.SetCursorPos(punto)
         time.sleep(0.2)
         if ya_reacciono():
             return
         debajo: Any = UIAElementInfo.from_point(*punto)
-        for _ in range(6):
+        for _ in range(niveles):
             if debajo is None or debajo.runtime_id == buscada:
                 break
             debajo = debajo.parent
         else:
             debajo = None
-        if debajo is None:
-            raise ErrorGui(f"otra cosa tapa la entrada «{nombre}»; no se pulsa")
+        if not buscada or debajo is None:
+            raise ErrorGui(f"otra cosa tapa «{nombre}»; no se pulsa")
         if tuple(win32api.GetCursorPos()) != punto:
             raise ErrorGui("alguien movió el ratón; no se pulsa")
-        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+        baja, sube = (
+            (win32con.MOUSEEVENTF_RIGHTDOWN, win32con.MOUSEEVENTF_RIGHTUP)
+            if derecho
+            else (win32con.MOUSEEVENTF_LEFTDOWN, win32con.MOUSEEVENTF_LEFTUP)
+        )
+        win32api.mouse_event(baja, 0, 0, 0, 0)
         time.sleep(0.1)
-        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+        win32api.mouse_event(sube, 0, 0, 0, 0)
 
     @staticmethod
     def _cerrar(padre: Any) -> None:
@@ -469,3 +505,103 @@ class GuiUia:
             elemento.iface_selection_item.Select()
         finally:
             combo.collapse()
+
+    # --- Medición de los diálogos de alta. Nunca acepta: abre, lee y cierra.
+
+    def medir(self, pantalla: str) -> list[str]:
+        self._exigir_escritura("no se abre ningún diálogo")
+        alta = _ALTAS[pantalla]
+        centro = self._centro()
+        if centro.is_minimized():
+            centro.restore()
+        centro.set_focus()
+        pestanas = centro.descendants(control_type="TabItem")
+        lineas = ["pestañas: " + "; ".join(self._describir(p) for p in pestanas)]
+        elegidas = [p for p in pestanas if alta.pestana.match((p.element_info.name or "").strip())]
+        if len(elegidas) != 1:
+            return [*lineas, f"no se reconoce la pestaña: {len(elegidas)} candidatas"]
+        elegidas[0].select()
+        time.sleep(1.5)
+        grillas = [
+            d
+            for d in centro.descendants()
+            if (d.element_info.automation_id or "").startswith("grd") and d.rectangle().width() > 0
+        ]
+        lineas.append("grillas: " + "; ".join(self._describir(g) for g in grillas))
+        if len(grillas) != 1:
+            return [*lineas, "no se sabe dónde hacer clic derecho"]
+        antes = set(self.ventanas())
+        self._clic(grillas[0], lambda: False, derecho=True, niveles=30)
+        time.sleep(1.0)
+        entradas = self._menu_contextual()
+        lineas.append("menú: " + "; ".join(self._describir(e) for e in entradas))
+        utiles = [e for e in entradas if alta.entrada.match((e.element_info.name or "").strip())]
+        if len(utiles) != 1:
+            self._cerrar_contextual(entradas)
+            return [*lineas, f"no se reconoce la entrada de alta: {len(utiles)} candidatas"]
+        utiles[0].invoke()
+        dialogo = self._reintentar(lambda: self._nueva(antes), 15.0)
+        try:
+            time.sleep(1.0)
+            lineas += self._volcar(dialogo, "diálogo")
+            if pantalla == "estrategias":
+                lineas += self._medir_estrategia(dialogo)
+        finally:
+            dialogo.close()
+            time.sleep(1.0)
+        return lineas
+
+    def _nueva(self, antes: set[int]) -> Any:
+        nuevas = [
+            w
+            for w in self._app.windows()
+            if w.is_visible() and int(w.handle) not in antes and (w.element_info.name or "").strip()
+        ]
+        if len(nuevas) != 1:
+            raise ErrorGui(f"se esperaba un diálogo nuevo y hay {len(nuevas)}")
+        return nuevas[0]
+
+    def _menu_contextual(self) -> list[Any]:
+        """Entradas a la vista que no son de la barra de menú del Centro de Control."""
+        barra = {m.value for m in Menu}
+        vistas: dict[tuple[int, ...], Any] = {}
+        for ventana in self._app.windows():
+            for d in ventana.descendants(control_type="MenuItem"):
+                info = d.element_info
+                if info.automation_id not in barra and d.rectangle().width() > 0:
+                    vistas[tuple(info.runtime_id)] = d
+        return list(vistas.values())
+
+    def _cerrar_contextual(self, entradas: list[Any]) -> None:
+        if entradas and any(w.is_active() for w in self._app.windows()):
+            entradas[0].type_keys("{ESC}", set_foreground=False)
+
+    def _medir_estrategia(self, dialogo: Any) -> list[str]:
+        """Elige una estrategia propia en la lista para que aparezcan sus parámetros."""
+        nombres = ("SuperBot", "CarteraCaidas")
+        for nombre in nombres:
+            hallados = [
+                d
+                for d in dialogo.descendants()
+                if (d.element_info.name or "").strip() == nombre
+                and d.element_info.control_type in ("TreeItem", "ListItem", "DataItem", "MenuItem")
+            ]
+            if len(hallados) != 1:
+                if nombre == "SuperBot":
+                    continue
+                return [f"no se reconoce {nombre} en el diálogo: {len(hallados)} candidatos"]
+            if nombre == "SuperBot":
+                hallados[0].expand()
+            else:
+                hallados[0].select()
+            time.sleep(1.5)
+        return self._volcar(dialogo, "diálogo con CarteraCaidas")
+
+    @classmethod
+    def _volcar(cls, raiz: Any, titulo: str) -> list[str]:
+        """Tipo, identificador, nombre y posición. No lee valores de los campos."""
+        hijos = raiz.descendants()
+        return [
+            f"{titulo}: {cls._describir(raiz)}",
+            *(f"{titulo} > {cls._describir(h)}" for h in hijos[:600]),
+        ]

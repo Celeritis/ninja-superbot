@@ -38,6 +38,18 @@ class Historial(_Tarea):
     pedido: Pedido
 
 
+class Pantalla(StrEnum):
+    CUENTAS = "cuentas"
+    ESTRATEGIAS = "estrategias"
+
+
+class Medir(_Tarea):
+    """Abre el diálogo de alta, anota sus controles y lo cierra sin aceptar."""
+
+    tipo: Literal["medir"]
+    pantalla: Pantalla
+
+
 class Compilar(_Tarea):
     tipo: Literal["compilar"]
 
@@ -47,13 +59,15 @@ class Backtest(_Tarea):
     corrida: Corrida
 
 
-Tarea = Annotated[Conectar | Desconectar | Historial | Compilar | Backtest, Field(discriminator="tipo")]
+Tarea = Annotated[
+    Conectar | Desconectar | Historial | Medir | Compilar | Backtest, Field(discriminator="tipo")
+]
 
 
 class Plan(_Tarea):
     nombre: str = Field(min_length=1, max_length=80)
     tareas: tuple[Tarea, ...] = Field(min_length=1, max_length=20)
-    # Una tarea fallida se anota y se sigue, salvo que falte alguna corrida de la cartera.
+    # Una tarea fallida se anota y se sigue, salvo las corridas de la cartera, que se omiten.
     seguir: bool = False
 
 

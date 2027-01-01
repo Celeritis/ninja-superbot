@@ -7,7 +7,7 @@ from pathlib import Path
 from .corridas import CORRIDAS, Configuracion, Corrida, diferencias, registros
 from .nt_control import ErrorGui, Gui, Menu, Reaccion
 from .nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
-from .tareas import Backtest, Compilar, Conectar, Conexion, Desconectar, Historial, Pedido, Plan, Tarea
+from .tareas import Backtest, Compilar, Conectar, Conexion, Desconectar, Historial, Medir, Pedido, Plan, Tarea
 
 ESPERA_CONEXION_S = 60.0
 ESPERA_INICIO_S = 15.0
@@ -71,6 +71,10 @@ class Ejecutor:
         fallos = 0
         for numero, tarea in enumerate(plan.tareas, 1):
             rotulo = f"{numero}/{len(plan.tareas)} {tarea.tipo}"
+            if fallos and self._queda_cartera([tarea]):
+                fallos += 1
+                self._anotar(f"{rotulo}: OMITIDA, falló una tarea anterior; la corrida no se gastó")
+                continue
             self._anotar(f"{rotulo}: empieza")
             try:
                 resultado = self._una(tarea)
@@ -80,7 +84,7 @@ class Ejecutor:
             except (Corte, RegistroIlegible):
                 raise
             except Exception as e:  # noqa: BLE001 - la pantalla también falla con errores COM
-                if not plan.seguir or self._queda_cartera(plan.tareas[numero - 1 :]):
+                if not plan.seguir:
                     raise
                 fallos += 1
                 self._anotar(f"{rotulo}: FALLÓ, {type(e).__name__}: {e}")
@@ -89,7 +93,7 @@ class Ejecutor:
 
     @staticmethod
     def _queda_cartera(tareas: Sequence[Tarea]) -> bool:
-        """La tarea fallida o una posterior es de la cartera: ahí el primer desvío siempre detiene."""
+        """Las corridas de la cartera se hacen una sola vez y solo si todo lo anterior salió bien."""
         return any(isinstance(t, Backtest) and CORRIDAS[t.corrida].es_cartera for t in tareas)
 
     def comprobar(self) -> None:
@@ -119,6 +123,17 @@ class Ejecutor:
                 return self._desconectar(tarea.conexion)
             case Historial():
                 return self._historial(tarea.pedido)
+            case Medir():
+                self.comprobar()
+                ventanas = self._gui.ventanas()
+                try:
+                    for linea in self._gui.medir(tarea.pantalla.value):
+                        self._anotar(f"  {linea}")
+                finally:
+                    if nuevas := [v for h, v in self._gui.ventanas().items() if h not in ventanas]:
+                        raise Corte(f"quedó abierta una ventana; cerrala sin aceptar: {', '.join(nuevas)}")
+                self.comprobar()
+                return "pantalla leída, sin guardar nada"
             case Compilar():
                 return self._compilar()
             case Backtest():
