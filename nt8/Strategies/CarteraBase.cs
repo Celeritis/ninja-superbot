@@ -68,6 +68,9 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// <summary>Paso de historia a tiempo real: renovar referencias a órdenes vigentes.</summary>
         protected virtual void OnRealtimeStart() { }
 
+        /// <summary>Entrada propia que sigue pendiente en el mercado, o null. Se cancela al desactivar la estrategia.</summary>
+        protected virtual Order PendingEntry { get { return null; } }
+
         protected virtual void OnOrderChange(Order order, OrderState orderState) { }
 
         /// <summary>Crea el motor puro. Se llama una vez por corrida.</summary>
@@ -149,6 +152,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 SaveExecutions();
                 if (_demo && _enabled)
                 {
+                    CancelPendingEntry();
                     Event("detenida; estrategia " + Signed(Position) + "; cuenta " + Signed(PositionAccount));
                     if (Signed(PositionAccount) != 0)
                         Log(Name + " " + Instrument.FullName + ": detenida con posición abierta en la cuenta. Volver a activarla.", LogLevel.Alert);
@@ -173,23 +177,30 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         private void StartDemo()
         {
             string reason = ConfigurationError();
-            if (reason == null && _claim == null) reason = "ya hay otra estrategia de esta parte activa en la misma cuenta e instrumento";
+            bool duplicate = reason == null && _claim == null;
+            if (!string.IsNullOrEmpty(CarpetaRegistro))
+            {
+                // Primero la carpeta: así queda escrito también por qué no arranca.
+                try
+                {
+                    string folder = CarteraCuenta.Folder(CarpetaRegistro, _playback);
+                    Directory.CreateDirectory(folder);
+                    _folder = folder;
+                }
+                catch (Exception ex) { if (reason == null) reason = "no se pudo crear la carpeta de registro: " + ex.Message; }
+            }
+            if (reason == null && duplicate) reason = "ya hay otra estrategia de esta parte activa en la misma cuenta e instrumento";
             if (reason == null)
             {
                 DateTime now = _playback ? Bars.LastBarTime : Core.Globals.Now;
                 List<KeyValuePair<DateTime, DateTime>> rolls = Instrument.MasterInstrument.RolloverCollection
                     .Select(x => new KeyValuePair<DateTime, DateTime>(x.ContractMonth, x.Date)).ToList();
                 _rollDay = ContractRoll.RollDay(Instrument.Expiry, rolls);
-                try
-                {
-                    _folder = CarteraCuenta.Folder(CarpetaRegistro, _playback);
-                    Directory.CreateDirectory(_folder);
-                }
-                catch (Exception ex) { reason = "no se pudo crear la carpeta de registro: " + ex.Message; }
-                if (reason == null && !ContractRoll.IsDue(SessionFilter.UtcToEt(ToUtc(now)), ContractRoll.StartDay(Instrument.Expiry, rolls)))
+                if (!ContractRoll.IsDue(SessionFilter.UtcToEt(ToUtc(now)), ContractRoll.StartDay(Instrument.Expiry, rolls)))
                     reason = "este contrato todavía no es el principal; usar el anterior";
                 if (reason == null && (Bars.Count == 0 || Bars.GetTime(0) > now.AddDays(-HistoryDays)))
                     reason = "falta historia: necesita " + HistoryDays + " días";
+                if (reason == null) reason = HistoryGap(now);
                 if (reason == null && ContractRoll.IsDue(SessionFilter.UtcToEt(ToUtc(now)), _rollDay))
                     reason = "el contrato ya pasó su fecha de cambio; usar el siguiente";
                 if (reason == null) reason = CarteraCuenta.Check(_folder, _playback, ToUtc(now), true);
@@ -198,7 +209,42 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _enabled = false;
             Log(Name + " " + Instrument.FullName + ": no opera en demo. " + reason, LogLevel.Alert);
             Event("no opera: " + reason);
-            Status(DateTime.UtcNow, reason);
+            if (_claim != null) Status(DateTime.UtcNow, reason); // sin el reclamo, el estado es de la que ya está activa
+        }
+
+        /// <summary>Faltan velas dentro de la historia necesaria: la posición calculada no sería la de las reglas.</summary>
+        private string HistoryGap(DateTime now)
+        {
+            DateTime from = now.AddDays(-HistoryDays);
+            DateTime previous = DateTime.MinValue;
+            for (int i = 0; i <= Bars.Count; i++)
+            {
+                DateTime time = i < Bars.Count ? Bars.GetTime(i) : now;
+                if (time < from) continue;
+                if (previous != DateTime.MinValue && HistoryCheck.IsGap(previous, time))
+                    return "faltan velas entre " + previous.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " y " + time.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+                previous = time;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Una compra pendiente no puede quedar sola en el mercado: se llenaría sin stop. El stop y el objetivo de una posición
+        /// abierta no se tocan, porque la protegen. Va por la cuenta: la estrategia ya terminó.
+        /// </summary>
+        private void CancelPendingEntry()
+        {
+            try
+            {
+                Order entry = PendingEntry;
+                if (entry == null || entry.IsBacktestOrder || Order.IsTerminalState(entry.OrderState)) return;
+                Account.Cancel(new[] { entry });
+                Event("entrada pendiente cancelada al detener");
+            }
+            catch (Exception ex)
+            {
+                Log(Name + " " + Instrument.FullName + ": no se pudo cancelar la entrada pendiente, cancelarla a mano. " + ex.Message, LogLevel.Alert);
+            }
         }
 
         /// <summary>

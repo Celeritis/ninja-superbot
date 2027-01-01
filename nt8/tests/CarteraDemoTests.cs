@@ -169,5 +169,20 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             var gap = new Dictionary<DateTime, DateTime> { { new DateTime(2027, 9, 1), new DateTime(2027, 9, 9) } };
             Assert.Equal(new DateTime(2027, 3, 11), ContractRoll.RollDay(new DateTime(2027, 3, 1), gap));
         }
+
+        [Theory]
+        [InlineData("2027-01-08 17:00", "2027-01-10 18:01", false)] // fin de semana
+        [InlineData("2026-04-02 17:00", "2026-04-05 18:01", false)] // Viernes Santo
+        [InlineData("2026-01-16 17:00", "2026-01-18 18:01", false)] // feriado del lunes: abre el domingo igual
+        [InlineData("2025-12-24 13:15", "2025-12-25 18:01", false)] // Navidad entre semana: 28,8 horas
+        [InlineData("2023-04-04 17:00", "2023-04-14 18:01", true)]  // hueco real en los datos de NT8
+        [InlineData("2027-01-08 17:00", "2027-01-12 18:01", true)]  // falta el lunes entero
+        [InlineData("2027-01-05 17:00", "2027-01-06 23:30", true)]  // falta una rueda entre semana
+        [InlineData("2025-11-28 13:15", "2027-01-03 18:01", true)]  // historia vieja hasta hoy
+        public void Detecta_ruedas_faltantes_en_la_historia(string previous, string next, bool gap)
+        {
+            System.Globalization.CultureInfo ci = System.Globalization.CultureInfo.InvariantCulture;
+            Assert.Equal(gap, HistoryCheck.IsGap(DateTime.Parse(previous, ci), DateTime.Parse(next, ci)));
+        }
     }
 }

@@ -172,4 +172,21 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             return nowEt >= last.AddHours(16);
         }
     }
+
+    /// <summary>Huecos en la historia de velas de 1 minuto.</summary>
+    public static class HistoryCheck
+    {
+        /// <summary>
+        /// Entre dos velas seguidas falta al menos una rueda. El máximo normal es 30 horas entre semana (feriado completo) y
+        /// 80 si en el medio hay un sábado (fin de semana largo de tres días).
+        /// </summary>
+        public static bool IsGap(DateTime previous, DateTime next)
+        {
+            double hours = (next - previous).TotalHours;
+            if (hours <= 30) return false;
+            for (DateTime day = previous.Date; day <= next.Date; day = day.AddDays(1))
+                if (day.DayOfWeek == DayOfWeek.Saturday) return hours > 80;
+            return true;
+        }
+    }
 }

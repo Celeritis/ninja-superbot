@@ -79,6 +79,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             _sent = order;
         }
 
+        protected override Order PendingEntry { get { return _working; } }
+
         protected override void OnRealtimeStart()
         {
             if (_working != null && _working.IsBacktestOrder) _working = GetRealtimeOrder(_working);
