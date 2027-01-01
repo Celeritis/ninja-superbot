@@ -18,3 +18,9 @@ Conectar fuentes de precios, lanzar descargas de historial, compilar y correr ba
 - No reemplaza el arranque automático del ADR 0015; comparte la base de pantalla.
 - El programa controla el nombre de la conexión, no las cuentas que crea. Alcanza mientras no opere.
 - Los textos de menú dependen del idioma español y de la versión 8.1.9.3: un cambio lo detiene.
+
+## Medido el 01/01/2027 (NT8 8.1.9.3)
+- Los 6 backtests de la cartera corrieron por el RPA, uno por vez y sin errores; el ensayo previo usó una estrategia de ejemplo. Cada corrida fue autorizada por René.
+- El fin de un backtest se reconoce por un `.xml` nuevo en `strategyanalyzerlogs`. El botón «Abordar» no se vio durante la corrida. El `.cs` de arranque apareció con la estrategia de ejemplo y no con las propias.
+- La estrategia escribe su CSV al terminar el backtest y no procesa la última vela guardada.
+- Desconectar Simulación con `Invoke` no tuvo efecto: pendiente. Conectar, descargar y compilar siguen sin probar.

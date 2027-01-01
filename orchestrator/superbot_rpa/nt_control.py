@@ -37,7 +37,7 @@ class Gui(Protocol):
 
     def elegir(self, menu: Menu, texto: str) -> None: ...
 
-    def desconectar(self, conexion: str) -> None: ...
+    def desconectar(self, conexion: str) -> str: ...
 
     def compilar(self) -> None: ...
 
@@ -133,8 +133,12 @@ class GuiUia:
         finally:
             self._cerrar(padre)
 
-    def desconectar(self, conexion: str) -> None:
-        """Según la versión, se pulsa la conexión o su submenú «Desconectar»: se mira cuál hay."""
+    def desconectar(self, conexion: str) -> str:
+        """Según la versión, se pulsa la conexión o su submenú «Desconectar»: se mira cuál hay.
+
+        El 01/01/2027 Invoke sobre la conexión no dio error ni tuvo efecto. Devuelve lo que vio, para
+        corregirlo con datos: con el menú cerrado no se puede leer.
+        """
         self._exigir_escritura("no se desconecta")
         if (Menu.CONEXIONES, conexion) not in PERMITIDAS:
             raise ErrorGui(f"conexión no permitida: {conexion}")
@@ -142,10 +146,13 @@ class GuiUia:
         padre.expand()
         try:
             entrada = self._reintentar(lambda: self._entrada(padre, conexion))
+            hijas = [d.element_info.name for d in entrada.descendants()]
+            visto = f"submenú={self._tiene_submenu(entrada)}, habilitada={entrada.is_enabled()}, hijas={hijas}"
             if self._tiene_submenu(entrada):
                 entrada.expand()
                 entrada = self._reintentar(lambda: self._entrada(entrada, "Desconectar"))
             entrada.invoke()
+            return visto
         finally:
             self._cerrar(padre)
 

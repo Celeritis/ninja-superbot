@@ -128,7 +128,7 @@ class Ejecutor:
         if not self._abierta(conexion):
             return "ya estaba desconectada"
         self._sin_descarga()
-        self._gui.desconectar(conexion.value)
+        self._anotar(f"entrada del menú: {self._gui.desconectar(conexion.value)}")
         self._esperar(
             lambda: not self._abierta(conexion), ESPERA_CONEXION_S, f"desconectar {conexion.value}"
         )
