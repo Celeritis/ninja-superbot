@@ -147,8 +147,9 @@ class GuiUia:
         try:
             entrada = self._reintentar(lambda: self._entrada(padre, conexion))
             hijas = [d.element_info.name for d in entrada.descendants()]
-            visto = f"submenú={self._tiene_submenu(entrada)}, habilitada={entrada.is_enabled()}, hijas={hijas}"
-            if self._tiene_submenu(entrada):
+            submenu = self._tiene_submenu(entrada)
+            visto = f"submenú={submenu}, habilitada={entrada.is_enabled()}, hijas={hijas}"
+            if submenu:
                 entrada.expand()
                 entrada = self._reintentar(lambda: self._entrada(entrada, "Desconectar"))
             entrada.invoke()
