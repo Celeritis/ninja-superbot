@@ -36,7 +36,9 @@ class Ejecutor:
         ahora: Callable[[], float] = time.time,
         dormir: Callable[[float], None] = time.sleep,
         carpeta_registro: Path = Path(CARPETA_REGISTRO),
+        marcas: Path = Path(r"C:\NiSuperbotRPA\work\rpa-nt8\marcas"),
     ) -> None:
+        self._marcas = marcas
         self._carpeta = carpeta_registro
         self._gui = gui
         self._registro = registro
@@ -54,8 +56,11 @@ class Ejecutor:
 
     def comprobar(self) -> None:
         """Ninguna estrategia activa y ninguna conexión fuera de Simulación y Reproducción."""
+        self.comprobar_conexiones()
         if any(self._gui.estrategias_activas()):
             raise Detenido("hay una estrategia activada en el Centro de Control")
+
+    def comprobar_conexiones(self) -> None:
         permitidas = {c.value for c in Conexion}
         for nombre, evento in self._registro.ultimo_por_conexion().items():
             if nombre not in permitidas and not evento.desconectada:
@@ -149,15 +154,28 @@ class Ejecutor:
         estado = self._descarga.desde(posicion, archivo)
         if estado.final != "FIN":
             raise Detenido(f"la descarga terminó mal: {estado.final}")
-        return f"terminada, {estado.tramos_ok} tramos nuevos, {len(estado.problemas)} con problemas"
+        # Un tramo vacío es normal: un contrato ya vencido no tiene velas. Se informa y se sigue.
+        fallidos = [p for p in estado.problemas if not p.startswith("VACIO")]
+        if fallidos:
+            raise Detenido(f"la descarga quedó incompleta: {len(fallidos)} tramos, p. ej. {fallidos[0]}")
+        return f"terminada, {estado.tramos_ok} tramos nuevos, {len(estado.problemas)} vacíos"
 
     def _compilar(self) -> str:
         self.comprobar()
         self._sin_descarga()
-        antes = self._dll.stat().st_mtime_ns
+        antes = previo = self._dll.stat().st_mtime_ns
         self._gui.compilar()
+
+        def estable() -> bool:
+            # Cambió y lleva una vuelta sin cambiar: ya no se está escribiendo.
+            nonlocal previo
+            actual = self._dll.stat().st_mtime_ns
+            listo = actual != antes and actual == previo
+            previo = actual
+            return listo
+
         self._esperar(
-            lambda: self._dll.stat().st_mtime_ns != antes,
+            estable,
             ESPERA_COMPILAR_S,
             "compilar; revisá los errores en el Editor de NinjaScript",
         )
@@ -173,20 +191,29 @@ class Ejecutor:
                 raise Detenido(f"no existe la carpeta {self._carpeta}")
             if registros(self._carpeta, config):
                 raise Detenido(f"la corrida {corrida} ya tiene registro; no se repite")
+            if self._marca(corrida).exists():
+                raise Detenido(f"la corrida {corrida} ya se intentó; no se repite sin revisarla")
         self._gui.preparar_backtest(config)
         malos = self._gui.diferencias_backtest(config)
         if malos:
             raise Detenido("la configuración en pantalla no coincide: " + "; ".join(malos))
         self._anotar(f"configuración verificada: {config.estrategia}, {config.instrumento}")
         self.comprobar()
+        if self._gui.backtest_corriendo():
+            raise Detenido("ya hay un backtest corriendo")
         ventanas = self._gui.ventanas()
+        if config.es_cartera:
+            # Antes de ejecutar: si algo falla después, la corrida igual cuenta como hecha.
+            self._marcas.mkdir(parents=True, exist_ok=True)
+            with self._marca(corrida).open("x", encoding="utf-8") as f:
+                f.write(f"{config.estrategia} {config.instrumento}\n")
         self._gui.ejecutar_backtest()
         self._esperar_backtest(config.limite_s)
         nuevas = [v for h, v in self._gui.ventanas().items() if h not in ventanas]
         if nuevas:
             raise Detenido(f"NinjaTrader abrió una ventana inesperada: {', '.join(sorted(nuevas))}")
         if not config.es_cartera:
-            return "terminado"
+            return "dejó de correr; falta confirmar el resultado en la ventana"
         self._esperar(
             lambda: bool(registros(self._carpeta, config)),
             ESPERA_REGISTRO_S,
@@ -198,7 +225,10 @@ class Ejecutor:
         malos = diferencias(archivos[0], config)
         if malos:
             raise Detenido("el registro no coincide con lo pedido: " + "; ".join(malos))
-        return f"terminado, registro {archivos[0].name}"
+        return f"terminado, registro {archivos[0].name}; falta el control de cobertura de velas"
+
+    def _marca(self, corrida: Corrida) -> Path:
+        return self._marcas / f"corrida-{corrida}.intentada"
 
     def _esperar_backtest(self, limite_s: float) -> None:
         inicio = self._ahora()

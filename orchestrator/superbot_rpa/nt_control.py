@@ -4,7 +4,6 @@ import re
 import time
 from collections.abc import Callable
 from enum import StrEnum
-from pathlib import Path
 from typing import Any, Protocol
 
 from .corridas import Ajuste, Configuracion, Editor
@@ -51,8 +50,6 @@ class Gui(Protocol):
     def backtest_corriendo(self) -> bool: ...
 
     def ventanas(self) -> dict[int, str]: ...
-
-    def captura(self, destino: Path) -> None: ...
 
 
 class GuiUia:
@@ -109,6 +106,9 @@ class GuiUia:
         ]
         if len(celdas) != len(casillas):
             raise ErrorGui(f"la lista de estrategias no cierra: {len(celdas)} y {len(casillas)}")
+        filas = self._uno(grilla, name="Records", control_type="DataGrid").iface_grid.CurrentRowCount
+        if filas != len(celdas):
+            raise ErrorGui(f"la lista de estrategias no está completa a la vista: {len(celdas)} de {filas}")
         valores = [str(c.iface_value.CurrentValue).strip().lower() for c in celdas]
         if any(v not in ("true", "false") for v in valores):
             raise ErrorGui("no se pudo leer si una estrategia está activada")
@@ -211,6 +211,8 @@ class GuiUia:
             self.elegir(Menu.NUEVA, "Analizador de Estrategia")
             self._reintentar(self._analizador, 20.0)
             time.sleep(2.0)
+        if self.backtest_corriendo():
+            raise ErrorGui("ya hay un backtest corriendo")
         ventana = self._analizador()
         if ventana.is_minimized():
             ventana.restore()
@@ -350,10 +352,3 @@ class GuiUia:
             elemento.iface_selection_item.Select()
         finally:
             combo.collapse()
-
-    def captura(self, destino: Path) -> None:
-        imagen = self._centro().capture_as_image()
-        if imagen is None:
-            raise ErrorGui("no se pudo capturar la pantalla")
-        destino.parent.mkdir(parents=True, exist_ok=True)
-        imagen.save(destino)

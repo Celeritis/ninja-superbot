@@ -1,3 +1,4 @@
+import os
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -8,7 +9,7 @@ from pydantic import ValidationError
 from superbot_rpa.corridas import COMISION, CORRIDAS, HORARIO, Configuracion, Corrida, diferencias
 from superbot_rpa.ejecutor import Detenido, Ejecutor
 from superbot_rpa.nt_control import PERMITIDAS, Menu
-from superbot_rpa.nt_log import RegistroDescarga, RegistroNt
+from superbot_rpa.nt_log import RegistroDescarga, RegistroIlegible, RegistroNt
 from superbot_rpa.tareas import Plan, leer_plan
 
 INICIO = datetime(2027, 1, 1, 13, 0, 0)
@@ -39,9 +40,10 @@ class Mundo:
             ahora=lambda: self.reloj,
             dormir=self._dormir,
             carpeta_registro=raiz,
+            marcas=raiz / "marcas",
         )
         self.malos: list[str] = []
-        self.corriendo = [True, True, False, False, False]
+        self.corriendo = [False, True, True, False, False, False]
         self.abiertas = {1: "cc"}
 
     def _dormir(self, s: float) -> None:
@@ -86,8 +88,6 @@ class Mundo:
 
     def ventanas(self) -> dict[int, str]:
         return self.abiertas
-
-    def captura(self, destino: Path) -> None: ...
 
     def correr(self, *tareas: dict[str, str]) -> None:
         self.ejecutor.correr(Plan.model_validate({"nombre": "t", "tareas": tareas}))
@@ -177,7 +177,7 @@ def test_historial_completo(m: Mundo) -> None:
     m.conexion("Simulación", "Connected")
     m.al_clic = lambda _: m.bajar("INICIO pedido_prueba.txt | 8 tramos", "OK a | 5 | b", "VACIO c", "FIN")
     m.correr(HISTORIAL)
-    assert "terminada, 1 tramos nuevos, 1 con problemas" in m.notas[-1]
+    assert "terminada, 1 tramos nuevos, 1 vacíos" in m.notas[-1]
 
 
 def test_historial_detenido_es_error(m: Mundo) -> None:
@@ -208,6 +208,50 @@ def test_descarga_muerta_no_bloquea(m: Mundo) -> None:
 def test_linea_a_medio_escribir_no_cuenta(m: Mundo) -> None:
     m.bajada.write_bytes(b"2027-01-01T16:37:07Z INICIO p.txt | 8 tramos\r\n2027-01-01T16:37:07Z FI")
     assert RegistroDescarga(m.bajada).cantidad() == 1
+
+
+def test_descarga_con_fallos_no_es_exito(m: Mundo) -> None:
+    m.conexion("Simulación", "Connected")
+    m.al_clic = lambda _: m.bajar("INICIO pedido_prueba.txt | 8 tramos", "FALLO x", "FIN")
+    with pytest.raises(Detenido, match="incompleta"):
+        m.correr(HISTORIAL)
+
+
+def test_sin_registro_no_se_pulsa_nada(m: Mundo) -> None:
+    m.nt.unlink()
+    with pytest.raises(RegistroIlegible):
+        m.correr(CONECTAR)
+    assert m.clics == []
+
+
+def test_formato_desconocido_no_se_ignora(m: Mundo) -> None:
+    m.nt.write_text("2027-01-01 13:30:00|Simulación: Primary connection=Connected\n", encoding="utf-8")
+    with pytest.raises(RegistroIlegible):
+        m.ejecutor.comprobar()
+
+
+def test_corrida_fallida_no_se_repite(m: Mundo) -> None:
+    m.corriendo = []
+    with pytest.raises(Detenido, match="no se vio arrancar"):
+        m.correr(C1)
+    m.clics.clear()
+    m.corriendo = [False, True, False, False, False]
+    with pytest.raises(Detenido, match="ya se intentó"):
+        m.correr(C1)
+    assert m.clics == []
+
+
+def test_no_ejecuta_encima_de_otro_backtest(m: Mundo) -> None:
+    m.corriendo = [True]
+    with pytest.raises(Detenido, match="ya hay un backtest"):
+        m.correr(C1)
+    assert "Ejecute" not in m.clics
+
+
+def test_compila_cuando_la_dll_se_estabiliza(m: Mundo) -> None:
+    m.al_clic = lambda _: os.utime(m.dll, (1, 1))
+    m.correr({"tipo": "compilar"})
+    assert m.notas[-1].endswith("compilado")
 
 
 def test_compilar_exige_dll_nueva(m: Mundo) -> None:
@@ -285,7 +329,7 @@ def test_backtest_sin_arranque_visible_se_detiene(m: Mundo) -> None:
 
 
 def test_backtest_sin_fin_se_detiene(m: Mundo) -> None:
-    m.corriendo = [True] * 5000
+    m.corriendo = [False] + [True] * 5000
     with pytest.raises(Detenido, match="no terminó"):
         m.correr({"tipo": "backtest", "corrida": "ejemplo"})
 

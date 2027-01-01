@@ -19,6 +19,10 @@ DESCONECTADA = "Disconnected"
 FALLO_ACCESO = "Logon failed"
 
 
+class RegistroIlegible(Exception):
+    """No se puede saber el estado de las conexiones."""
+
+
 @dataclass(frozen=True)
 class EventoConexion:
     conexion: str
@@ -39,7 +43,9 @@ class EventoConexion:
 
 
 def _texto(ruta: Path) -> str:
+    # Solo líneas completas: la última puede estar a medio escribir, incluso a mitad de un carácter.
     crudo = ruta.read_bytes()
+    crudo = crudo[: crudo.rfind(b"\n") + 1]
     try:
         return crudo.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -60,9 +66,13 @@ class RegistroNt:
             for p in self._carpeta.iterdir()
             if _NOMBRE_LOG.match(p.name) and p.stat().st_mtime >= self._desde.timestamp()
         )
+        if not archivos:
+            raise RegistroIlegible("no encuentro el registro de esta sesión de NinjaTrader")
         for archivo in archivos:
             for linea in _texto(archivo).splitlines():
                 estado = _ESTADO.match(linea)
+                if estado is None and "Primary connection=" in linea:
+                    raise RegistroIlegible("el registro de NinjaTrader tiene un formato desconocido")
                 hallado = estado or _FALLO.match(linea)
                 if hallado is None or datetime.fromisoformat(hallado["ts"]) < self._desde:
                     continue
@@ -97,9 +107,7 @@ class RegistroDescarga:
     def _mensajes(self) -> list[str]:
         if not self._ruta.exists():
             return []
-        # La última línea puede estar a medio escribir: solo cuentan las terminadas en fin de línea.
-        completas = _texto(self._ruta).split("\n")[:-1]
-        return [linea.strip().partition(" ")[2] for linea in completas if linea.strip()]
+        return [x.strip().partition(" ")[2] for x in _texto(self._ruta).splitlines() if x.strip()]
 
     def cantidad(self) -> int:
         return len(self._mensajes())

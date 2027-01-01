@@ -3,7 +3,7 @@
 import argparse
 import os
 import sys
-import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -12,8 +12,8 @@ import psutil
 from .corridas import CORRIDAS
 from .ejecutor import Detenido, Ejecutor
 from .nt_control import ErrorGui, GuiUia
-from .nt_log import RegistroDescarga, RegistroNt
-from .tareas import Backtest, leer_plan
+from .nt_log import RegistroDescarga, RegistroIlegible, RegistroNt
+from .tareas import Backtest, Plan, leer_plan
 
 DOCUMENTOS = Path.home() / "Documents" / "NinjaTrader 8"
 DESCARGA = Path(r"C:\NiSuperbotRPA\work\nt8-historial\descarga.log")
@@ -28,16 +28,35 @@ def _ninjatrader() -> psutil.Process:
 
 
 def _tomar_cerrojo(ruta: Path) -> None:
-    """Un solo RPA a la vez. Un cerrojo de un proceso muerto se reemplaza."""
+    """Un solo RPA a la vez. Un cerrojo viejo no se pisa solo: dos arranques podrían quedar adentro."""
     try:
         with ruta.open("x", encoding="ascii") as f:
             f.write(str(os.getpid()))
     except FileExistsError:
-        texto = ruta.read_text(encoding="ascii").strip()
-        if not texto.isdigit() or psutil.pid_exists(int(texto)):
-            raise Detenido(f"ya hay otro RPA corriendo (si no es así, borrá {ruta})") from None
-        ruta.unlink()
-        _tomar_cerrojo(ruta)
+        raise Detenido(f"ya hay otro RPA corriendo (si no es así, borrá {ruta})") from None
+
+
+def _revisar(gui: GuiUia, ejecutor: Ejecutor, plan: Plan, anotar: Callable[[str], None]) -> int:
+    """Lee y compara sin tocar la pantalla. 0 = todo leído; 3 = algo no se pudo leer."""
+    ejecutor.comprobar_conexiones()
+    anotar("conexiones: correctas")
+    completa = True
+    try:
+        ejecutor.comprobar()
+        anotar("estrategias: ninguna activada")
+    except ErrorGui as e:
+        completa = False
+        anotar(f"estrategias: sin comprobar, {e}")
+    for tarea in plan.tareas:
+        if isinstance(tarea, Backtest):
+            try:
+                malos = gui.diferencias_backtest(CORRIDAS[tarea.corrida])
+                anotar(f"backtest {tarea.corrida}, falta ajustar: {'; '.join(malos) or 'nada'}")
+            except ErrorGui as e:
+                completa = False
+                anotar(f"backtest {tarea.corrida}: no se pudo leer, {e}")
+    anotar("REVISIÓN COMPLETA" if completa else "REVISIÓN INCOMPLETA")
+    return 0 if completa else 3
 
 
 def main() -> int:
@@ -72,7 +91,6 @@ def main() -> int:
             return 2
 
     cerrojo = SALIDA / "rpa.lock"
-    gui: GuiUia | None = None
     tomado = False
     try:
         _tomar_cerrojo(cerrojo)
@@ -86,35 +104,22 @@ def main() -> int:
             DOCUMENTOS / "bin" / "Custom" / "NinjaTrader.Custom.dll",
             anotar,
         )
-        try:
-            ejecutor.comprobar()
-            anotar("comprobación inicial correcta: ninguna estrategia activada")
-        except ErrorGui as e:
-            if not revisar:
-                raise
-            anotar(f"sin comprobar las estrategias: {e}")
         if revisar:
-            for tarea in plan.tareas:
-                if isinstance(tarea, Backtest):
-                    malos = gui.diferencias_backtest(CORRIDAS[tarea.corrida])
-                    anotar(f"backtest {tarea.corrida}, falta ajustar: {'; '.join(malos) or 'nada'}")
-        else:
-            time.sleep(1)
-            ejecutor.correr(plan)
+            return _revisar(gui, ejecutor, plan, anotar)
+        ejecutor.comprobar()
+        anotar("comprobación inicial correcta: ninguna estrategia activada")
+        ejecutor.correr(plan)
         anotar("TERMINADO")
         return 0
-    except (Detenido, ErrorGui) as e:
+    except (Detenido, ErrorGui, RegistroIlegible) as e:
         anotar(f"DETENIDO: {e}")
+    except KeyboardInterrupt:
+        anotar("DETENIDO por el usuario; lo que NinjaTrader esté haciendo sigue en marcha")
     except Exception as e:  # noqa: BLE001 - tope del programa: se informa y no se sigue
         anotar(f"DETENIDO por un error inesperado: {type(e).__name__}: {e}")
     finally:
         if tomado:
             cerrojo.unlink(missing_ok=True)
-    if gui is not None and not revisar:
-        try:
-            gui.captura(SALIDA / "logs" / "screens" / f"{sello}.png")
-        except Exception as e:  # noqa: BLE001 - la captura es un extra
-            anotar(f"sin captura de pantalla: {type(e).__name__}")
     return 1
 
 
