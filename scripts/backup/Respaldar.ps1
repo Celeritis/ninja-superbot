@@ -75,7 +75,7 @@ if (-not $CarpetasWork) {
 $CarpetasWork = @($CarpetasWork | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 foreach ($c in $CarpetasWork) {
   $o = Join-Path $Proyecto "work\$c"
-  if (Test-Path -LiteralPath $o) { $componentes += @{ Nombre = "work\$c"; Origen = $o; Rutas = @(); Nombres = @('.venv', '__pycache__') } }
+  if (Test-Path -LiteralPath $o) { $componentes += @{ Nombre = "work\$c"; Origen = $o; Rutas = @(); Nombres = @('.venv', 'venv', '__pycache__') } }
   else { $ausentes += $c; Write-Warning "No existe, no se respalda: $o" }
 }
 if (Test-Path -LiteralPath (Join-Path $Proyecto 'config')) { $componentes += @{ Nombre = 'config'; Origen = (Join-Path $Proyecto 'config'); Rutas = @(); Nombres = @() } }

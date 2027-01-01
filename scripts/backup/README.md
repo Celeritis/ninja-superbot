@@ -14,7 +14,7 @@ Copia cifrada de la instalación completa, sin cerrar NinjaTrader. Requiere Wind
 
 ## Qué incluye
 - `Documents\NinjaTrader 8`: código, plantillas, espacios de trabajo, configuración, base de datos e historial. Sin cachés ni navegador embebido. Reproducción (`db\replay`), solo con `-ConReproduccion`.
-- `C:\SuperBot`, `config` y todas las carpetas de `work` (sin `.venv`, `respaldos` ni `backup-nt8`), volcado de PostgreSQL, tareas programadas `SuperBot*` y accesos del Escritorio.
+- `C:\SuperBot`, `config` y todas las carpetas de `work` (sin `.venv`, `venv`, `respaldos` ni `backup-nt8`), volcado de PostgreSQL, tareas programadas `SuperBot*` y accesos del Escritorio.
 - `-Extras` agrega archivos sueltos, como el instalador de NinjaTrader de la misma versión.
 
 ## Qué no incluye
