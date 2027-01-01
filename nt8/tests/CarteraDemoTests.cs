@@ -170,19 +170,44 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Assert.Equal(new DateTime(2027, 3, 11), ContractRoll.RollDay(new DateTime(2027, 3, 1), gap));
         }
 
-        [Theory]
-        [InlineData("2027-01-08 17:00", "2027-01-10 18:01", false)] // fin de semana
-        [InlineData("2026-04-02 17:00", "2026-04-05 18:01", false)] // Viernes Santo
-        [InlineData("2026-01-16 17:00", "2026-01-18 18:01", false)] // feriado del lunes: abre el domingo igual
-        [InlineData("2025-12-24 13:15", "2025-12-25 18:01", false)] // Navidad entre semana: 28,8 horas
-        [InlineData("2023-04-04 17:00", "2023-04-14 18:01", true)]  // hueco real en los datos de NT8
-        [InlineData("2027-01-08 17:00", "2027-01-12 18:01", true)]  // falta el lunes entero
-        [InlineData("2027-01-05 17:00", "2027-01-06 23:30", true)]  // falta una rueda entre semana
-        [InlineData("2025-11-28 13:15", "2027-01-03 18:01", true)]  // historia vieja hasta hoy
-        public void Detecta_ruedas_faltantes_en_la_historia(string previous, string next, bool gap)
+        // Historia de prueba: todos los minutos de las ruedas de diciembre de 2025 y enero de 2026.
+        private static HistoryCheck History(DateTime? without, int minutes)
         {
-            System.Globalization.CultureInfo ci = System.Globalization.CultureInfo.InvariantCulture;
-            Assert.Equal(gap, HistoryCheck.IsGap(DateTime.Parse(previous, ci), DateTime.Parse(next, ci)));
+            var check = new HistoryCheck();
+            for (DateTime d = new DateTime(2025, 11, 20); d <= new DateTime(2026, 1, 16); d = d.AddDays(1))
+            {
+                if (!MarketCalendar.IsSession(CashMarket.NewYork, d)) continue;
+                int total = (int)(MarketCalendar.Close(CashMarket.NewYork, d) - MarketCalendar.Open(CashMarket.NewYork)).TotalMinutes;
+                if (d == without) total = minutes;
+                for (int m = 1; m <= total; m++) check.Add(d.AddHours(9.5).AddMinutes(m));
+            }
+            return check;
+        }
+
+        [Fact]
+        public void Historia_completa_con_feriados_y_cierres_tempranos_no_tiene_huecos()
+        {
+            Assert.Null(History(null, 0).FirstMissing(new DateTime(2025, 11, 20, 12, 0, 0), new DateTime(2026, 1, 18, 18, 1, 0)));
+            // La rueda en curso todavía no se exige.
+            Assert.Null(History(null, 0).FirstMissing(new DateTime(2025, 11, 20), new DateTime(2026, 1, 20, 15, 59, 0)));
+        }
+
+        [Theory]
+        [InlineData("2025-12-10", 0)]   // miércoles
+        [InlineData("2025-12-12", 0)]   // viernes
+        [InlineData("2025-12-15", 0)]   // lunes
+        [InlineData("2025-12-24", 100)] // cierre temprano incompleto
+        [InlineData("2025-12-10", 290)] // menos de tres cuartos
+        public void Detecta_una_sola_rueda_faltante(string day, int minutes)
+        {
+            DateTime d = DateTime.Parse(day, System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Equal(d, History(d, minutes).FirstMissing(new DateTime(2025, 11, 20), new DateTime(2026, 1, 18, 18, 1, 0)));
+        }
+
+        [Fact]
+        public void Historia_vieja_falta_desde_la_primera_rueda_sin_velas()
+        {
+            Assert.Equal(new DateTime(2026, 1, 20), History(null, 0).FirstMissing(new DateTime(2025, 11, 20), new DateTime(2026, 2, 2)));
         }
     }
 }

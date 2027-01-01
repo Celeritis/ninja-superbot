@@ -133,8 +133,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                     Log(Name + ": sin operar. Requiere backtest o la cuenta simulada de esta parte, velas de 1 minuto, horario completo y el futuro que corresponde.", LogLevel.Warning);
                 else if (_demo)
                 {
+                    bool late = _claim == null;
                     Arm(); // si en Configure faltaba algo o seguía viva la instancia anterior
                     StartDemo();
+                    if (late && _claim != null) Event("cuenta reclamada al cargar los datos; comprobar que sincronice");
                 }
                 CreateEngine();
             }
@@ -173,7 +175,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             else OnLiveMinute(utc);
         }
 
-        /// <summary>Condiciones para operar en demo. Si falta alguna no opera y NT8 deja la cuenta sin posición.</summary>
+        /// <summary>Condiciones para operar en demo. Si falta alguna no opera; lo que tenga la cuenta se cierra a mano.</summary>
         private void StartDemo()
         {
             string reason = ConfigurationError();
@@ -207,25 +209,25 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             }
             if (reason == null) return;
             _enabled = false;
+            int held = Signed(PositionAccount);
+            if (held != 0 && !duplicate) reason += ". La cuenta tiene " + held + " y puede estar sin stop: cerrarla a mano si no vuelve a cero";
             Log(Name + " " + Instrument.FullName + ": no opera en demo. " + reason, LogLevel.Alert);
             Event("no opera: " + reason);
             if (_claim != null) Status(DateTime.UtcNow, reason); // sin el reclamo, el estado es de la que ya está activa
         }
 
-        /// <summary>Faltan velas dentro de la historia necesaria: la posición calculada no sería la de las reglas.</summary>
+        /// <summary>Falta una rueda en la historia necesaria: la posición calculada no sería la de las reglas.</summary>
         private string HistoryGap(DateTime now)
         {
             DateTime from = now.AddDays(-HistoryDays);
-            DateTime previous = DateTime.MinValue;
-            for (int i = 0; i <= Bars.Count; i++)
+            var check = new HistoryCheck();
+            for (int i = 0; i < Bars.Count; i++)
             {
-                DateTime time = i < Bars.Count ? Bars.GetTime(i) : now;
-                if (time < from) continue;
-                if (previous != DateTime.MinValue && HistoryCheck.IsGap(previous, time))
-                    return "faltan velas entre " + previous.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " y " + time.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-                previous = time;
+                DateTime time = Bars.GetTime(i);
+                if (time >= from) check.Add(SessionFilter.UtcToEt(ToUtc(time)));
             }
-            return null;
+            DateTime? missing = check.FirstMissing(SessionFilter.UtcToEt(ToUtc(from)), SessionFilter.UtcToEt(ToUtc(now)));
+            return missing == null ? null : "faltan velas del " + missing.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         }
 
         /// <summary>
@@ -239,7 +241,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 Order entry = PendingEntry;
                 if (entry == null || entry.IsBacktestOrder || Order.IsTerminalState(entry.OrderState)) return;
                 Account.Cancel(new[] { entry });
-                Event("entrada pendiente cancelada al detener");
+                Event("al detener se pidió cancelar la entrada pendiente; verificar que no quede orden ni posición");
             }
             catch (Exception ex)
             {
@@ -253,8 +255,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         /// </summary>
         private void Arm()
         {
-            if (!CarteraCuenta.IsAllowed(Account, Part)) return;
-            bool ready = ConfigurationError() == null && (_claim != null || ClaimAccount());
+            // Siempre se asigna: una plantilla o un espacio de trabajo guardado puede traer otro valor.
+            bool ready = CarteraCuenta.IsAllowed(Account, Part) && ConfigurationError() == null && (_claim != null || ClaimAccount());
             StartBehavior = ready ? StartBehavior.ImmediatelySubmitSynchronizeAccount : StartBehavior.WaitUntilFlat;
         }
 
@@ -357,7 +359,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
 
         private static int Signed(Position position)
         {
-            if (position.MarketPosition == MarketPosition.Flat) return 0;
+            if (position == null || position.MarketPosition == MarketPosition.Flat) return 0;
             return position.MarketPosition == MarketPosition.Long ? position.Quantity : -position.Quantity;
         }
 

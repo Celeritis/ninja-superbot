@@ -173,20 +173,37 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         }
     }
 
-    /// <summary>Huecos en la historia de velas de 1 minuto.</summary>
-    public static class HistoryCheck
+    /// <summary>Ruedas de Nueva York sin velas suficientes en la historia de 1 minuto.</summary>
+    public sealed class HistoryCheck
     {
-        /// <summary>
-        /// Entre dos velas seguidas falta al menos una rueda. El máximo normal es 30 horas entre semana (feriado completo) y
-        /// 80 si en el medio hay un sábado (fin de semana largo de tres días).
-        /// </summary>
-        public static bool IsGap(DateTime previous, DateTime next)
+        private readonly Dictionary<DateTime, int> _minutes = new Dictionary<DateTime, int>();
+
+        /// <param name="endEt">Cierre de la vela, en ET.</param>
+        public void Add(DateTime endEt)
         {
-            double hours = (next - previous).TotalHours;
-            if (hours <= 30) return false;
-            for (DateTime day = previous.Date; day <= next.Date; day = day.AddDays(1))
-                if (day.DayOfWeek == DayOfWeek.Saturday) return hours > 80;
-            return true;
+            TimeSpan time = endEt.TimeOfDay;
+            if (time <= new TimeSpan(9, 30, 0) || time > new TimeSpan(16, 0, 0)) return;
+            int count;
+            _minutes.TryGetValue(endEt.Date, out count);
+            _minutes[endEt.Date] = count + 1;
+        }
+
+        /// <summary>
+        /// Primera rueda ya cerrada, desde el día siguiente a <paramref name="fromEt"/>, con menos de tres cuartos de sus
+        /// minutos. Null si no falta ninguna.
+        /// </summary>
+        public DateTime? FirstMissing(DateTime fromEt, DateTime nowEt)
+        {
+            for (DateTime day = fromEt.Date.AddDays(1); day <= nowEt.Date; day = day.AddDays(1))
+            {
+                if (!MarketCalendar.IsSession(CashMarket.NewYork, day)) continue;
+                TimeSpan close = MarketCalendar.Close(CashMarket.NewYork, day);
+                if (nowEt < day + close) break;
+                int count;
+                _minutes.TryGetValue(day, out count);
+                if (count < 0.75 * (close - MarketCalendar.Open(CashMarket.NewYork)).TotalMinutes) return day;
+            }
+            return null;
         }
     }
 }
