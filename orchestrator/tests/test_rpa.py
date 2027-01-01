@@ -41,7 +41,9 @@ class Mundo:
         self.activas: list[bool] = [False]
         self.antes_del_raton: Callable[[], None] = lambda: None
         self.dialogos: list[str] = []
+        self.dormidas: Callable[[], None] = lambda: None
         self.ilegible = False
+        self.analizador = False
         self.al_clic: Callable[[str], None] = lambda _: None
         self.reloj = datetime.now().timestamp()
         self.notas: list[str] = []
@@ -63,6 +65,7 @@ class Mundo:
 
     def _dormir(self, s: float) -> None:
         self.reloj += s
+        self.dormidas()
 
     def conexion(self, nombre: str, pri: str, pre: str | None = None, hora: str = "13:30:00") -> None:
         with self.nt.open("a", encoding="utf-8") as f:
@@ -83,6 +86,9 @@ class Mundo:
 
     def abrir_editor(self) -> None:
         pass
+
+    def analizador_abierto(self) -> bool:
+        return self.analizador
 
     def elegir(self, menu: Menu, texto: str, raton: Reaccion | None = None) -> None:
         assert (menu, texto) in PERMITIDAS
@@ -429,6 +435,20 @@ def test_backtest_no_ejecuta_si_la_pantalla_no_coincide(m: Mundo) -> None:
     with pytest.raises(Detenido, match="no coincide: Slippage"):
         m.correr(C1)
     assert "Ejecute" not in m.clics
+
+
+def test_compilar_y_probar_exige_un_analizador_nuevo(m: Mundo) -> None:
+    m.analizador = True
+    with pytest.raises(Detenido, match="cerrá el Analizador"):
+        m.correr({"tipo": "compilar"}, {"tipo": "backtest", "corrida": "demo-1"})
+    assert m.clics == []
+
+
+def test_lectura_pasajera_se_repite_antes_de_ejecutar(m: Mundo) -> None:
+    m.malos = ["comisión: no está en pantalla"]
+    m.dormidas = lambda: m.malos.clear()
+    m.correr({"tipo": "backtest", "corrida": "ejemplo"})
+    assert m.clics == ["preparar", "preparar", "Ejecute"]
 
 
 def test_backtest_cartera_controla_el_registro(m: Mundo) -> None:

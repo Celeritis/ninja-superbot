@@ -50,6 +50,8 @@ class Gui(Protocol):
 
     def abrir_editor(self) -> None: ...
 
+    def analizador_abierto(self) -> bool: ...
+
     def compilar(self) -> None: ...
 
     def preparar_backtest(self, config: Configuracion) -> None: ...
@@ -275,10 +277,24 @@ class GuiUia:
 
     def abrir_editor(self) -> None:
         self._exigir_escritura("no se abre el Editor")
-        if not any(w.element_info.automation_id == "NinjaScriptEditorWindow" for w in self._app.windows()):
-            self.elegir(Menu.NUEVA, "Editor de NinjaScript")
-            self._reintentar(lambda: self._ventana("NinjaScriptEditorWindow"), 30.0)
-            time.sleep(3.0)
+        self._abrir_ventana("NinjaScriptEditorWindow", "Editor de NinjaScript")
+
+    def analizador_abierto(self) -> bool:
+        return self._abierta("StrategyAnalyzerWindow")
+
+    def _abierta(self, auto_id: str) -> bool:
+        return any(w.element_info.automation_id == auto_id for w in self._app.windows())
+
+    def _abrir_ventana(self, auto_id: str, texto: str) -> None:
+        if self._abierta(auto_id):
+            return
+        self.elegir(Menu.NUEVA, texto)
+        try:
+            self._reintentar(lambda: self._ventana(auto_id), 20.0)
+        except ErrorGui:
+            self.elegir(Menu.NUEVA, texto, lambda: self._abierta(auto_id))
+            self._reintentar(lambda: self._ventana(auto_id), 20.0)
+        time.sleep(3.0)
 
     def compilar(self) -> None:
         self._exigir_escritura("no se compila")
@@ -305,10 +321,7 @@ class GuiUia:
 
     def preparar_backtest(self, config: Configuracion) -> None:
         self._exigir_escritura("no se configura ningún backtest")
-        if not any(w.element_info.automation_id == "StrategyAnalyzerWindow" for w in self._app.windows()):
-            self.elegir(Menu.NUEVA, "Analizador de Estrategia")
-            self._reintentar(self._analizador, 20.0)
-            time.sleep(2.0)
+        self._abrir_ventana("StrategyAnalyzerWindow", "Analizador de Estrategia")
         ventana = self._analizador()
         if ventana.is_minimized():
             ventana.restore()

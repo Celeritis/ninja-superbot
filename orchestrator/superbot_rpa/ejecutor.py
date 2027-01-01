@@ -4,8 +4,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from .corridas import CORRIDAS, Corrida, diferencias, registros
-from .nt_control import Gui, Menu, Reaccion
+from .corridas import CORRIDAS, Configuracion, Corrida, diferencias, registros
+from .nt_control import ErrorGui, Gui, Menu, Reaccion
 from .nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from .tareas import Backtest, Compilar, Conectar, Conexion, Desconectar, Historial, Pedido, Plan, Tarea
 
@@ -13,6 +13,7 @@ ESPERA_CONEXION_S = 60.0
 ESPERA_INICIO_S = 15.0
 ESPERA_REACCION_S = 15.0
 LIMITE_BACKTEST_S = 3600.0
+INTENTOS_CONFIGURAR = 3
 ESPERA_COMPILAR_S = 180.0
 SILENCIO_DESCARGA_S = 600.0
 ESPERA_ARRANQUE_BACKTEST_S = 120.0
@@ -63,6 +64,10 @@ class Ejecutor:
 
     def correr(self, plan: Plan) -> int:
         """Devuelve cuántas tareas fallaron; sin `seguir`, la primera corta el plan."""
+        tipos = {type(t) for t in plan.tareas}
+        if {Compilar, Backtest} <= tipos and not plan.seguir and self._gui.analizador_abierto():
+            # Un Analizador abierto antes de compilar puede seguir usando la versión anterior.
+            raise Detenido("cerrá el Analizador de Estrategia y volvé a lanzar el RPA")
         fallos = 0
         for numero, tarea in enumerate(plan.tareas, 1):
             rotulo = f"{numero}/{len(plan.tareas)} {tarea.tipo}"
@@ -259,8 +264,7 @@ class Ejecutor:
                 raise Detenido(f"la corrida {corrida} ya tiene registro; no se repite")
             if self._marca(corrida).exists():
                 raise Detenido(f"la corrida {corrida} ya se intentó; no se repite sin revisarla")
-        self._gui.preparar_backtest(config)
-        malos = self._gui.diferencias_backtest(config)
+        malos = self._configurar(config)
         if malos:
             raise Detenido("la configuración en pantalla no coincide: " + "; ".join(malos))
         self._anotar(f"configuración verificada: {config.estrategia}, {config.instrumento}")
@@ -307,6 +311,21 @@ class Ejecutor:
         if malos:
             raise Detenido("el registro no coincide con lo pedido: " + "; ".join(malos))
         return f"terminado, registro {archivos[0].name}"
+
+    def _configurar(self, config: Configuracion) -> list[str]:
+        """Un control puede faltar por un instante. Repetir es seguro: todavía no se ejecutó nada."""
+        for intento in range(1, INTENTOS_CONFIGURAR + 1):
+            try:
+                self._gui.preparar_backtest(config)
+                malos = self._gui.diferencias_backtest(config)
+                if not malos:
+                    return []
+            except ErrorGui as e:
+                malos = [str(e)]
+            self._anotar(f"configurar, intento {intento} de {INTENTOS_CONFIGURAR}: {'; '.join(malos)}")
+            self._dormir(2.0)
+            self.comprobar()
+        return malos
 
     def _marca(self, corrida: Corrida) -> Path:
         return self._marcas / f"corrida-{corrida}.intentada"
