@@ -54,6 +54,7 @@ En futuros, el backtest cumplió los cuatro criterios fijados antes de calcular 
 Limitaciones:
 - NT8 no vuelve a activar estrategias después de reiniciarse, y en un corte largo puede deshabilitarlas (`docs/03` §4.1). La posición simulada queda sin vigilancia hasta reactivarlas. Se detecta porque `estado_*.txt` deja de actualizarse.
 - Desactivar una estrategia no cierra su posición: hay que cerrarla a mano. Lo mismo si al arrancar falta una condición y la cuenta tiene posición. Si la compra se llena mientras se cancela, queda sin stop: hay que mirar la cuenta después de desactivar.
+- El control de la historia mira solo de 9:30 a 16:00 ET: no detecta huecos nocturnos ni de la rueda en curso.
 - Sin conexión, una cuenta simulada no ejecuta sus stops.
 - El FLATTEN del RPA puede cerrar también estas cuentas; la cartera lo toma como el punto 7.
 - Las partes 2 y 3 no tienen stop en el mercado, igual que en las pruebas. El límite común se controla cuando llegan velas.
