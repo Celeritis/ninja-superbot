@@ -27,7 +27,8 @@ Conectar fuentes de precios, lanzar descargas de historial, compilar y correr ba
 - La estrategia escribe su CSV al terminar el backtest y no procesa la última vela guardada.
 - Prueba completa: compilar tardó 7 s y el pedido de descarga funcionó, sin tramos nuevos que bajar.
 - Desconectar: pulsar la entrada «Simulación», por `Invoke` o con ratón, no tiene efecto. La entrada contiene dos elementos «Desconectar»; el botón `btnDisconnect` funcionó al primer `Invoke` el 01/01/2027. Con la conexión cerrada ese botón existe pero sin superficie.
-- Conectar Reproducción no dejó rastro en el registro, ni por `Invoke` ni con ratón. Causa sin confirmar; ahora el menú queda abierto 3 s tras el clic y hay un tercer intento con Enter, solo sobre la entrada activa. Falta probarlo.
+- Conectar Simulación: el primer `Invoke` funcionó, pero NinjaTrader respondió «Logon failed» (abierto desde el 28/12/2026): el RPA se detuvo, como corresponde. Reconectar exige que René reinicie e inicie sesión.
+- Conectar Reproducción no deja rastro en el registro por `Invoke` ni con ratón. Causa desconocida; no la necesita ningún plan vigente.
 - Las corridas `demo-*` y `demo2-*` repiten las seis con el código para demo, en otra carpeta: sirven para comparar operaciones y no reemplazan el resultado original. Las autoriza René al arrancar el plan.
 
 ## Excepción del 01/01/2027: cartera demo

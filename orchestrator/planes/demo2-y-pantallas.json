@@ -1,19 +1,14 @@
 {
-  "nombre": "Versión corregida: 6 backtests, conexiones y lectura de pantallas",
+  "nombre": "Versión corregida: 6 backtests y lectura de pantallas",
   "seguir": true,
   "tareas": [
     { "tipo": "conectar", "conexion": "Simulación" },
-    { "tipo": "compilar" },
     { "tipo": "backtest", "corrida": "demo2-1" },
     { "tipo": "backtest", "corrida": "demo2-2" },
     { "tipo": "backtest", "corrida": "demo2-3" },
     { "tipo": "backtest", "corrida": "demo2-4" },
     { "tipo": "backtest", "corrida": "demo2-5" },
     { "tipo": "backtest", "corrida": "demo2-6" },
-    { "tipo": "desconectar", "conexion": "Simulación" },
-    { "tipo": "conectar", "conexion": "Reproducción" },
-    { "tipo": "desconectar", "conexion": "Reproducción" },
-    { "tipo": "conectar", "conexion": "Simulación" },
     { "tipo": "medir", "pantalla": "cuentas" },
     { "tipo": "medir", "pantalla": "estrategias" }
   ]

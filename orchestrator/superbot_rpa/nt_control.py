@@ -169,7 +169,7 @@ class GuiUia:
             raise ErrorGui(f"entrada de menú no permitida: {texto}")
         padre = self._abrir_menu(menu, raton)
         try:
-            self._pulsar(self._reintentar(lambda: self._entrada(padre, texto)), raton)
+            self._pulsar(self._entrada_abriendo(padre, texto), raton)
         finally:
             self._cerrar(padre)
 
@@ -190,7 +190,7 @@ class GuiUia:
             raise ErrorGui(f"conexión no permitida: {conexion}")
         padre = self._abrir_menu(Menu.CONEXIONES, raton)
         try:
-            entrada = self._reintentar(lambda: self._entrada(padre, conexion))
+            entrada = self._entrada_abriendo(padre, conexion)
             dentro = entrada.descendants()
             visto = "; ".join(self._describir(d) for d in dentro) or "nada"
             propias = [d for d in dentro if (d.element_info.name or "").strip() == accion]
@@ -305,6 +305,18 @@ class GuiUia:
         except Exception as e:  # noqa: BLE001 - cerrar el menú es accesorio; no debe tapar el error real
             print(f"aviso: no se pudo cerrar el menú ({type(e).__name__})")
 
+    def _entrada_abriendo(self, padre: Any, texto: str) -> Any:
+        """Una vez, el menú se abrió sin sus entradas (01/01/2027): se cierra y se abre de nuevo."""
+        for _ in range(2):
+            try:
+                return self._reintentar(lambda: self._entrada(padre, texto))
+            except ErrorGui:
+                self._cerrar(padre)
+                time.sleep(1.0)
+                self._centro().set_focus()
+                padre.expand()
+        return self._reintentar(lambda: self._entrada(padre, texto))
+
     def _entrada(self, padre: Any, texto: str) -> Any:
         """Los submenús WPF pueden colgar del menú o de una ventana emergente del mismo proceso."""
         vistas: dict[tuple[int, ...], Any] = {}
@@ -357,10 +369,17 @@ class GuiUia:
     def compilar(self) -> None:
         self._exigir_escritura("no se compila")
         editor = self._ventana("NinjaScriptEditorWindow")
-        if editor.is_minimized():
-            editor.restore()
-        editor.set_focus()
-        if not editor.is_active():
+        for _ in range(3):
+            if editor.is_minimized():
+                editor.restore()
+            editor.set_focus()
+            time.sleep(0.5)
+            if editor.is_active():
+                break
+            # Windows puede negarle el frente a una ventana; al restaurarla sí lo toma.
+            editor.minimize()
+            time.sleep(0.5)
+        else:
             raise ErrorGui("el Editor de NinjaScript no quedó al frente; no se envía F5")
         editor.type_keys("{F5}")
 
