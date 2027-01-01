@@ -1,3 +1,4 @@
+import itertools
 import os
 from collections.abc import Callable
 from datetime import datetime
@@ -272,9 +273,21 @@ def test_fallo_de_acceso_previo_no_se_reintenta(m: Mundo) -> None:
     assert m.clics == []
 
 
-def test_la_cartera_nunca_sigue_tras_un_fallo() -> None:
-    with pytest.raises(ValidationError, match="primer desvío"):
-        Plan.model_validate({"nombre": "t", "seguir": True, "tareas": [C1]})
+def test_la_cartera_nunca_sigue_tras_un_fallo(m: Mundo) -> None:
+    with pytest.raises(Detenido, match="compilar"):
+        _seguir(m, {"tipo": "compilar"}, C1)
+    assert m.clics == ["F5"]
+
+
+def test_despues_de_la_cartera_si_puede_seguir(m: Mundo) -> None:
+    def clic(texto: str) -> None:
+        if texto == "Ejecute":
+            _registro(m)
+        if texto.startswith("Reproducción"):
+            m.conexion("Reproducción", "Connected")
+
+    m.al_clic = clic
+    assert _seguir(m, C1, CONECTAR, {"tipo": "conectar", "conexion": "Reproducción"}) == 1
 
 
 @pytest.mark.parametrize("tarea", [DESCONECTAR, {"tipo": "compilar"}])
@@ -519,9 +532,9 @@ def test_instrumento_de_otro_vencimiento_no_sirve(m: Mundo) -> None:
 
 
 def test_la_repeticion_demo_solo_cambia_la_carpeta() -> None:
-    for n in range(1, 7):
-        original, demo = CORRIDAS[Corrida(str(n))], CORRIDAS[Corrida(f"demo-{n}")]
-        assert demo.carpeta == original.carpeta + "-demo"
+    for version, n in itertools.product(("demo", "demo2"), range(1, 7)):
+        original, demo = CORRIDAS[Corrida(str(n))], CORRIDAS[Corrida(f"{version}-{n}")]
+        assert demo.carpeta == f"{original.carpeta}-{version}"
         distintos = {(a, b) for a, b in zip(original.ajustes, demo.ajustes, strict=True) if a != b}
         assert [b.valor for _, b in distintos] == [demo.carpeta]
 

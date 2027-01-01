@@ -1,7 +1,7 @@
 """Ejecuta un plan. Comprueba la seguridad antes de cada clic y se detiene en el primer desvío."""
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from .corridas import CORRIDAS, Configuracion, Corrida, diferencias, registros
@@ -64,8 +64,8 @@ class Ejecutor:
 
     def correr(self, plan: Plan) -> int:
         """Devuelve cuántas tareas fallaron; sin `seguir`, la primera corta el plan."""
-        tipos = {type(t) for t in plan.tareas}
-        if {Compilar, Backtest} <= tipos and not plan.seguir and self._gui.analizador_abierto():
+        compila = any(isinstance(t, Compilar) for t in plan.tareas)
+        if compila and self._queda_cartera(plan.tareas) and self._gui.analizador_abierto():
             # Un Analizador abierto antes de compilar puede seguir usando la versión anterior.
             raise Detenido("cerrá el Analizador de Estrategia y volvé a lanzar el RPA")
         fallos = 0
@@ -80,12 +80,17 @@ class Ejecutor:
             except (Corte, RegistroIlegible):
                 raise
             except Exception as e:  # noqa: BLE001 - la pantalla también falla con errores COM
-                if not plan.seguir:
+                if not plan.seguir or self._queda_cartera(plan.tareas[numero - 1 :]):
                     raise
                 fallos += 1
                 self._anotar(f"{rotulo}: FALLÓ, {type(e).__name__}: {e}")
         self.comprobar()
         return fallos
+
+    @staticmethod
+    def _queda_cartera(tareas: Sequence[Tarea]) -> bool:
+        """La tarea fallida o una posterior es de la cartera: ahí el primer desvío siempre detiene."""
+        return any(isinstance(t, Backtest) and CORRIDAS[t.corrida].es_cartera for t in tareas)
 
     def comprobar(self) -> None:
         """Ninguna estrategia activa y ninguna conexión fuera de Simulación y Reproducción."""

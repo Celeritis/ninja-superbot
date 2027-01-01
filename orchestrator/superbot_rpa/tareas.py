@@ -4,9 +4,9 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
-from .corridas import CORRIDAS, Corrida
+from .corridas import Corrida
 
 
 class Conexion(StrEnum):
@@ -53,15 +53,8 @@ Tarea = Annotated[Conectar | Desconectar | Historial | Compilar | Backtest, Fiel
 class Plan(_Tarea):
     nombre: str = Field(min_length=1, max_length=80)
     tareas: tuple[Tarea, ...] = Field(min_length=1, max_length=20)
-    # Solo para probar el RPA: una tarea fallida se anota y se sigue con la próxima.
+    # Una tarea fallida se anota y se sigue, salvo que falte alguna corrida de la cartera.
     seguir: bool = False
-
-    @model_validator(mode="after")
-    def _cartera_sin_seguir(self) -> "Plan":
-        corridas = [t.corrida for t in self.tareas if isinstance(t, Backtest)]
-        if self.seguir and any(CORRIDAS[c].es_cartera for c in corridas):
-            raise ValueError("un plan con corridas de la cartera se detiene en el primer desvío")
-        return self
 
 
 def leer_plan(ruta: Path) -> Plan:

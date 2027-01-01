@@ -13,7 +13,7 @@ Conectar fuentes de precios, lanzar descargas de historial, compilar y correr ba
 4. El resultado se confirma con los registros de NinjaTrader y de la descarga, no con la pantalla.
 5. Ante un fallo de acceso se detiene: no reintenta ni escribe claves.
 6. Cada clic va primero por UI Automation. Si en 15 s NinjaTrader no registra ninguna reacción, se repite una sola vez con el ratón, después de comprobar que bajo el puntero está esa entrada y no otra cosa.
-7. Un plan con `seguir` anota la tarea fallida y pasa a la próxima. Sirve para probar el RPA y no admite corridas de la cartera. Cortan siempre: una estrategia activada, una conexión ajena, un fallo de acceso, un diálogo abierto, una pantalla ilegible o un backtest que no termina.
+7. Un plan con `seguir` anota la tarea fallida y pasa a la próxima. Mientras falte una corrida de la cartera, el primer desvío detiene igual. Cortan siempre: una estrategia activada, una conexión ajena, un fallo de acceso, un diálogo abierto, una pantalla ilegible o un backtest que no termina.
 8. `--revisar` hace las comprobaciones sin tocar la pantalla.
 
 ## Consecuencias
@@ -28,4 +28,4 @@ Conectar fuentes de precios, lanzar descargas de historial, compilar y correr ba
 - Prueba completa: compilar tardó 7 s y el pedido de descarga funcionó, sin tramos nuevos que bajar.
 - Desconectar: pulsar la entrada «Simulación», por `Invoke` o con ratón, no tiene efecto. La entrada contiene dos elementos «Desconectar»; el botón `btnDisconnect` funcionó al primer `Invoke` el 01/01/2027. Con la conexión cerrada ese botón existe pero sin superficie.
 - Conectar Reproducción no dejó rastro en el registro, ni por `Invoke` ni con ratón. Causa sin confirmar; ahora el menú queda abierto 3 s tras el clic y hay un tercer intento con Enter, solo sobre la entrada activa. Falta probarlo.
-- Las corridas `demo-1` a `demo-6` repiten las seis con el código para demo, en otra carpeta: sirven para comparar operaciones y no reemplazan el resultado original. Las autoriza René al arrancar el plan.
+- Las corridas `demo-*` y `demo2-*` repiten las seis con el código para demo, en otra carpeta: sirven para comparar operaciones y no reemplazan el resultado original. Las autoriza René al arrancar el plan.

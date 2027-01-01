@@ -6,8 +6,8 @@ from enum import StrEnum
 from pathlib import Path
 
 CARPETA_REGISTRO = r"C:\NiSuperbotRPA\work\cartera-nt8\registro"
-# Repetición con el código para demo: debe dar operaciones idénticas a las de CARPETA_REGISTRO.
-CARPETA_DEMO = CARPETA_REGISTRO + "-demo"
+# Repeticiones, una por versión del código para demo: deben dar operaciones idénticas a CARPETA_REGISTRO.
+REPETICIONES = ("demo", "demo2")
 HORARIO = "CME US Index Futures ETH"
 COMISION = "NinjaTrader Brokerage Free"
 UNION = "UseGlobalSettings/MergeBackAdjusted"
@@ -37,6 +37,12 @@ class Corrida(StrEnum):
     D4 = "demo-4"
     D5 = "demo-5"
     D6 = "demo-6"
+    E1 = "demo2-1"
+    E2 = "demo2-2"
+    E3 = "demo2-3"
+    E4 = "demo2-4"
+    E5 = "demo2-5"
+    E6 = "demo2-6"
 
 
 class Editor(StrEnum):
@@ -130,7 +136,8 @@ _ORIGINALES: Mapping[Corrida, Configuracion] = {
 CORRIDAS: Mapping[Corrida, Configuracion] = {
     **_ORIGINALES,
     **{
-        Corrida(f"demo-{c}"): replace(config, carpeta=CARPETA_DEMO)
+        Corrida(f"{version}-{c}"): replace(config, carpeta=f"{CARPETA_REGISTRO}-{version}")
+        for version in REPETICIONES
         for c, config in _ORIGINALES.items()
         if config.es_cartera
     },
