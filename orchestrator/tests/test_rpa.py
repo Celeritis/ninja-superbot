@@ -99,8 +99,10 @@ class Mundo:
         self.clics.append(f"{texto} (ratón)" if raton else texto)
         self.al_clic(self.clics[-1])
 
-    def conectar(self, conexion: str, raton: Reaccion | None = None) -> str:
+    def conectar(self, conexion: str, raton: Reaccion | None = None, teclado: bool = False) -> str:
         self.elegir(Menu.CONEXIONES, conexion, raton)
+        if teclado:
+            self.clics[-1] = f"{conexion} (teclado)"
         return "se pulsó"
 
     def desconectar(self, conexion: str, raton: Reaccion | None = None) -> str:
@@ -188,7 +190,7 @@ def test_fallo_de_acceso_no_reintenta(m: Mundo) -> None:
 def test_sin_respuesta_se_detiene(m: Mundo) -> None:
     with pytest.raises(Detenido, match="60 s"):
         m.correr(CONECTAR)
-    assert m.clics == ["Simulación", "Simulación (ratón)"]
+    assert m.clics == ["Simulación", "Simulación (ratón)", "Simulación (teclado)"]
 
 
 def test_el_raton_entra_solo_si_no_hubo_reaccion(m: Mundo) -> None:

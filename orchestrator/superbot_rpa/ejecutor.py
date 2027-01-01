@@ -73,7 +73,10 @@ class Ejecutor:
             rotulo = f"{numero}/{len(plan.tareas)} {tarea.tipo}"
             self._anotar(f"{rotulo}: empieza")
             try:
-                self._anotar(f"{rotulo}: BIEN, {self._una(tarea)}")
+                resultado = self._una(tarea)
+                # No cuenta como prueba superada: no se pulsó nada.
+                titulo = "SIN CAMBIOS" if resultado.startswith("ya estaba") else "BIEN"
+                self._anotar(f"{rotulo}: {titulo}, {resultado}")
             except (Corte, RegistroIlegible):
                 raise
             except Exception as e:  # noqa: BLE001 - la pantalla también falla con errores COM
@@ -132,23 +135,36 @@ class Ejecutor:
                 raise Detenido(f"pasaron {limite_s:.0f} s sin {que}")
             self._dormir(1.0)
 
-    def _pulsar_hasta(self, pulsar: Callable[[Reaccion | None], None], reacciono: Reaccion) -> None:
-        """Invoke y, solo si NinjaTrader no dejó ningún rastro, un clic de ratón.
+    def _pulsar_hasta(
+        self,
+        pulsar: Callable[[Reaccion | None], None],
+        reacciono: Reaccion,
+        con_teclado: Callable[[], None] | None = None,
+    ) -> None:
+        """Invoke y, solo si NinjaTrader no dejó ningún rastro, un clic de ratón y después Enter.
 
         El mismo clic conecta y desconecta: no se pulsa de nuevo si hubo alguna reacción.
         """
         pulsar(None)
-        fin = self._ahora() + ESPERA_REACCION_S
-        while self._ahora() < fin:
-            if reacciono():
-                return
-            self._dormir(1.0)
-        self.comprobar()
-        if reacciono():
+        if self._reacciona(reacciono):
             return
         self._anotar("NinjaTrader no reaccionó; se repite con el ratón")
         pulsar(reacciono)
         self.comprobar()
+        if con_teclado is None or self._reacciona(reacciono):
+            return
+        self._anotar("NinjaTrader no reaccionó; se repite con el teclado")
+        con_teclado()
+        self.comprobar()
+
+    def _reacciona(self, reacciono: Reaccion) -> bool:
+        fin = self._ahora() + ESPERA_REACCION_S
+        while self._ahora() < fin:
+            if reacciono():
+                return True
+            self._dormir(1.0)
+        self.comprobar()
+        return reacciono()
 
     def _sin_descarga(self) -> None:
         if self._descarga.en_curso(self._ahora(), SILENCIO_DESCARGA_S):
@@ -165,9 +181,14 @@ class Ejecutor:
             if self._abierta(c):
                 raise Detenido(f"{c.value} está abierta; hay que desconectarla antes")
         previos = len(self._registro.eventos())
+
+        def reacciono() -> bool:
+            return len(self._registro.eventos()) > previos
+
         self._pulsar_hasta(
             lambda raton: self._anotar(f"menú: {self._gui.conectar(conexion.value, raton)}"),
-            lambda: len(self._registro.eventos()) > previos,
+            reacciono,
+            lambda: self._anotar(f"menú: {self._gui.conectar(conexion.value, reacciono, teclado=True)}"),
         )
 
         def conecto() -> bool:

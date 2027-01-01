@@ -110,7 +110,7 @@ def main() -> int:
         ejecutor.comprobar()
         anotar("comprobación inicial correcta: ninguna estrategia activada")
         fallos = ejecutor.correr(plan)
-        anotar(f"TERMINADO: {len(plan.tareas) - fallos} de {len(plan.tareas)} tareas bien")
+        anotar(f"TERMINADO: {len(plan.tareas) - fallos} de {len(plan.tareas)} tareas sin fallos")
         return 1 if fallos else 0
     except (Detenido, ErrorGui, RegistroIlegible) as e:
         anotar(f"DETENIDO: {e}")

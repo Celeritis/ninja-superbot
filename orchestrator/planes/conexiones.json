@@ -1,0 +1,11 @@
+{
+  "nombre": "Probar las conexiones",
+  "seguir": true,
+  "tareas": [
+    { "tipo": "conectar", "conexion": "Simulación" },
+    { "tipo": "desconectar", "conexion": "Simulación" },
+    { "tipo": "conectar", "conexion": "Reproducción" },
+    { "tipo": "desconectar", "conexion": "Reproducción" },
+    { "tipo": "conectar", "conexion": "Simulación" }
+  ]
+}

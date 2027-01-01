@@ -42,7 +42,7 @@ class Gui(Protocol):
 
     def elegir(self, menu: Menu, texto: str, raton: Reaccion | None = None) -> None: ...
 
-    def conectar(self, conexion: str, raton: Reaccion | None = None) -> str: ...
+    def conectar(self, conexion: str, raton: Reaccion | None = None, teclado: bool = False) -> str: ...
 
     def desconectar(self, conexion: str, raton: Reaccion | None = None) -> str: ...
 
@@ -111,9 +111,7 @@ class GuiUia:
             time.sleep(1.0)
         grilla = self._uno(centro, automation_id="grdStrategies")
         celdas = [
-            d
-            for d in grilla.descendants()
-            if _CELDA_ACTIVADO.match(d.element_info.automation_id or "")
+            d for d in grilla.descendants() if _CELDA_ACTIVADO.match(d.element_info.automation_id or "")
         ]
         casillas = [
             d
@@ -145,8 +143,8 @@ class GuiUia:
         finally:
             self._cerrar(padre)
 
-    def conectar(self, conexion: str, raton: Reaccion | None = None) -> str:
-        return self._en_conexion(conexion, "Conectar", raton)
+    def conectar(self, conexion: str, raton: Reaccion | None = None, teclado: bool = False) -> str:
+        return self._en_conexion(conexion, "Conectar", raton, teclado)
 
     def desconectar(self, conexion: str, raton: Reaccion | None = None) -> str:
         """Medido el 01/01/2027: con la conexión abierta, pulsar la entrada no hace nada.
@@ -155,7 +153,7 @@ class GuiUia:
         """
         return self._en_conexion(conexion, "Desconectar", raton)
 
-    def _en_conexion(self, conexion: str, accion: str, raton: Reaccion | None) -> str:
+    def _en_conexion(self, conexion: str, accion: str, raton: Reaccion | None, teclado: bool = False) -> str:
         """Pulsa la acción que la entrada tenga adentro. Devuelve lo que vio y lo que hizo."""
         self._exigir_escritura("no se toca ninguna conexión")
         if (Menu.CONEXIONES, conexion) not in PERMITIDAS:
@@ -178,7 +176,11 @@ class GuiUia:
             blanco = (botones or propias or [entrada])[0]
             if raton is None and propias and not botones:
                 return f"sin botón «{accion}», se deja para el ratón; adentro: {visto}"
-            self._pulsar(blanco, raton)
+            self._pulsar(blanco, raton, teclado)
+            # NinjaTrader atiende el clic un instante después: con el menú ya cerrado se puede perder.
+            fin = time.monotonic() + 3.0
+            while time.monotonic() < fin and not (raton is not None and raton()):
+                time.sleep(0.2)
             return f"se pulsó {self._describir(blanco)}; adentro: {visto}"
         finally:
             self._cerrar(padre)
@@ -199,7 +201,7 @@ class GuiUia:
         return padre
 
     @staticmethod
-    def _pulsar(entrada: Any, ya_reacciono: Reaccion | None) -> None:
+    def _pulsar(entrada: Any, ya_reacciono: Reaccion | None, teclado: bool = False) -> None:
         """Con ratón, pulsa solo si bajo el puntero está esa entrada o algo que contiene.
 
         No usa click_input: recalcula la posición y puede esperar antes de pulsar, y en ese lapso el menú
@@ -217,6 +219,13 @@ class GuiUia:
         if not buscada or not entrada.is_enabled():
             raise ErrorGui(f"la entrada «{nombre}» no se puede pulsar")
         time.sleep(0.5)  # el menú termina de desplegarse
+        if teclado:
+            entrada.set_focus()
+            if not entrada.has_keyboard_focus():
+                raise ErrorGui(f"la entrada «{nombre}» no quedó activa; no se envía Enter")
+            if not ya_reacciono():
+                entrada.type_keys("{ENTER}", set_foreground=False)
+            return
         zona = entrada.rectangle()
         if zona.width() <= 0 or zona.height() <= 0:
             raise ErrorGui(f"la entrada «{nombre}» no está a la vista")
@@ -237,6 +246,7 @@ class GuiUia:
         if tuple(win32api.GetCursorPos()) != punto:
             raise ErrorGui("alguien movió el ratón; no se pulsa")
         win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+        time.sleep(0.1)
         win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
 
     @staticmethod

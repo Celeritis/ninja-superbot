@@ -26,5 +26,6 @@ Conectar fuentes de precios, lanzar descargas de historial, compilar y correr ba
 - El fin de un backtest se reconoce por un `.xml` nuevo en `strategyanalyzerlogs`. El botón «Abordar» no se vio durante la corrida. El `.cs` de arranque apareció con la estrategia de ejemplo y no con las propias.
 - La estrategia escribe su CSV al terminar el backtest y no procesa la última vela guardada.
 - Prueba completa: compilar tardó 7 s y el pedido de descarga funcionó, sin tramos nuevos que bajar.
-- Desconectar: pulsar la entrada «Simulación», por `Invoke` o con ratón, no tiene efecto. La entrada contiene dos elementos «Desconectar»; ahora se pulsa ese. Falta probarlo, igual que conectar.
+- Desconectar: pulsar la entrada «Simulación», por `Invoke` o con ratón, no tiene efecto. La entrada contiene dos elementos «Desconectar»; el botón `btnDisconnect` funcionó al primer `Invoke` el 01/01/2027. Con la conexión cerrada ese botón existe pero sin superficie.
+- Conectar Reproducción no dejó rastro en el registro, ni por `Invoke` ni con ratón. Causa sin confirmar; ahora el menú queda abierto 3 s tras el clic y hay un tercer intento con Enter, solo sobre la entrada activa. Falta probarlo.
 - Las corridas `demo-1` a `demo-6` repiten las seis con el código para demo, en otra carpeta: sirven para comparar operaciones y no reemplazan el resultado original. Las autoriza René al arrancar el plan.
