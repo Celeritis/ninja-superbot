@@ -9,14 +9,15 @@ CARPETA_REGISTRO = r"C:\NiSuperbotRPA\work\cartera-nt8\registro"
 HORARIO = "CME US Index Futures ETH"
 COMISION = "NinjaTrader Brokerage Free"
 UNION = "UseGlobalSettings/MergeBackAdjusted"
-# Primera y última vela de los datos guardados (UTC): las mismas que exige control.py.
+# Primera y última vela que procesa la estrategia (UTC), como exige control.py. NinjaTrader no le entrega
+# la última vela guardada (18:15): no llega otra que la cierre.
 PRIMERA = {
     "MNQ": "2019-05-05T22:04:00Z",
     "MES": "2019-05-05T22:01:00Z",
     "MYM": "2019-05-05T22:22:00Z",
     "NKD": "2019-05-05T22:01:00Z",
 }
-ULTIMA = "2025-11-28T18:15:00Z"
+ULTIMA = "2025-11-28T18:14:00Z"
 _P = "PropertyGridEditorPDEX_"
 
 
