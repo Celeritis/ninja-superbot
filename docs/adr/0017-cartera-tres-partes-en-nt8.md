@@ -43,10 +43,12 @@ En futuros, el backtest cumplió los cuatro criterios fijados antes de calcular 
 2. **Sin estado propio de posiciones.** Cada arranque rehace la historia con las mismas reglas, y NT8 lleva la cuenta a la posición resultante (`ImmediatelySubmitSynchronizeAccount`). Con un corte de más de unos segundos, NT8 hace lo mismo al volver (`Recalculate`). Consecuencia aceptada: al encender, puede entrar en una operación ya empezada. En una cuenta ajena no se sincroniza nada.
 3. **Condiciones para operar.** Si falta una, no opera: historia mínima (180, 60 y 400 días para las partes 1, 2 y 3), unión `MergeBackAdjusted`, los contratos exactos del diseño, el contrato principal según NT8 y una sola estrategia por cuenta e instrumento.
 4. **Límite de caída común** (`PortfolioGuard`): 18% desde el máximo pausa y 23% descarta, sobre USD 250.000 fijos y sumando las tres cuentas. El máximo y los límites valen solo con dos lecturas seguidas, separadas por 50 segundos o más. Cierra todo y no se levanta solo: lo levanta René borrando `limite.txt`. Una falla de lectura o escritura se tolera 5 minutos; al arrancar, no.
-5. **Cambio de contrato:** cierra a las 16:00 ET de la víspera del cambio que usa NT8 y deja de operar. Hay que activar la estrategia en el contrato siguiente.
+5. **Cambio de contrato:** cierra a las 16:00 ET del último día hábil anterior al cambio que usa NT8 y deja de operar. Hay que activar la estrategia en el contrato siguiente.
 6. **Órdenes:** un rechazo se reintenta al minuto siguiente y una orden perdida, a los 2 minutos. Con 5 rechazos seguidos, o si la parte 1 queda sin stop de protección, cierra y deja de operar.
 7. **Cuenta distinta de la estrategia durante 3 minutos:** cierra lo que tenga la cuenta en ese instrumento y deja de operar. Las cuentas son exclusivas de la cartera.
 8. **Registro** en una carpeta común: ejecuciones, eventos, minutos por hora, estado actual y un renglón diario del resultado. La orden de sincronización de NT8 no figura en las ejecuciones; el precio queda en el estado.
+
+**Sin Nikkei al empezar.** Los ajustes entre contratos que NT8 trae para MNK no coinciden con los de NKD (difieren en 1.425 puntos desde 03-26) y meterían saltos falsos en los 400 días de historia. Se suma cuando la señal salga de NKD y la orden vaya a MNK, con precios en vivo comprobados. Hasta entonces su lugar queda vacío y no se reparte.
 
 Limitaciones:
 - NT8 no vuelve a activar estrategias después de reiniciarse, y en un corte largo puede deshabilitarlas (`docs/03` §4.1). La posición simulada queda sin vigilancia hasta reactivarlas. Se detecta porque `estado_*.txt` deja de actualizarse.

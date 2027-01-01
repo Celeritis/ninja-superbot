@@ -89,8 +89,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             IsExitOnSessionCloseStrategy = false;
             BarsRequiredToTrade = 0;
             TimeInForce = TimeInForce.Gtc;
-            // Demo: al arrancar o volver de un corte, NT8 lleva la cuenta a la posición de la estrategia.
-            StartBehavior = StartBehavior.ImmediatelySubmitSynchronizeAccount;
+            // Por defecto no mueve ninguna cuenta; en demo, Arm() pide sincronizar si todo está en orden.
+            StartBehavior = StartBehavior.WaitUntilFlat;
             ConnectionLossHandling = ConnectionLossHandling.Recalculate;
             RealtimeErrorHandling = RealtimeErrorHandling.IgnoreAllErrors; // los rechazos se tratan en OnOrderUpdate
             DaysToLoad = HistoryDays + 20;
@@ -108,10 +108,7 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
         {
             if (State == State.Configure)
             {
-                // Solo la estrategia bien configurada y única de su cuenta puede mover la posición de la cuenta al arrancar.
-                bool backtest = Account != null && Account.Name == "Backtest";
-                bool sync = backtest || CarteraCuenta.IsAllowed(Account, Part) && ConfigurationError() == null && ClaimAccount();
-                StartBehavior = sync ? StartBehavior.ImmediatelySubmitSynchronizeAccount : StartBehavior.WaitUntilFlat;
+                Arm();
             }
             else if (State == State.DataLoaded)
             {
@@ -131,7 +128,11 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 _enabled = minuteBars && fullSession && instrument && Account != null && (_demo || Account.Name == "Backtest");
                 if (!_enabled)
                     Log(Name + ": sin operar. Requiere backtest o la cuenta simulada de esta parte, velas de 1 minuto, horario completo y el futuro que corresponde.", LogLevel.Warning);
-                else if (_demo) StartDemo();
+                else if (_demo)
+                {
+                    Arm(); // si en Configure faltaba algo o seguía viva la instancia anterior
+                    StartDemo();
+                }
                 CreateEngine();
             }
             else if (State == State.Realtime)
@@ -200,9 +201,21 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             Status(DateTime.UtcNow, reason);
         }
 
+        /// <summary>
+        /// Al arrancar o volver de un corte, NT8 lleva la cuenta a la posición de la estrategia. Solo lo puede pedir la estrategia
+        /// bien configurada y única de su cuenta.
+        /// </summary>
+        private void Arm()
+        {
+            if (!CarteraCuenta.IsAllowed(Account, Part)) return;
+            bool ready = ConfigurationError() == null && (_claim != null || ClaimAccount());
+            StartBehavior = ready ? StartBehavior.ImmediatelySubmitSynchronizeAccount : StartBehavior.WaitUntilFlat;
+        }
+
         /// <summary>Lo que se puede comprobar antes de cargar velas.</summary>
         private string ConfigurationError()
         {
+            if (Instrument == null || BarsPeriod == null) return "instrumento sin cargar";
             if (string.IsNullOrEmpty(CarpetaRegistro)) return "falta la carpeta de registro";
             if (BarsPeriod.BarsPeriodType != BarsPeriodType.Minute || BarsPeriod.Value != 1) return "requiere velas de 1 minuto";
             string master = Instrument.MasterInstrument.Name;

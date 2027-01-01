@@ -142,6 +142,10 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot.Tests
             Assert.False(ContractRoll.IsDue(new DateTime(2027, 3, 10, 15, 59, 0), day));
             Assert.True(ContractRoll.IsDue(new DateTime(2027, 3, 10, 16, 0, 0), day));
             Assert.True(ContractRoll.IsDue(new DateTime(2027, 4, 1), day));
+
+            var monday = new DateTime(2027, 3, 15); // sale el viernes, no el domingo con el mercado cerrado
+            Assert.False(ContractRoll.IsDue(new DateTime(2027, 3, 12, 15, 59, 0), monday));
+            Assert.True(ContractRoll.IsDue(new DateTime(2027, 3, 12, 16, 0, 0), monday));
         }
 
         [Fact]

@@ -162,10 +162,14 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
             return RollDay(new DateTime(expiry.Year, expiry.Month, 1).AddMonths(-3), rolls);
         }
 
-        /// <summary>Se sale a las 16:00 ET de la víspera; la sesión que abre a las 18:00 ya es la del contrato nuevo.</summary>
+        /// <summary>
+        /// Se sale a las 16:00 ET del último día hábil anterior: si el cambio cae lunes, el viernes, con el mercado abierto.
+        /// </summary>
         public static bool IsDue(DateTime nowEt, DateTime rollDay)
         {
-            return nowEt.AddHours(8).Date >= rollDay.Date;
+            DateTime last = rollDay.Date.AddDays(-1);
+            while (last.DayOfWeek == DayOfWeek.Saturday || last.DayOfWeek == DayOfWeek.Sunday) last = last.AddDays(-1);
+            return nowEt >= last.AddHours(16);
         }
     }
 }

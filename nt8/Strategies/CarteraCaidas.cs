@@ -39,7 +39,8 @@ namespace NinjaTrader.NinjaScript.Strategies.SuperBot
                 case "MNQ": return 3;
                 case "MES": return 4;
                 case "MYM": return 6;
-                case "MNK": return 5;
+                // MNK (5) queda afuera por ahora: los ajustes entre contratos que trae NT8 no coinciden con los de NKD y crean
+                // saltos falsos en la historia (ADR 0017).
                 default: return 0;
             }
         }
