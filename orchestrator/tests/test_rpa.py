@@ -1152,14 +1152,18 @@ def test_dos_filas_con_el_mismo_numero_no_se_mezclan() -> None:
 
 
 IMPORTAR = {"tipo": "importar_rueda"}
-VELA = "20261218 143100;6900.25;6901;6900;6900.5;1200\n"
+
+
+def _velas(dia: str = "20261218", cantidad: int = 400) -> str:
+    horas = (f"{dia} {n // 60:02}{n % 60:02}00" for n in range(cantidad))
+    return "".join(f"{h};6900.25;6901;6900;6900.5;1200\n" for h in horas)
 
 
 def _para_importar(m: Mundo) -> Path:
     raiz = m.bajada.parent
-    (raiz / "MES 03-27.Last.txt").write_text(VELA * 400)
+    (raiz / "MES 03-27.Last.txt").write_text(_velas())
     (raiz / "velas").mkdir()
-    (raiz / "nt8_velas_x_antes_importar").mkdir()
+    (raiz / "velas" / "20261216.Last.ncd").write_text("a")
     return raiz / "velas"
 
 
@@ -1175,29 +1179,42 @@ def test_importa_una_sola_vez(m: Mundo) -> None:
     assert m.clics == ["importar MES 03-27.Last.txt", "cerrar"]
 
 
-def test_importacion_sin_cambios_corta_y_no_se_repite(m: Mundo) -> None:
-    _para_importar(m)
-    with pytest.raises(Corte, match="ver cambiar"):
-        m.correr(IMPORTAR)
-    m.correr(IMPORTAR)
+@pytest.mark.parametrize("archivo", [None, "20261230.Last.ncd", "20261216.Last.ncd"])
+def test_importacion_dudosa_corta_y_no_se_repite(m: Mundo, archivo: str | None) -> None:
+    velas = _para_importar(m)
+    m.al_clic = lambda _: None if archivo is None else _escribir(velas / archivo)
+    for _ in range(2):
+        with pytest.raises(Corte):
+            m.correr(IMPORTAR)
     assert len(m.clics) == 1
 
 
-def test_importacion_exige_copia_previa(m: Mundo) -> None:
-    _para_importar(m)
-    (m.bajada.parent / "nt8_velas_x_antes_importar").rmdir()
-    with pytest.raises(Detenido, match="copia previa"):
+def _escribir(ruta: Path) -> None:
+    ruta.write_text("otra cosa")
+
+
+def test_importacion_que_toca_otra_rueda_avisa(m: Mundo) -> None:
+    velas = _para_importar(m)
+
+    def clic(_: str) -> None:
+        _escribir(velas / "20261216.Last.ncd")
+        _escribir(velas / "20261218.Last.ncd")
+
+    m.al_clic = clic
+    with pytest.raises(Corte, match="otras ruedas"):
         m.correr(IMPORTAR)
-    assert m.clics == []
+    copias = list(m.bajada.parent.glob("velas_MES_*/20261216.Last.ncd"))
+    assert [c.read_text() for c in copias] == ["a"]
 
 
 @pytest.mark.parametrize(
     ("texto", "sirve"),
     [
-        (VELA * 400, True),
-        (VELA * 2, False),
-        (VELA.replace("1218", "1216") * 400, False),
-        ("hola\n" * 400, False),
+        (_velas(), True),
+        (_velas(cantidad=2), False),
+        (_velas("20261216"), False),
+        (_velas() * 2, False),
+        ("hola\n", False),
     ],
 )
 def test_archivo_a_importar(texto: str, sirve: bool) -> None:

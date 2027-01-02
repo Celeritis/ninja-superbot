@@ -27,13 +27,19 @@ def la_unica(opciones: list[str], buscada: re.Pattern[str]) -> str:
 class GuiImportar(GuiAltas):
     def importar(self, archivo: Path, anotar: Callable[[str], None], por_aceptar: Callable[[], None]) -> None:
         """Ajusta la importación, la relee y elige el archivo. Si algo no coincide, cierra sin importar."""
-        antes = set(self.ventanas())
-        self.elegir(Menu.HERRAMIENTAS, "Historial de datos")
-        self._reintentar(lambda: self._nueva(antes), 20.0)
-        ventana = self._ventana_historial()
-        time.sleep(2.0)
+        if self._abierta("HistoricalDataWindow"):
+            raise ErrorGui("Historial de datos ya estaba abierta; cerrala")
         aceptado = False
+
+        def aceptar() -> None:
+            nonlocal aceptado
+            por_aceptar()
+            aceptado = True
+
+        self.elegir(Menu.HERRAMIENTAS, "Historial de datos")
+        ventana = self._reintentar(self._ventana_historial, 20.0)
         try:
+            time.sleep(2.0)
             panel = self._uno(ventana, automation_id=f"{_P}Expander")
             if not panel.is_expanded():
                 panel.expand()
@@ -56,16 +62,17 @@ class GuiImportar(GuiAltas):
             previas = set(self.ventanas())
             self._uno(ventana, automation_id=f"{_P}Button", control_type="Button").invoke()
             selector = self._reintentar(lambda: self._nueva(previas), 15.0)
-            aceptado = self._elegir_archivo(selector, archivo, por_aceptar)
+            self._elegir_archivo(selector, archivo, aceptar)
         except Exception as e:
             anotar(f"no se completó: {type(e).__name__}: {e}")
-            if not aceptado and not isinstance(e, CambioInesperado):
-                self._volcar(ventana, "historial", anotar)
-            raise
-        finally:
-            # Con la importación en marcha la ventana queda abierta: la cierra `cerrar_historial`.
+            # Después de aceptar, la ventana queda abierta: cerrarla podría cortar la importación.
             if not aceptado:
-                self.cerrar_historial()
+                try:
+                    self._volcar(ventana, "historial", anotar)
+                    self.cerrar_historial()
+                except Exception as otro:  # noqa: BLE001 - no debe tapar el motivo original
+                    anotar(f"además, no se pudo cerrar Historial de datos: {type(otro).__name__}: {otro}")
+            raise
 
     def _ventana_historial(self) -> Any:
         return self._ventana("HistoricalDataWindow")
@@ -91,7 +98,7 @@ class GuiImportar(GuiAltas):
         time.sleep(0.5)
         return valor
 
-    def _elegir_archivo(self, selector: Any, archivo: Path, por_aceptar: Callable[[], None]) -> bool:
+    def _elegir_archivo(self, selector: Any, archivo: Path, por_aceptar: Callable[[], None]) -> None:
         """Diálogo común de Windows: 1148 es el nombre, 1 es Abrir y 2 es Cancelar."""
         if selector.element_info.class_name != "#32770":
             raise CambioInesperado("el botón Importar abrió una ventana que no es el selector de archivos")
@@ -108,13 +115,12 @@ class GuiImportar(GuiAltas):
             ]
             if len(botones) != 1:
                 raise ErrorGui(f"se esperaba un botón Abrir y hay {len(botones)}")
-        except BaseException:
+            por_aceptar()
+        except Exception:
             self._uno(selector, automation_id="2", control_type="Button").invoke()
             time.sleep(1.0)
             raise
-        por_aceptar()
         try:
             botones[0].invoke()
         except Exception as e:  # noqa: BLE001 - pudo importarse igual
             raise CambioInesperado(f"no se sabe si se importó: {type(e).__name__}") from e
-        return True

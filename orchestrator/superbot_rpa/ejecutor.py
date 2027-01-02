@@ -1,6 +1,7 @@
 """Ejecuta un plan. Comprueba la seguridad antes de cada clic y se detiene en el primer desvío."""
 
 import re
+import shutil
 import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
@@ -56,6 +57,9 @@ ESPERA_LECTURA_S = 60.0
 ESPERA_IGUAL_S = 180.0  # la cuenta puede tardar en alcanzar a la estrategia
 ESTADO_VIEJO_S = 300.0  # se escribe con cada vela de 1 minuto
 ESPERA_IMPORTAR_S = 120.0
+QUIETO_S = 15.0
+RUEDA = "20261218"
+DIAS = ("20261217", "20261218")
 IMPORTAR = Path(r"C:\NiSuperbotRPA\work\nt8-historial\importar\MES 03-27.Last.txt")
 VELAS_MES = Path.home() / "Documents" / "NinjaTrader 8" / "db" / "minute" / "MES 03-27"
 RESPALDOS = Path(r"C:\NiSuperbotRPA\work\respaldos")
@@ -73,6 +77,9 @@ def renglones_malos(texto: str) -> str | None:
     """Solo velas de un minuto de la rueda del 18/12/2026, que en UTC empieza el 17."""
     renglones = texto.splitlines()
     malos = sum(not _VELA.match(r) for r in renglones)
+    horas = [r.partition(";")[0] for r in renglones]
+    if horas != sorted(set(horas)):
+        return "hay horas repetidas o desordenadas"
     if malos or not 300 <= len(renglones) <= 1440:
         return f"{malos} renglones inesperados de {len(renglones)}"
     return None
@@ -314,37 +321,51 @@ class Ejecutor:
             raise Detenido("Reproducción está abierta")
         self._sin_descarga()
         self._sin_backtest(LIMITE_BACKTEST_S)
-        marca = self._marca("importar-MES.intentada")
+        marca, hecha = self._marca("importar-MES.intentada"), self._marca("importada-MES")
+        if hecha.exists():
+            return "ya estaba importada"
         if marca.exists():
-            return "ya estaba importada o se intentó; no se repite"
-        if not any(self._respaldos.glob("nt8_velas_*_antes_importar")):
-            raise Detenido("falta la copia previa de las velas de MES")
+            raise Corte(
+                "la importación de MES ya se intentó y no se la vio terminar; no se repite sin revisarla"
+            )
         if malas := renglones_malos(self._rueda.read_text(encoding="ascii")):
             raise Detenido(f"el archivo a importar no es el esperado: {malas}")
         antes, ventanas = self._foto_velas(), self._gui.ventanas()
+        copia = self._respaldos / f"velas_MES_{datetime.now():%Y%m%d_%H%M%S}_antes_importar"
+        shutil.copytree(self._velas, copia)
+        for nombre, (_, bytes_) in antes.items():
+            if (copia / nombre).stat().st_size != bytes_:
+                raise Detenido(f"la copia previa de {nombre} no coincide")
+        self._anotar(f"  copia previa: {copia}, {len(antes)} archivos")
         self._marcas.mkdir(parents=True, exist_ok=True)
         try:
             self._gui.importar(self._rueda, self._sangria, lambda: marca.touch())
         except CambioInesperado as e:
             raise Corte(str(e)) from e
-        previo = antes
+        except Exception:
+            self._sin_ventanas_nuevas(ventanas)
+            raise
+        previo, desde = antes, self._ahora()
 
         def quieto() -> bool:
-            nonlocal previo
+            """Cambió la rueda importada y la carpeta lleva unos segundos sin moverse."""
+            nonlocal previo, desde
             actual = self._foto_velas()
-            listo = actual != antes and actual == previo
-            previo = actual
-            return listo
+            if actual != previo:
+                previo, desde = actual, self._ahora()
+            cambiaron = [n for n, f in actual.items() if antes.get(n) != f]
+            return any(RUEDA in n for n in cambiaron) and self._ahora() - desde >= QUIETO_S
 
-        self._dormir(5.0)
         try:
             self._esperar(quieto, ESPERA_IMPORTAR_S, "ver cambiar las velas de MES")
         except Detenido as e:
             raise Corte(f"{e}; ventanas: {', '.join(self._gui.ventanas().values())}") from e
-        self._dormir(5.0)
+        if ajenos := [n for n, f in previo.items() if antes.get(n) != f and not any(d in n for d in DIAS)]:
+            raise Corte(f"también cambiaron otras ruedas: {', '.join(ajenos[:5])}")
         if len(self._gui.ventanas()) <= len(ventanas) + 1:
             self._gui.cerrar_historial()
         self._sin_ventanas_nuevas(ventanas)
+        hecha.touch()
         self.comprobar()
         return "importada; falta controlarla por lectura"
 
