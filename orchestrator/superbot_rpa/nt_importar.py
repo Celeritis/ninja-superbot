@@ -13,8 +13,8 @@ _P = "HistoricalDataWindowImport"
 # La lista expone el nombre interno. Este es el de fin de barra; el de inicio correría las velas un minuto.
 _FORMATO = re.compile(r"^NinjaTrader\.NinjaScript\.ImportTypes\.TextImportType$")
 _TIPO = re.compile(r"^(Last|Último)$")
-# Nombre en esta VM. La lista de zonas es larga y solo dibuja una parte: se busca por este texto exacto.
-_UTC = "(UTC) Hora universal coordinada"
+# Medido el 01/01/2027. Nombre exacto: «UTC-11», «UTC-02» y «UTC+12» también están en la lista.
+_UTC = "UTC"
 _LISTAS = {"FormatSelector": _FORMATO, "DataTypeSelector": _TIPO}
 _ZONA = "TimeZoneSelector"
 
