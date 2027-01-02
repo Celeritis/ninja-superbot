@@ -91,7 +91,12 @@ def main() -> int:
         if not sys.stdin.isatty():
             print("Este programa se arranca a mano, desde una ventana.")
             return 2
-        if input("No toques NinjaTrader mientras corre. Escribí SI: ").strip().upper() != "SI":
+        if (
+            input("Podés mover el mouse, pero no abras ni cierres nada en NinjaTrader. Escribí SI: ")
+            .strip()
+            .upper()
+            != "SI"
+        ):
             print("Cancelado: no se tocó nada.")
             return 2
 

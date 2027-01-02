@@ -10,6 +10,7 @@ from pathlib import Path
 from .cartera_demo import (
     CARPETA_DEMO,
     CARTERA,
+    DESDE,
     ENCENDIDO,
     Estrategia,
     Fila,
@@ -31,6 +32,7 @@ from .tareas import (
     Cuenta,
     Desconectar,
     Encender,
+    EnsayarCarga,
     Historial,
     ImportarRueda,
     Medir,
@@ -59,6 +61,13 @@ ESPERA_IGUAL_S = 180.0  # la cuenta puede tardar en alcanzar a la estrategia
 ESTADO_VIEJO_S = 300.0  # se escribe con cada vela de 1 minuto
 ESPERA_IMPORTAR_S = 120.0
 QUIETO_S = 15.0
+CALMA_S = 5.0  # sin mouse ni teclado antes de empezar un paso
+LIMITE_CALMA_S = 1800.0
+INTENTOS_PASO = 3
+ESPERA_VENTANA_S = 180.0  # para que una persona cierre lo que abrió
+ESPERA_APERTURA_S = 7200.0
+# Se pueden repetir: miran antes si ya están hechos, y una marca impide hacerlos dos veces.
+REPETIBLES = (Conectar, VerificarCuentas, CargarEstrategia, EnsayarCarga, Encender, Medir)
 FALLO_ACCESO = "fallo de acceso: cerrá NinjaTrader, abrilo, iniciá sesión y volvé a lanzar el RPA"
 _PEDIDOS = {
     Pedido.PRUEBA: ("SuperBot historial: 1 - prueba", "pedido_prueba.txt", 300.0),
@@ -87,6 +96,10 @@ class Corte(Detenido):
 
 class SinLeer(Corte):
     """La pantalla no dejó comprobar la seguridad."""
+
+
+class Ocupada(SinLeer):
+    """Hay un diálogo abierto en NinjaTrader: puede ser de una persona."""
 
 
 class Ejecutor:
@@ -123,8 +136,11 @@ class Ejecutor:
     def correr(self, plan: Plan) -> int:
         """Devuelve cuántas tareas fallaron; sin `seguir`, la primera corta el plan."""
         self.enciende = plan.enciende
+        prepara = self.enciende and any(isinstance(t, CargarEstrategia) for t in plan.tareas)
         if self.enciende and (motivo := self._fuera_de_hora(todo_el_plan=True)):
-            raise Corte(motivo)
+            # El domingo se puede lanzar antes: prepara todo y espera las 20:00 para encender.
+            if not (prepara and 0 < self._falta_para_abrir() <= ESPERA_APERTURA_S):
+                raise Corte(motivo)
         self.comprobar()
         self._anotar("comprobación inicial correcta")
         compila = any(isinstance(t, Compilar) for t in plan.tareas)
@@ -140,7 +156,7 @@ class Ejecutor:
                 continue
             self._anotar(f"{rotulo}: empieza")
             try:
-                resultado = self._una(tarea)
+                resultado = self._insistir(tarea)
                 # No cuenta como prueba superada: no se pulsó nada.
                 titulo = "SIN CAMBIOS" if resultado.startswith("ya estaba") else "BIEN"
                 self._anotar(f"{rotulo}: {titulo}, {resultado}")
@@ -153,6 +169,58 @@ class Ejecutor:
                 self._anotar(f"{rotulo}: FALLÓ, {type(e).__name__}: {e}")
         self.comprobar()
         return fallos
+
+    def _insistir(self, tarea: Tarea) -> str:
+        """Si alguien estorbó, espera la calma y repite el paso entero, mirando de nuevo la pantalla."""
+        if not isinstance(tarea, REPETIBLES):
+            return self._una(tarea)
+        if isinstance(tarea, Encender):
+            self._esperar_apertura()
+        intento = 1
+        while True:
+            self._esperar_calma()
+            try:
+                return self._una(tarea)
+            except (Detenido, RegistroIlegible, CambioInesperado) as e:
+                # Lo demás no lo arregla repetir, o no se sabe qué quedó hecho.
+                if not isinstance(e, SinLeer) or intento >= INTENTOS_PASO:
+                    raise
+                motivo = str(e)
+            except Exception as e:  # noqa: BLE001 - la pantalla también falla con errores COM
+                if intento >= INTENTOS_PASO:
+                    raise
+                motivo = f"{type(e).__name__}: {e}"
+            self._anotar(f"  intento {intento} de {INTENTOS_PASO}: {motivo}; se espera y se repite")
+            self._sin_dialogos()
+            intento += 1
+
+    def _esperar_calma(self) -> None:
+        inicio, avisado = self._ahora(), False
+        while self._gui.quietud() < CALMA_S:
+            if self._ahora() - inicio >= LIMITE_CALMA_S:
+                raise Detenido("el mouse o el teclado no dejaron de usarse en media hora")
+            if not avisado and self._ahora() - inicio > CALMA_S + 1:
+                avisado = True
+                self._anotar("  alguien está usando la máquina; espero a que termine")
+            self._dormir(1.0)
+        if avisado:
+            self._anotar("  la máquina quedó libre; sigo")
+
+    def _sin_dialogos(self) -> None:
+        """Da tiempo a que una persona cierre el diálogo que haya abierto. Si no, el intento lo dirá."""
+        fin = self._ahora() + ESPERA_VENTANA_S
+        while self._gui.bloqueadas() and self._ahora() < fin:
+            self._dormir(2.0)
+
+    def _falta_para_abrir(self) -> float:
+        return DESDE.timestamp() - self._ahora()
+
+    def _esperar_apertura(self) -> None:
+        if (falta := self._falta_para_abrir()) <= 0:
+            return
+        self._anotar(f"  todo preparado; faltan {falta / 60:.0f} minutos para las 20:00, espero")
+        while (falta := self._falta_para_abrir()) > 0:
+            self._dormir(min(falta, 60.0))
 
     @staticmethod
     def _queda_cartera(tareas: Sequence[Tarea]) -> bool:
@@ -169,7 +237,7 @@ class Ejecutor:
         except Exception as e:  # noqa: BLE001 - sin lectura no hay seguridad, sea cual sea el error
             raise SinLeer(f"no se pudo comprobar la pantalla: {type(e).__name__}: {e}") from e
         if bloqueadas:
-            raise Corte(f"hay un diálogo abierto en NinjaTrader sobre: {', '.join(bloqueadas)}")
+            raise Ocupada(f"hay un diálogo abierto en NinjaTrader sobre: {', '.join(bloqueadas)}")
         if any(activas) and not (self.enciende and self._son_las_encendidas(filas, sum(activas))):
             raise Corte("hay una estrategia activada en el Centro de Control")
 
@@ -208,6 +276,8 @@ class Ejecutor:
                 return "están las tres cuentas"
             case CargarEstrategia():
                 return self._cargar(tarea.estrategia)
+            case EnsayarCarga():
+                return self._ensayar_carga(tarea.estrategia)
             case Encender():
                 return self._encender(tarea.estrategia)
             case ImportarRueda():
@@ -277,7 +347,10 @@ class Ejecutor:
             raise Corte(f"{cual} ya se intentó cargar y no se la vio en la lista; revisala antes de repetir")
         if cuenta not in self._gui.cuentas_demo(lambda _: None):
             raise Detenido(f"no aparece la cuenta {cuenta}")
-        filas = len(self._gui.filas_estrategias())
+        previas = self._gui.filas_estrategias()
+        if any(f.activa for f in previas):
+            raise Corte(f"falta cargar {cual} y ya hay una estrategia encendida; no se carga nada")
+        filas = len(previas)
         ventanas = self._gui.ventanas()
         self._marcas.mkdir(parents=True, exist_ok=True)
         cargada.unlink(missing_ok=True)
@@ -286,7 +359,10 @@ class Ejecutor:
         try:
             self._gui.cargar(cual, self._sangria, lambda: aceptada.touch())
         except CambioInesperado as e:
-            raise Corte(str(e)) from e
+            if not aceptada.exists():
+                raise Corte(str(e)) from e
+            # Se aceptó con todo comprobado: lo que pasó después lo dice la lista.
+            self._anotar(f"  {e}; se mira la lista")
         except Exception:
             intento.unlink()  # no se llegó a aceptar
             raise
@@ -297,6 +373,21 @@ class Ejecutor:
             raise Corte(f"{cual} se aceptó, pero no aparece en la lista como se esperaba")
         cargada.touch()
         return f"cargada en {cuenta}, apagada"
+
+    def _ensayar_carga(self, cual: Estrategia) -> str:
+        """Todo el alta menos el OK: la lista tiene que quedar igual."""
+        self.comprobar()
+        antes, ventanas = self._gui.filas_estrategias(), self._gui.ventanas()
+        try:
+            self._gui.cargar(cual, self._sangria, None)
+        except CambioInesperado as e:
+            raise Corte(str(e)) from e
+        finally:
+            self._sin_ventanas_nuevas(ventanas)
+        self.comprobar()
+        if self._gui.filas_estrategias() != antes:
+            raise Corte("la lista de estrategias cambió durante el ensayo; revisala")
+        return f"alta de {cual} completada, releída y cancelada"
 
     def _importar(self, contrato: Contrato) -> str:
         """Una rueda reconstruida. El control de lo importado se hace aparte, por lectura."""
@@ -370,7 +461,15 @@ class Ejecutor:
         }
 
     def _sin_ventanas_nuevas(self, antes: dict[int, str]) -> None:
-        if nuevas := [v for h, v in self._gui.ventanas().items() if h not in antes]:
+        fin = self._ahora() + ESPERA_VENTANA_S
+        avisado = False
+        while nuevas := [v for h, v in self._gui.ventanas().items() if h not in antes]:
+            if self._ahora() < fin:
+                if not avisado:
+                    avisado = True
+                    self._anotar(f"  apareció una ventana, espero que se cierre: {', '.join(nuevas)}")
+                self._dormir(2.0)
+                continue
             raise Corte(f"quedó abierta una ventana; cerrala sin aceptar: {', '.join(nuevas)}")
 
     def _marca(self, nombre: str) -> Path:

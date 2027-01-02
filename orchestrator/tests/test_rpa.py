@@ -58,6 +58,7 @@ class Mundo:
         self.activas: list[bool] = [False]
         self.antes_del_raton: Callable[[], None] = lambda: None
         self.dialogos: list[str] = []
+        self.quieto: list[float] = []
         self.dormidas: Callable[[], None] = lambda: None
         self.ilegible = False
         self.creadas: set[str] = set()
@@ -111,9 +112,11 @@ class Mundo:
     def cuenta_usada(self, nombre: str, efectivo: int, anotar: Callable[[str], None]) -> str | None:
         return self.usada
 
-    def cargar(self, cual: Estrategia, anotar: Callable[[str], None], verificada: Callable[[], None]) -> None:
-        self.clics.append(f"cargar {cual}")
-        if self.relee:
+    def cargar(
+        self, cual: Estrategia, anotar: Callable[[str], None], verificada: Callable[[], None] | None
+    ) -> None:
+        self.clics.append(f"{'cargar' if verificada else 'ensayar'} {cual}")
+        if self.relee and verificada:
             verificada()
         self.al_clic(cual)
 
@@ -192,6 +195,9 @@ class Mundo:
     def crear_cuenta(self, nombre: str, efectivo: int, anotar: Callable[[str], None]) -> None:
         self.clics.append(f"crear {nombre} {efectivo}")
         self.al_clic(nombre)
+
+    def quietud(self) -> float:
+        return self.quieto.pop(0) if self.quieto else 60.0
 
     def ventanas(self) -> dict[int, str]:
         return self.abiertas
@@ -352,7 +358,7 @@ def test_medir_que_cambia_algo_corta(m: Mundo) -> None:
 
 
 def test_medir_con_ventana_abierta_corta(m: Mundo) -> None:
-    abiertas = iter([{1: "cc"}, {1: "cc", 2: "Nueva estrategia"}])
+    abiertas = itertools.chain([{1: "cc"}], itertools.repeat({1: "cc", 2: "Nueva estrategia"}))
     m.ventanas = lambda: next(abiertas)  # type: ignore[method-assign]
     with pytest.raises(Corte, match="Nueva estrategia"):
         _seguir(m, {"tipo": "medir", "pantalla": "estrategias"}, CONECTAR)
@@ -974,7 +980,8 @@ def test_fallo_antes_de_la_casilla_se_puede_repetir(m: Mundo) -> None:
         m.correr(*ENCENDER)
     m.al_clic = demo.encendida
     m.correr(*ENCENDER)
-    assert len(m.clics) == 4
+    # Tres intentos fallidos y después una sola vez cada una.
+    assert m.clics == [f"encender {c}" for c in (RUIDO, RUIDO, RUIDO, *ENCENDIDO[:3])]
 
 
 @pytest.mark.parametrize("filas", [[], [Fila(RUIDO, False, False)], [Fila(RUIDO, True, False)] * 2])
@@ -1294,3 +1301,143 @@ def test_opciones_de_importar(lista: str, opciones: list[str], elegida: int) -> 
     assert la_unica(opciones, _LISTAS[lista]) == opciones[elegida]
     with pytest.raises(ErrorGui):
         la_unica(["otra"], _LISTAS[lista])
+
+
+# --- Una persona mueve el mouse o escribe mientras corre
+
+
+def test_estorbo_en_la_carga_se_repite_sin_duplicar(m: Mundo) -> None:
+    _para_cargar(m)
+    m.relee = False
+
+    def estorbo(c: str) -> None:
+        m.relee = True
+        m.al_clic = lambda c: m.filas.append(Fila(Estrategia(c), True, False))
+        raise ErrorGui("alguien movió el ratón")
+
+    m.al_clic = estorbo
+    m.correr(CARGAR)
+    assert m.clics == [f"cargar {RUIDO}"] * 2
+    assert m.filas == [Fila(RUIDO, True, False)]
+
+
+def test_espera_la_calma_antes_de_empezar(m: Mundo) -> None:
+    _para_cargar(m)
+    m.quieto = [0.5] * 30
+    antes = m.reloj
+    m.correr(CARGAR)
+    assert m.reloj - antes >= 30
+    assert any("alguien está usando" in n for n in m.notas)
+
+
+def test_sin_calma_no_toca_nada(m: Mundo) -> None:
+    _para_cargar(m)
+    m.quietud = lambda: 0.0  # type: ignore[method-assign]
+    with pytest.raises(Detenido, match="media hora"):
+        m.correr(CARGAR)
+    assert m.clics == []
+
+
+def test_dialogo_de_una_persona_se_espera(m: Mundo) -> None:
+    _para_cargar(m)
+
+    def abre(_: str) -> None:
+        m.al_clic = lambda c: m.filas.append(Fila(Estrategia(c), True, False))
+        m.dialogos = ["cc"]
+        cierre = m.reloj + 20
+        m.dormidas = lambda: m.dialogos.clear() if m.reloj >= cierre else None
+        raise ErrorGui("otra cosa tapa la lista")
+
+    m.al_clic = abre
+    antes = m.reloj
+    m.correr(CARGAR)
+    assert m.clics == [f"cargar {RUIDO}"] * 2
+    assert m.reloj - antes >= 20
+
+
+def test_aceptada_con_duda_lo_resuelve_la_lista(m: Mundo) -> None:
+    _para_cargar(m)
+
+    def duda(c: str) -> None:
+        m.filas.append(Fila(Estrategia(c), True, False))
+        raise CambioInesperado("no se sabe si se cargó")
+
+    m.al_clic = duda
+    m.correr(CARGAR)
+    assert m.clics == [f"cargar {RUIDO}"]
+
+    m.filas.clear()
+
+    def nada(_: str) -> None:
+        raise CambioInesperado("no se sabe si se cargó")
+
+    m.al_clic = nada
+    with pytest.raises(Corte, match="no aparece"):
+        m.correr(CARGAR)
+    assert len(m.clics) == 2
+
+
+ENSAYO = {"tipo": "ensayar_carga", "estrategia": str(RUIDO)}
+
+
+def test_el_ensayo_no_deja_nada(m: Mundo) -> None:
+    _para_cargar(m)
+    m.al_clic = lambda _: None
+    m.correr(ENSAYO)
+    assert m.clics == [f"ensayar {RUIDO}"]
+    assert not (m.bajada.parent / "marcas").exists()
+    m.al_clic = lambda c: m.filas.append(Fila(Estrategia(c), True, False))
+    with pytest.raises(Corte, match="cambió durante"):
+        m.correr(ENSAYO)
+
+
+def _plan_completo() -> list[dict[str, str]]:
+    cargas = [{"tipo": "cargar_estrategia", "estrategia": str(c)} for c in ENCENDIDO[:3]]
+    return [CONECTAR, {"tipo": "verificar_cuentas"}, *cargas, *ENCENDER]
+
+
+def test_un_arranque_repone_lo_que_falta_y_espera_las_20(m: Mundo) -> None:
+    demo = Demo(m)
+    m.creadas = set(CUENTAS_DEMO)
+    m.reloj = (DESDE - timedelta(minutes=25)).timestamp()
+    perdida = m.filas.pop(1)
+    encendidas: list[float] = []
+
+    def clic(texto: str) -> None:
+        if m.clics[-1].startswith("cargar"):
+            m.filas.append(perdida)
+            return
+        encendidas.append(m.reloj)
+        demo.encendida(texto)
+
+    m.al_clic = clic
+    m.correr(*_plan_completo())
+    assert m.clics == [f"cargar {perdida.cual}", *(f"encender {c}" for c in ENCENDIDO[:3])]
+    assert encendidas[0] >= DESDE.timestamp()
+
+
+def test_el_arranque_unico_no_se_adelanta_de_mas(m: Mundo) -> None:
+    Demo(m)
+    m.reloj = (DESDE - timedelta(hours=5)).timestamp()
+    with pytest.raises(Corte, match="fuera de la autorización"):
+        m.correr(*_plan_completo())
+    assert m.clics == []
+
+
+def test_con_una_encendida_no_se_carga_otra(m: Mundo) -> None:
+    Demo(m)
+    m.creadas = set(CUENTAS_DEMO)
+    m.correr(*ENCENDER)
+    m.clics.clear()
+    m.filas = [f for f in m.filas if f.cual is not RUPTURA]
+    with pytest.raises(Corte, match="ya hay una estrategia encendida"):
+        m.correr(*_plan_completo())
+    assert m.clics == []
+
+
+def test_la_preparacion_va_completa_o_no_va() -> None:
+    plan = _plan_completo()
+    Plan.model_validate({"nombre": "t", "tareas": plan})
+    for malo in (plan[1:], plan[:4] + plan[5:], [*ENCENDER, *plan[:5]], [*plan, CARGAR]):
+        with pytest.raises(ValidationError):
+            Plan.model_validate({"nombre": "t", "tareas": malo})

@@ -1,0 +1,17 @@
+{
+  "nombre": "Preparar y encender las 5 estrategias en cuentas simuladas",
+  "tareas": [
+    { "tipo": "conectar", "conexion": "Simulación" },
+    { "tipo": "verificar_cuentas" },
+    { "tipo": "cargar_estrategia", "estrategia": "CarteraRuidoDia_MNQ" },
+    { "tipo": "cargar_estrategia", "estrategia": "CarteraRuptura_MNQ" },
+    { "tipo": "cargar_estrategia", "estrategia": "CarteraCaidas_MNQ" },
+    { "tipo": "cargar_estrategia", "estrategia": "CarteraCaidas_MES" },
+    { "tipo": "cargar_estrategia", "estrategia": "CarteraCaidas_MYM" },
+    { "tipo": "encender", "estrategia": "CarteraRuidoDia_MNQ" },
+    { "tipo": "encender", "estrategia": "CarteraRuptura_MNQ" },
+    { "tipo": "encender", "estrategia": "CarteraCaidas_MNQ" },
+    { "tipo": "encender", "estrategia": "CarteraCaidas_MES" },
+    { "tipo": "encender", "estrategia": "CarteraCaidas_MYM" }
+  ]
+}

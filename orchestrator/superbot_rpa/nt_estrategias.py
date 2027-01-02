@@ -79,8 +79,13 @@ class GuiEstrategias(GuiImportar):
                 textos[hallada[1]] = self._valor(d)
         return reconocer(textos, self._prendida(celda))
 
-    def cargar(self, cual: Estrategia, anotar: Callable[[str], None], verificada: Callable[[], None]) -> None:
-        """Completa el alta, la relee, avisa con `verificada` y recién ahí acepta. Queda apagada."""
+    def cargar(
+        self, cual: Estrategia, anotar: Callable[[str], None], verificada: Callable[[], None] | None
+    ) -> None:
+        """Completa el alta, la relee, avisa con `verificada` y recién ahí acepta. Queda apagada.
+
+        Sin `verificada` es un ensayo: hace todo lo anterior y cancela.
+        """
         carga = CARTERA[cual]
         dialogo = self._abrir_alta("estrategias", self._grilla("estrategias"), anotar)
         ventana = int(dialogo.handle)
@@ -112,6 +117,9 @@ class GuiEstrategias(GuiImportar):
             finally:
                 self._cancelar(dialogo)
             raise
+        if verificada is None:
+            self._cancelar(dialogo)
+            return
         try:
             verificada()
             aceptar.invoke()

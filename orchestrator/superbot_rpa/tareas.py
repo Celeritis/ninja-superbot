@@ -76,6 +76,13 @@ class CargarEstrategia(_Tarea):
     estrategia: Estrategia
 
 
+class EnsayarCarga(_Tarea):
+    """Completa y relee el alta de una estrategia como `cargar_estrategia`, pero cancela."""
+
+    tipo: Literal["ensayar_carga"]
+    estrategia: Estrategia
+
+
 class Encender(_Tarea):
     """Activa una estrategia ya cargada. Única vez: ver la excepción del ADR 0018."""
 
@@ -107,6 +114,7 @@ Tarea = Annotated[
     | CrearCuenta
     | VerificarCuentas
     | CargarEstrategia
+    | EnsayarCarga
     | Encender
     | ImportarRueda
     | Compilar
@@ -127,10 +135,25 @@ class Plan(_Tarea):
 
     @model_validator(mode="after")
     def _encendido_cerrado(self) -> Self:
-        """Encender va solo, en orden, al menos las tres de MNQ y cortando en el primer fallo."""
+        """Encender va en orden, al menos las tres de MNQ y cortando en el primer fallo.
+
+        Antes solo puede ir la preparación completa: conectar, mirar las cuentas y cargar esas mismas.
+        """
         if self.enciende:
-            orden = tuple(t.estrategia if isinstance(t, Encender) else None for t in self.tareas)
-            if len(orden) < MINIMO_ENCENDIDO or orden != ENCENDIDO[: len(orden)] or self.seguir:
+            orden = tuple(t.estrategia for t in self.tareas if isinstance(t, Encender))
+            previas = self.tareas[: -len(orden)]
+            preparacion = (
+                Conectar(tipo="conectar", conexion=Conexion.SIMULACION),
+                VerificarCuentas(tipo="verificar_cuentas"),
+                *(CargarEstrategia(tipo="cargar_estrategia", estrategia=c) for c in orden),
+            )
+            if (
+                len(orden) < MINIMO_ENCENDIDO
+                or orden != ENCENDIDO[: len(orden)]
+                or not all(isinstance(t, Encender) for t in self.tareas[-len(orden) :])
+                or previas not in ((), preparacion)
+                or self.seguir
+            ):
                 raise ValueError("un plan de encendido lleva solo la cartera, en orden y sin seguir")
         return self
 

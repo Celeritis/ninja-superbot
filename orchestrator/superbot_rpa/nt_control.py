@@ -69,6 +69,8 @@ class Gui(Protocol):
 
     def ventanas(self) -> dict[int, str]: ...
 
+    def quietud(self) -> float: ...
+
     def medir(self, pantalla: str, anotar: Callable[[str], None]) -> None: ...
 
     def cuentas_demo(self, anotar: Callable[[str], None]) -> set[str]: ...
@@ -88,7 +90,7 @@ class Gui(Protocol):
     def filas_estrategias(self) -> list[Fila]: ...
 
     def cargar(
-        self, cual: Estrategia, anotar: Callable[[str], None], verificada: Callable[[], None]
+        self, cual: Estrategia, anotar: Callable[[str], None], verificada: Callable[[], None] | None
     ) -> None: ...
 
     def encender(self, cual: Estrategia) -> None: ...
@@ -413,6 +415,13 @@ class GuiUia:
 
         win32gui.EnumWindows(anotar, None)
         return halladas
+
+    def quietud(self) -> float:
+        """Segundos sin mouse ni teclado en la máquina. También cuenta lo que mueve el propio RPA."""
+        import win32api
+
+        # El contador de Windows vuelve a cero cada 49 días.
+        return float((win32api.GetTickCount() - win32api.GetLastInputInfo()) % 2**32) / 1000
 
     def preparar_backtest(self, config: Configuracion) -> None:
         self._exigir_escritura("no se configura ningún backtest")
