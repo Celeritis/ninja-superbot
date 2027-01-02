@@ -1,0 +1,10 @@
+{
+  "nombre": "Encender las 5 estrategias en cuentas simuladas",
+  "tareas": [
+    { "tipo": "encender", "estrategia": "CarteraRuidoDia_MNQ" },
+    { "tipo": "encender", "estrategia": "CarteraRuptura_MNQ" },
+    { "tipo": "encender", "estrategia": "CarteraCaidas_MNQ" },
+    { "tipo": "encender", "estrategia": "CarteraCaidas_MES" },
+    { "tipo": "encender", "estrategia": "CarteraCaidas_MYM" }
+  ]
+}

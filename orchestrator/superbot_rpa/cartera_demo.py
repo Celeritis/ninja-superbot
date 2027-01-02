@@ -1,4 +1,4 @@
-"""Cartera demo: las cinco estrategias que se cargan y las tres que se encienden. ADR 0018, excepción."""
+"""Cartera demo: las cinco estrategias que se cargan y se encienden. ADR 0018, excepción."""
 
 import sys
 from collections.abc import Mapping
@@ -80,8 +80,15 @@ CARTERA: Mapping[Estrategia, Carga] = {
     Estrategia.CAIDAS_MES: Carga("CarteraCaidas", "MES", 4, "SimCartera3", 420, "NewYork"),
     Estrategia.CAIDAS_MYM: Carga("CarteraCaidas", "MYM", 6, "SimCartera3", 420, "NewYork"),
 }
-# A MES y MYM les falta un día de velas: se cargan y quedan apagadas.
-ENCENDIDO = (Estrategia.RUIDO_MNQ, Estrategia.RUPTURA_MNQ, Estrategia.CAIDAS_MNQ)
+# En este orden. MES y MYM van al final: solo se suman si la rueda que les faltaba pasó el control.
+ENCENDIDO = (
+    Estrategia.RUIDO_MNQ,
+    Estrategia.RUPTURA_MNQ,
+    Estrategia.CAIDAS_MNQ,
+    Estrategia.CAIDAS_MES,
+    Estrategia.CAIDAS_MYM,
+)
+MINIMO_ENCENDIDO = 3
 
 
 def por_que_no_ahora(utc: datetime, todo_el_plan: bool = False) -> str | None:
@@ -90,8 +97,8 @@ def por_que_no_ahora(utc: datetime, todo_el_plan: bool = False) -> str | None:
         return (
             "fuera de la autorización: del domingo 03/01/2027 20:00 al viernes 08/01/2027 18:00 de Argentina"
         )
-    # CME cierra de 17 a 18 ET. Las tres llevan cerca de una hora: el plan no empieza si no entra entero.
-    if time(14 if todo_el_plan else 16, 0) <= utc.astimezone(_ET_ENERO).time() < time(18, 0):
+    # CME cierra de 17 a 18 ET. Las cinco llevan unas dos horas: el plan no empieza si no entra entero.
+    if time(12 if todo_el_plan else 16, 0) <= utc.astimezone(_ET_ENERO).time() < time(18, 0):
         return "el mercado está cerrado o por cerrar: se enciende desde las 20:00 de Argentina"
     return None
 

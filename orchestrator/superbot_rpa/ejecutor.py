@@ -20,6 +20,7 @@ from .cartera_demo import (
 from .corridas import CORRIDAS, Configuracion, Corrida, diferencias, registros
 from .nt_control import CambioInesperado, ErrorGui, Gui, Menu, Reaccion
 from .nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
+from .ruedas import ARCHIVOS, RESPALDOS, RUEDAS, VELAS, Contrato
 from .tareas import (
     Backtest,
     CargarEstrategia,
@@ -58,13 +59,6 @@ ESPERA_IGUAL_S = 180.0  # la cuenta puede tardar en alcanzar a la estrategia
 ESTADO_VIEJO_S = 300.0  # se escribe con cada vela de 1 minuto
 ESPERA_IMPORTAR_S = 120.0
 QUIETO_S = 15.0
-RUEDA = "20261218"
-DIAS = ("20261217", "20261218")
-IMPORTAR = Path(r"C:\NiSuperbotRPA\work\nt8-historial\importar\MES 03-27.Last.txt")
-# 2.520 velas, del 17 y el 18/12/2026 completos: NinjaTrader podría reemplazar el día entero.
-HUELLA = "0caa6158c621542fbcc842ab414f760eae504ea0909edf4d6be1f13ee6e8b185"
-VELAS_MES = Path.home() / "Documents" / "NinjaTrader 8" / "db" / "minute" / "MES 03-27"
-RESPALDOS = Path(r"C:\NiSuperbotRPA\work\respaldos")
 FALLO_ACCESO = "fallo de acceso: cerrá NinjaTrader, abrilo, iniciá sesión y volvé a lanzar el RPA"
 _PEDIDOS = {
     Pedido.PRUEBA: ("SuperBot historial: 1 - prueba", "pedido_prueba.txt", 300.0),
@@ -106,12 +100,12 @@ class Ejecutor:
         carpeta_registro: Path | None = None,
         marcas: Path = Path(r"C:\NiSuperbotRPA\work\rpa-nt8\marcas"),
         demo: Path = CARPETA_DEMO,
-        importar: tuple[Path, Path, Path, str] = (IMPORTAR, VELAS_MES, RESPALDOS, HUELLA),
+        ruedas: tuple[Path, Path, Path] = (ARCHIVOS, VELAS, RESPALDOS),
     ) -> None:
         # Solo un plan de encendido admite estrategias activas, y únicamente las que encendió el RPA.
         self.enciende = False
         self._demo = RegistroDemo(demo)
-        self._rueda, self._velas, self._respaldos, self._huella = importar
+        self._archivos, self._velas, self._respaldos = ruedas
         self._marcas = marcas
         self._carpeta = carpeta_registro
         self._gui = gui
@@ -214,7 +208,7 @@ class Ejecutor:
             case Encender():
                 return self._encender(tarea.estrategia)
             case ImportarRueda():
-                return self._importar()
+                return self._importar(tarea.contrato)
             case Compilar():
                 return self._compilar()
             case Backtest():
@@ -301,32 +295,35 @@ class Ejecutor:
         cargada.touch()
         return f"cargada en {cuenta}, apagada"
 
-    def _importar(self) -> str:
-        """Una rueda reconstruida de MES. El control de lo importado se hace aparte, por lectura."""
+    def _importar(self, contrato: Contrato) -> str:
+        """Una rueda reconstruida. El control de lo importado se hace aparte, por lectura."""
         self.comprobar()
         if self._abierta(Conexion.REPRODUCCION):
             raise Detenido("Reproducción está abierta")
         self._sin_descarga()
         self._sin_backtest(LIMITE_BACKTEST_S)
-        marca, hecha = self._marca("importar-MES.intentada"), self._marca("importada-MES")
+        rueda, archivo, carpeta = (
+            RUEDAS[contrato],
+            self._archivos / f"{contrato}.Last.txt",
+            self._velas / contrato,
+        )
+        marca, hecha = self._marca(f"importar-{contrato}.intentada"), self._marca(f"importada-{contrato}")
         if hecha.exists():
             return "ya estaba importada"
         if marca.exists():
-            raise Corte(
-                "la importación de MES ya se intentó y no se la vio terminar; no se repite sin revisarla"
-            )
-        if hashlib.sha256(self._rueda.read_bytes()).hexdigest() != self._huella:
+            raise Corte(f"la importación de {contrato} ya se intentó y no se la vio terminar; revisala")
+        if hashlib.sha256(archivo.read_bytes()).hexdigest() != rueda.huella:
             raise Detenido("el archivo a importar no es el que se controló")
-        antes, ventanas = self._foto_velas(), self._gui.ventanas()
-        copia = self._respaldos / f"velas_MES_{datetime.now():%Y%m%d_%H%M%S}_antes_importar"
-        shutil.copytree(self._velas, copia)
+        antes, ventanas = self._foto_velas(carpeta), self._gui.ventanas()
+        copia = self._respaldos / f"velas_{contrato}_{datetime.now():%Y%m%d_%H%M%S}_antes_importar"
+        shutil.copytree(carpeta, copia)
         for nombre, (_, bytes_) in antes.items():
             if (copia / nombre).stat().st_size != bytes_:
                 raise Detenido(f"la copia previa de {nombre} no coincide")
         self._anotar(f"  copia previa: {copia}, {len(antes)} archivos")
         self._marcas.mkdir(parents=True, exist_ok=True)
         try:
-            self._gui.importar(self._rueda, self._sangria, lambda: marca.touch())
+            self._gui.importar(archivo, self._sangria, lambda: marca.touch())
         except CambioInesperado as e:
             raise Corte(str(e)) from e
         except Exception:
@@ -337,17 +334,19 @@ class Ejecutor:
         def quieto() -> bool:
             """Cambió la rueda importada y la carpeta lleva unos segundos sin moverse."""
             nonlocal previo, desde
-            actual = self._foto_velas()
+            actual = self._foto_velas(carpeta)
             if actual != previo:
                 previo, desde = actual, self._ahora()
             cambiaron = [n for n, f in actual.items() if antes.get(n) != f]
-            return any(RUEDA in n for n in cambiaron) and self._ahora() - desde >= QUIETO_S
+            return any(rueda.dias[1] in n for n in cambiaron) and self._ahora() - desde >= QUIETO_S
 
         try:
-            self._esperar(quieto, ESPERA_IMPORTAR_S, "ver cambiar las velas de MES")
+            self._esperar(quieto, ESPERA_IMPORTAR_S, f"ver cambiar las velas de {contrato}")
         except Detenido as e:
             raise Corte(f"{e}; ventanas: {', '.join(self._gui.ventanas().values())}") from e
-        if ajenos := [n for n, f in previo.items() if antes.get(n) != f and not any(d in n for d in DIAS)]:
+        if ajenos := [
+            n for n, f in previo.items() if antes.get(n) != f and not any(d in n for d in rueda.dias)
+        ]:
             raise Corte(f"también cambiaron otras ruedas: {', '.join(ajenos[:5])}")
         if len(self._gui.ventanas()) <= len(ventanas) + 1:
             self._gui.cerrar_historial()
@@ -356,10 +355,11 @@ class Ejecutor:
         self.comprobar()
         return "importada; falta controlarla por lectura"
 
-    def _foto_velas(self) -> dict[str, tuple[int, int]]:
+    @staticmethod
+    def _foto_velas(carpeta: Path) -> dict[str, tuple[int, int]]:
         return {
-            str(p.relative_to(self._velas)): (p.stat().st_mtime_ns, p.stat().st_size)
-            for p in self._velas.rglob("*")
+            str(p.relative_to(carpeta)): (p.stat().st_mtime_ns, p.stat().st_size)
+            for p in carpeta.rglob("*")
             if p.is_file()
         }
 
@@ -405,7 +405,9 @@ class Ejecutor:
         marca = self._marca_encendida(cual)
         if marca.exists():
             raise Corte(f"{cual} ya se encendió una vez y está apagada; no se repite sin revisarla")
-        if usada := self._gui.cuenta_usada(carga.cuenta, EFECTIVO_DEMO, self._sangria):
+        # Caídas corre en tres índices con la misma cuenta: solo la primera la encuentra sin usar.
+        primera = all(CARTERA[p].cuenta != carga.cuenta for p in ENCENDIDO[: ENCENDIDO.index(cual)])
+        if primera and (usada := self._gui.cuenta_usada(carga.cuenta, EFECTIVO_DEMO, self._sangria)):
             raise Corte(f"{carga.cuenta} no está como recién creada: {usada}")
         self.comprobar()
         posicion = self._demo.cantidad(cual)

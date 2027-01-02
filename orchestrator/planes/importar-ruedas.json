@@ -1,0 +1,7 @@
+{
+  "nombre": "Importar los días que faltan de MES y MYM",
+  "tareas": [
+    { "tipo": "importar_rueda", "contrato": "MES 03-27" },
+    { "tipo": "importar_rueda", "contrato": "MYM 03-26" }
+  ]
+}

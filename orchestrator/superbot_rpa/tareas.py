@@ -6,8 +6,9 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .cartera_demo import ENCENDIDO, Estrategia
+from .cartera_demo import ENCENDIDO, MINIMO_ENCENDIDO, Estrategia
 from .corridas import Corrida
+from .ruedas import Contrato
 
 
 class Conexion(StrEnum):
@@ -83,9 +84,10 @@ class Encender(_Tarea):
 
 
 class ImportarRueda(_Tarea):
-    """Importa la única rueda reconstruida de MES, pedida por René el 01/01/2027. Una sola vez."""
+    """Importa una rueda reconstruida, pedida por René el 01/01/2027. Una sola vez cada una."""
 
     tipo: Literal["importar_rueda"]
+    contrato: Contrato
 
 
 class Compilar(_Tarea):
@@ -125,13 +127,11 @@ class Plan(_Tarea):
 
     @model_validator(mode="after")
     def _encendido_cerrado(self) -> Self:
-        """Encender va solo, en orden, completo y cortando en el primer fallo."""
+        """Encender va solo, en orden, al menos las tres de MNQ y cortando en el primer fallo."""
         if self.enciende:
             orden = tuple(t.estrategia if isinstance(t, Encender) else None for t in self.tareas)
-            if orden != ENCENDIDO or self.seguir:
-                raise ValueError(
-                    "un plan de encendido lleva solo las tres estrategias, en orden y sin seguir"
-                )
+            if len(orden) < MINIMO_ENCENDIDO or orden != ENCENDIDO[: len(orden)] or self.seguir:
+                raise ValueError("un plan de encendido lleva solo la cartera, en orden y sin seguir")
         return self
 
 

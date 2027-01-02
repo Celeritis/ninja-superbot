@@ -10,8 +10,8 @@ from .nt_altas import GuiAltas
 from .nt_control import CambioInesperado, ErrorGui, Menu
 
 _P = "HistoricalDataWindowImport"
-# Nunca el de inicio de barra: correría todas las velas un minuto.
-_FORMATO = re.compile(r"^NinjaTrader \(fin de la barra de sellos de tiempo\)$")
+# La lista expone el nombre interno. Este es el de fin de barra; el de inicio correría las velas un minuto.
+_FORMATO = re.compile(r"^NinjaTrader\.NinjaScript\.ImportTypes\.TextImportType$")
 _TIPO = re.compile(r"^(Last|Último)$")
 _UTC = re.compile(r"^\(UTC\) .*universal|^UTC$", re.I)
 _LISTAS = {"FormatSelector": _FORMATO, "DataTypeSelector": _TIPO, "TimeZoneSelector": _UTC}
@@ -27,8 +27,6 @@ def la_unica(opciones: list[str], buscada: re.Pattern[str]) -> str:
 class GuiImportar(GuiAltas):
     def importar(self, archivo: Path, anotar: Callable[[str], None], por_aceptar: Callable[[], None]) -> None:
         """Ajusta la importación, la relee y elige el archivo. Si algo no coincide, cierra sin importar."""
-        if self._abierta("HistoricalDataWindow"):
-            raise ErrorGui("Historial de datos ya estaba abierta; cerrala")
         aceptado = False
 
         def aceptar() -> None:
@@ -36,7 +34,8 @@ class GuiImportar(GuiAltas):
             por_aceptar()
             aceptado = True
 
-        self.elegir(Menu.HERRAMIENTAS, "Historial de datos")
+        if not self._abierta("HistoricalDataWindow"):
+            self.elegir(Menu.HERRAMIENTAS, "Historial de datos")
         ventana = self._reintentar(self._ventana_historial, 20.0)
         try:
             time.sleep(2.0)
@@ -44,7 +43,16 @@ class GuiImportar(GuiAltas):
             if not panel.is_expanded():
                 panel.expand()
                 time.sleep(1.0)
-            elegidas = {lista: self._elegir(ventana, lista, patron) for lista, patron in _LISTAS.items()}
+            # Todas antes de elegir: si una no coincide, la bitácora ya dice qué ofrecen las demás.
+            opciones = {lista: self._opciones(ventana, lista) for lista in _LISTAS}
+            anotar(f"opciones: {opciones}")
+            elegidas = {lista: la_unica(opciones[lista], patron) for lista, patron in _LISTAS.items()}
+            for lista, valor in elegidas.items():
+                combo = self._uno(ventana, automation_id=f"{_P}{lista}")
+                if self._elegido(combo) != valor:
+                    combo.set_focus()
+                    self._elegir_en_lista(combo, valor)
+                    time.sleep(0.5)
             for opcion in ("GenerateMinuteBarsOption", "GenerateDayBarsOption"):
                 casilla = self._uno(ventana, automation_id=f"{_P}{opcion}")
                 if casilla.iface_toggle.CurrentToggleState != 0:
@@ -82,21 +90,14 @@ class GuiImportar(GuiAltas):
         boton.invoke()
         time.sleep(1.0)
 
-    def _elegir(self, ventana: Any, lista: str, patron: re.Pattern[str]) -> str:
+    def _opciones(self, ventana: Any, lista: str) -> list[str]:
         combo = self._uno(ventana, automation_id=f"{_P}{lista}")
-        if patron.search(actual := self._elegido(combo)):
-            return actual
         combo.expand()
         try:
             time.sleep(0.5)
-            opciones = [str(o.element_info.name) for o in combo.descendants(control_type="ListItem")]
+            return [str(o.element_info.name).strip() for o in combo.descendants(control_type="ListItem")]
         finally:
             combo.collapse()
-        valor = la_unica(opciones, patron)
-        combo.set_focus()
-        self._elegir_en_lista(combo, valor)
-        time.sleep(0.5)
-        return valor
 
     def _elegir_archivo(self, selector: Any, archivo: Path, por_aceptar: Callable[[], None]) -> None:
         """Diálogo común de Windows: 1148 es el nombre, 1 es Abrir y 2 es Cancelar."""

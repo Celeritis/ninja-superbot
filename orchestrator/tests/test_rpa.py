@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
@@ -35,6 +35,7 @@ from superbot_rpa.nt_control import PERMITIDAS, CambioInesperado, ErrorGui, Menu
 from superbot_rpa.nt_estrategias import GuiEstrategias
 from superbot_rpa.nt_importar import _LISTAS, la_unica
 from superbot_rpa.nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
+from superbot_rpa.ruedas import RUEDAS, Contrato, Rueda
 from superbot_rpa.tareas import Cuenta, Plan, leer_plan
 
 INICIO = datetime(2027, 1, 1, 13, 0, 0)
@@ -76,7 +77,7 @@ class Mundo:
             carpeta_registro=raiz,
             marcas=raiz / "marcas",
             demo=raiz,
-            importar=(raiz / "MES 03-27.Last.txt", raiz / "velas", raiz, sha256(b"velas").hexdigest()),
+            ruedas=(raiz, raiz / "velas", raiz),
         )
         self.filas: list[Fila] = []
         self.usada: str | None = None
@@ -347,7 +348,7 @@ def test_medir_que_cambia_algo_corta(m: Mundo) -> None:
 
 def test_medir_con_ventana_abierta_corta(m: Mundo) -> None:
     abiertas = iter([{1: "cc"}, {1: "cc", 2: "Nueva estrategia"}])
-    m.ventanas = lambda: next(abiertas)  # type: ignore[method-assign]
+    m.ventanas = lambda: next(abiertas)  # type: ignore[method-assign,assignment]
     with pytest.raises(Corte, match="Nueva estrategia"):
         _seguir(m, {"tipo": "medir", "pantalla": "estrategias"}, CONECTAR)
     assert m.clics == ["medir estrategias"]
@@ -741,8 +742,8 @@ def test_la_marca_original_no_bloquea_la_repeticion(m: Mundo) -> None:
     assert m.clics.count("Ejecute") == 2
 
 
-RUIDO, RUPTURA, CAIDAS = ENCENDIDO
-ENCENDER = [{"tipo": "encender", "estrategia": str(c)} for c in ENCENDIDO]
+RUIDO, RUPTURA, CAIDAS, *_ = ENCENDIDO
+ENCENDER = [{"tipo": "encender", "estrategia": str(c)} for c in ENCENDIDO[:3]]
 
 
 def _cargadas(m: Mundo) -> None:
@@ -795,7 +796,7 @@ def test_enciende_las_tres_de_a_una_con_quince_minutos(m: Mundo) -> None:
     Demo(m)
     inicio = m.reloj
     m.correr(*ENCENDER)
-    assert m.clics == [f"encender {c}" for c in ENCENDIDO]
+    assert m.clics == [f"encender {c}" for c in ENCENDIDO[:3]]
     assert m.reloj - inicio >= 3 * 900
     # Repetir el arranque no vuelve a tocar nada.
     m.correr(*ENCENDER)
@@ -910,6 +911,22 @@ def test_estado_dudoso_frena(m: Mundo, cambio: dict[str, str]) -> None:
         m.correr(*ENCENDER)
 
 
+def test_enciende_las_cinco_si_el_plan_las_trae(m: Mundo) -> None:
+    Demo(m)
+    usadas: list[str] = []
+
+    def usada(nombre: str, *_: object) -> str | None:
+        usadas.append(nombre)
+        return None
+
+    m.cuenta_usada = usada  # type: ignore[method-assign,assignment]
+    m.correr(*ENCENDER)
+    # Las tres de MNQ ya andaban: el plan de cinco suma solo las otras dos.
+    m.correr(*({"tipo": "encender", "estrategia": str(c)} for c in ENCENDIDO))
+    assert m.clics == [f"encender {c}" for c in ENCENDIDO]
+    assert usadas == ["SimCartera2", "SimCartera1", "SimCartera3"]
+
+
 def test_una_activa_que_no_encendio_el_rpa_frena(m: Mundo) -> None:
     Demo(m)
     m.filas[3] = Fila(Estrategia.CAIDAS_MES, True, True)
@@ -986,7 +1003,7 @@ def test_plan_de_encendido_cerrado(tareas: list[dict[str, str]]) -> None:
 
 
 def test_el_plan_no_empieza_si_no_entra_antes_del_cierre() -> None:
-    tarde = datetime(2027, 1, 4, 20, 0, tzinfo=UTC)
+    tarde = datetime(2027, 1, 4, 18, 0, tzinfo=UTC)
     assert por_que_no_ahora(tarde) is None
     assert por_que_no_ahora(tarde, todo_el_plan=True) is not None
 
@@ -1152,15 +1169,24 @@ def test_dos_filas_con_el_mismo_numero_no_se_mezclan() -> None:
     ]
 
 
-IMPORTAR = {"tipo": "importar_rueda"}
+IMPORTAR = {"tipo": "importar_rueda", "contrato": "MES 03-27"}
+
+
+@pytest.fixture(autouse=True)
+def _rueda_de_prueba(monkeypatch: pytest.MonkeyPatch) -> None:
+    huella = sha256(b"velas").hexdigest()
+    monkeypatch.setitem(
+        cast(dict[Contrato, Rueda], RUEDAS), Contrato.MES, Rueda(("20261217", "20261218"), huella)
+    )
 
 
 def _para_importar(m: Mundo) -> Path:
     raiz = m.bajada.parent
     (raiz / "MES 03-27.Last.txt").write_text("velas")
-    (raiz / "velas").mkdir()
-    (raiz / "velas" / "20261216.Last.ncd").write_text("a")
-    return raiz / "velas"
+    velas = raiz / "velas" / "MES 03-27"
+    velas.mkdir(parents=True)
+    (velas / "20261216.Last.ncd").write_text("a")
+    return velas
 
 
 def test_importa_una_sola_vez(m: Mundo) -> None:
@@ -1199,7 +1225,7 @@ def test_importacion_que_toca_otra_rueda_avisa(m: Mundo) -> None:
     m.al_clic = clic
     with pytest.raises(Corte, match="otras ruedas"):
         m.correr(IMPORTAR)
-    copias = list(m.bajada.parent.glob("velas_MES_*/20261216.Last.ncd"))
+    copias = list(m.bajada.parent.glob("velas_MES 03-27_*/20261216.Last.ncd"))
     assert [c.read_text() for c in copias] == ["a"]
 
 
@@ -1217,9 +1243,9 @@ def test_no_importa_un_archivo_cambiado(m: Mundo) -> None:
         (
             "FormatSelector",
             [
-                "NinjaTrader (marca de tiempo inicio de barras)",
-                "NinjaTrader (fin de la barra de sellos de tiempo)",
-                "Tick Data, LLC",
+                "NinjaTrader.NinjaScript.ImportTypes.TextImportTypeBeginningOfBar",
+                "NinjaTrader.NinjaScript.ImportTypes.TextImportType",
+                "NinjaTrader.NinjaScript.ImportTypes.TickDataImportType",
             ],
             1,
         ),
