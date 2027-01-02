@@ -18,7 +18,7 @@ Conectar fuentes de precios, lanzar descargas de historial, compilar y correr ba
 
 ## Consecuencias
 - No reemplaza el arranque automático del ADR 0015; comparte la base de pantalla.
-- El programa controla el nombre de la conexión, no las cuentas que crea. Alcanza mientras no opere.
+- El programa controla el nombre de la conexión, no las cuentas que crea. Solo las tareas de la excepción de abajo exigen una cuenta exacta.
 - Los textos de menú dependen del idioma español y de la versión 8.1.9.3: un cambio lo detiene.
 
 ## Medido el 01/01/2027 (NT8 8.1.9.3)
@@ -35,7 +35,7 @@ Conectar fuentes de precios, lanzar descargas de historial, compilar y correr ba
 René aprobó ese día, **por esta única vez**, que el RPA cree tres cuentas simuladas, cargue las cinco estrategias de la cartera demo y las active. Fuera de ese caso sigue vigente la decisión 2. Primero se miden los diálogos con la tarea `medir`, que los abre, anota sus controles y los cierra sin aceptar.
 
 Cómo queda acotada en el código (`cartera_demo.py`, `nt_estrategias.py`):
-- **Carga.** Lista cerrada de cinco estrategias con su cuenta, contratos, días y carpeta. El RPA completa el alta, la relee entera y recién entonces acepta. Quedan apagadas. Una que ya está en la lista no se agrega otra vez.
+- **Carga.** Lista cerrada de cinco estrategias con su cuenta, contratos, días y carpeta. El RPA completa el alta, la relee entera y recién entonces acepta. Quedan apagadas. Una que ya está en la lista no se agrega otra vez, y si no la cargó el RPA se detiene.
 - **Encendido.** Solo las tres de MNQ: a MES y MYM les falta un día de velas. El plan es cerrado, en orden y sin seguir tras un fallo. Solo corre entre el domingo 03/01/2027 a las 20:00 y el viernes 08/01/2027 a las 18:00 de Argentina, y no cerca del cierre diario.
 - Antes de cada una exige Simulación conectada, la fila en su cuenta, la cuenta como recién creada y las anteriores operando bien. Después espera 15 minutos seguidos con "inicio en vivo", `opera=si` y la cuenta igual a la estrategia. Ante un desvío no enciende las siguientes, no apaga nada y avisa.
 - Cada encendido deja una marca: no se repite. Lo arranca René, como todo lo demás.

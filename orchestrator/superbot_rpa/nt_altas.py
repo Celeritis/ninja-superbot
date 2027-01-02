@@ -320,8 +320,20 @@ class GuiAltas(GuiUia):
 
     @classmethod
     def _volcar(cls, raiz: Any, titulo: str, anotar: Callable[[str], None]) -> None:
-        """Tipo, identificador, nombre y posición. No lee valores de los campos."""
+        """No lee valores ni nombra opciones de listas: puede haber cuentas."""
         anotar(f"{titulo}: {cls._describir(raiz)}")
-        for h in raiz.descendants()[:1500]:
-            if h.element_info.control_type not in ("ScrollBar", "Thumb"):
+        todos = raiz.descendants()[:1500]
+        ocultos = {
+            tuple(t.element_info.runtime_id)
+            for h in todos
+            if h.element_info.control_type in ("ComboBox", "ListItem")
+            for t in h.descendants()
+        }
+        for h in todos:
+            tipo = h.element_info.control_type
+            if tipo in ("ScrollBar", "Thumb"):
+                continue
+            if tipo in ("ComboBox", "ListItem") or tuple(h.element_info.runtime_id) in ocultos:
+                anotar(f"{titulo} > {tipo} (nombre oculto) id={h.element_info.automation_id}")
+            else:
                 anotar(f"{titulo} > {cls._describir(h)}")

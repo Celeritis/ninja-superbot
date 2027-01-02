@@ -49,6 +49,8 @@ ESPERA_REGISTRO_S = 60.0
 ESPERA_EN_VIVO_S = 600.0
 MINUTOS_BUENOS_S = 900.0
 LIMITE_ESTABLE_S = 2400.0
+CONTROL_FILAS_S = 60.0
+LECTURAS = 3
 ESPERA_IGUAL_S = 180.0  # la cuenta puede tardar en alcanzar a la estrategia
 ESTADO_VIEJO_S = 300.0  # se escribe con cada vela de 1 minuto
 FALLO_ACCESO = "fallo de acceso: cerrá NinjaTrader, abrilo, iniciá sesión y volvé a lanzar el RPA"
@@ -56,6 +58,14 @@ _PEDIDOS = {
     Pedido.PRUEBA: ("SuperBot historial: 1 - prueba", "pedido_prueba.txt", 300.0),
     Pedido.M1: ("SuperBot historial: 2 - velas de 1 minuto", "pedido_m1.txt", 3600.0),
 }
+
+
+def _iguales(estado: dict[str, str]) -> bool:
+    """La cuenta tiene lo mismo que la estrategia. Un dato que falta es un error, no una igualdad."""
+    try:
+        return int(estado["cuenta"]) == int(estado["estrategia"])
+    except (KeyError, ValueError) as e:
+        raise Corte(f"no se entiende la posición del estado: {e}") from e
 
 
 class Detenido(Exception):
@@ -102,6 +112,8 @@ class Ejecutor:
     def correr(self, plan: Plan) -> int:
         """Devuelve cuántas tareas fallaron; sin `seguir`, la primera corta el plan."""
         self.enciende = plan.enciende
+        if self.enciende and (motivo := self._fuera_de_hora(todo_el_plan=True)):
+            raise Corte(motivo)
         self.comprobar()
         self._anotar("comprobación inicial correcta")
         compila = any(isinstance(t, Compilar) for t in plan.tareas)
@@ -235,29 +247,48 @@ class Ejecutor:
         if not self._lista(Conexion.SIMULACION):
             raise Detenido("Simulación no está conectada")
         cuenta = CARTERA[cual].cuenta
+        intento, cargada = self._marca(f"cargar-{cual}"), self._marca(f"cargada-{cual}")
         if self._fila(cual):
+            if not cargada.exists():
+                raise Corte(f"{cual} ya está en la lista, pero el RPA no comprobó sus parámetros")
             return f"ya estaba cargada en {cuenta}"
+        # NinjaTrader pierde las filas al cerrarse: una que se vio cargada se puede cargar de nuevo.
+        if intento.exists() and not cargada.exists():
+            raise Corte(f"{cual} ya se aceptó una vez y no se la vio en la lista; revisala antes de repetir")
         if cuenta not in self._gui.cuentas_demo(lambda _: None):
             raise Detenido(f"no aparece la cuenta {cuenta}")
         filas = len(self._gui.filas_estrategias())
         ventanas = self._gui.ventanas()
+        self._marcas.mkdir(parents=True, exist_ok=True)
+        cargada.unlink(missing_ok=True)
+        intento.touch()
         try:
             self._gui.cargar(cual, self._sangria)
         except CambioInesperado as e:
             raise Corte(str(e)) from e
+        except Exception:
+            intento.unlink()  # no se llegó a aceptar
+            raise
         finally:
             self._sin_ventanas_nuevas(ventanas)
         self.comprobar()
         if self._fila(cual) is None or len(self._gui.filas_estrategias()) != filas + 1:
             raise Corte(f"{cual} se aceptó, pero no aparece en la lista como se esperaba")
+        cargada.touch()
         return f"cargada en {cuenta}, apagada"
 
     def _sin_ventanas_nuevas(self, antes: dict[int, str]) -> None:
         if nuevas := [v for h, v in self._gui.ventanas().items() if h not in antes]:
             raise Corte(f"quedó abierta una ventana; cerrala sin aceptar: {', '.join(nuevas)}")
 
+    def _marca(self, nombre: str) -> Path:
+        return self._marcas / nombre
+
     def _marca_encendida(self, cual: Estrategia) -> Path:
-        return self._marcas / f"encender-{cual}.intentada"
+        return self._marca(f"encender-{cual}.intentada")
+
+    def _fuera_de_hora(self, todo_el_plan: bool = False) -> str | None:
+        return por_que_no_ahora(datetime.fromtimestamp(self._ahora(), UTC), todo_el_plan)
 
     def _son_las_encendidas(self, filas: Sequence[Fila], activas: int) -> bool:
         prendidas = [f for f in filas if f.activa]
@@ -268,7 +299,7 @@ class Ejecutor:
 
     def _encender(self, cual: Estrategia) -> str:
         carga = CARTERA[cual]
-        if motivo := por_que_no_ahora(datetime.fromtimestamp(self._ahora(), UTC)):
+        if motivo := self._fuera_de_hora():
             raise Corte(motivo)
         self.comprobar()
         if not self._lista(Conexion.SIMULACION) or self._abierta(Conexion.REPRODUCCION):
@@ -276,13 +307,14 @@ class Ejecutor:
         self._sin_descarga()
         self._sin_backtest(LIMITE_BACKTEST_S)
         fila = self._fila(cual)
-        if fila is None:
-            raise Corte(f"{cual} no está cargada")
-        # Las anteriores tienen que seguir bien antes de sumar otra.
-        for f in self._gui.filas_estrategias():
-            if f.activa and f.cual:
-                self._exigir_sana(f.cual)
+        if fila is None or not self._marca(f"cargada-{cual}").exists():
+            raise Corte(f"{cual} no está cargada por el RPA")
+        self._exigir_anteriores(cual)
+        buena = self._marca(f"buena-{cual}")
         if fila.activa:
+            if not buena.exists():
+                raise Corte(f"{cual} está encendida, pero no completó sus 15 minutos de control")
+            self._exigir_sana(cual)
             return "ya estaba encendida y opera"
         marca = self._marca_encendida(cual)
         if marca.exists():
@@ -303,14 +335,22 @@ class Ejecutor:
             marca.unlink()  # falló antes de tocar la casilla
             raise
 
+        self._dormir(2.0)
+        self._controlar(cual, activa=False)
+        control = self._ahora()
+
         def en_vivo() -> bool:
+            nonlocal control
             eventos = self._demo.desde(cual, posicion)
             if malos := [e for e in eventos if e.startswith(("no opera", "deja de operar", "detenida"))]:
                 raise Corte(f"{cual}: {malos[0]}")
-            if any(e.startswith("inicio en vivo") for e in eventos):
-                return True
             self._sin_ventanas_nuevas(ventanas)
-            return False
+            viva = any(e.startswith("inicio en vivo") for e in eventos)
+            if self._ahora() - control >= CONTROL_FILAS_S:
+                self._controlar(cual, activa=viva)
+                self._exigir_anteriores(cual)
+                control = self._ahora()
+            return viva
 
         self._esperar(en_vivo, ESPERA_EN_VIVO_S, f"que {cual} empiece a operar; no se encienden las demás")
         self._anotar(f"  {cual}: inicio en vivo; se la mira {MINUTOS_BUENOS_S / 60:.0f} minutos")
@@ -327,10 +367,10 @@ class Ejecutor:
                 if estado and bueno is not None:
                     raise Corte(f"{cual}: el estado volvió atrás")
                 return False
-            self._exigir_estado(cual, estado)
+            self._exigir_estado(cual, estado, self._ahora())
             if ahora - escrito(estado) > ESTADO_VIEJO_S:
                 raise Corte(f"{cual} no actualiza su estado desde {estado.get('escrito')}")
-            if estado.get("cuenta") != estado.get("estrategia"):
+            if not _iguales(estado):
                 bueno = None
                 distinta = ahora if distinta is None else distinta
                 if ahora - distinta >= ESPERA_IGUAL_S:
@@ -345,17 +385,38 @@ class Ejecutor:
         self._esperar(estable, LIMITE_ESTABLE_S, f"ver estable a {cual}; no se encienden las demás")
         self._sin_ventanas_nuevas(ventanas)
         self.comprobar()
-        for f in self._gui.filas_estrategias():
-            if f.activa and f.cual:
-                self._exigir_sana(f.cual)
-        fila = self._fila(cual)
-        if fila is None or not fila.activa:
-            raise Corte(f"{cual} no figura activada")
+        self._controlar(cual, activa=True)
+        self._exigir_anteriores(cual)
+        buena.touch()
         return "encendida; 15 minutos operando con la cuenta igual a la estrategia"
 
+    def _controlar(self, cual: Estrategia, activa: bool) -> None:
+        """Nada ajeno encendido y, si corresponde, la propia activada. Tolera una lectura fallida."""
+        for intento in range(1, LECTURAS + 1):
+            try:
+                self.comprobar()
+                fila = self._fila(cual)
+                break
+            except (SinLeer, ErrorGui) as e:
+                if intento == LECTURAS:
+                    raise Corte(f"no se puede leer la lista de estrategias: {e}") from e
+                self._dormir(2.0)
+        if activa and (fila is None or not fila.activa):
+            raise Corte(f"{cual} no figura activada")
+
+    def _exigir_anteriores(self, cual: Estrategia) -> None:
+        """Las que se encendieron antes siguen activadas, con su control completo y operando."""
+        for previa in ENCENDIDO[: ENCENDIDO.index(cual)]:
+            self._controlar(previa, activa=True)
+            if not self._marca(f"buena-{previa}").exists():
+                raise Corte(f"{previa} no completó sus 15 minutos de control")
+            self._exigir_sana(previa)
+
     @staticmethod
-    def _exigir_estado(cual: Estrategia, estado: dict[str, str]) -> None:
+    def _exigir_estado(cual: Estrategia, estado: dict[str, str], ahora: float) -> None:
         carga = CARTERA[cual]
+        if escrito(estado) > ahora + 60:
+            raise Corte(f"{cual}: el estado tiene una hora futura, {estado.get('escrito')}")
         if estado.get("opera") != "si":
             raise Corte(f"{cual} no opera: {estado.get('motivo') or 'sin motivo'}")
         if not carga.es_instrumento(estado.get("contrato", "")):
@@ -370,10 +431,10 @@ class Ejecutor:
             estado = self._demo.estado(cual)
             if not estado:
                 return False
-            self._exigir_estado(cual, estado)
+            self._exigir_estado(cual, estado, self._ahora())
             if self._ahora() - escrito(estado) > ESTADO_VIEJO_S:
                 raise Corte(f"{cual} no actualiza su estado desde {estado.get('escrito')}")
-            return estado.get("cuenta") == estado.get("estrategia")
+            return _iguales(estado)
 
         self._esperar(sana, ESPERA_IGUAL_S, f"ver bien a {cual}, que ya estaba encendida")
 
@@ -541,7 +602,7 @@ class Ejecutor:
                 raise Detenido(f"no existe la carpeta {carpeta}")
             if registros(carpeta, config):
                 raise Detenido(f"la corrida {corrida} ya tiene registro; no se repite")
-            if self._marca(corrida).exists():
+            if self._marca_corrida(corrida).exists():
                 raise Detenido(f"la corrida {corrida} ya se intentó; no se repite sin revisarla")
         malos = self._configurar(config)
         if malos:
@@ -553,7 +614,7 @@ class Ejecutor:
         if config.es_cartera:
             # Antes de ejecutar: si algo falla después, la corrida igual cuenta como hecha.
             self._marcas.mkdir(parents=True, exist_ok=True)
-            with self._marca(corrida).open("x", encoding="utf-8") as f:
+            with self._marca_corrida(corrida).open("x", encoding="utf-8") as f:
                 f.write(f"{config.estrategia} {config.instrumento}\n")
         arranques = self._analizador.foto("cs")
         finales = self._analizador.foto("xml")
@@ -606,7 +667,7 @@ class Ejecutor:
             self.comprobar()
         return malos
 
-    def _marca(self, corrida: Corrida) -> Path:
+    def _marca_corrida(self, corrida: Corrida) -> Path:
         return self._marcas / f"corrida-{corrida}.intentada"
 
     def _sin_backtest(self, limite_s: float) -> None:

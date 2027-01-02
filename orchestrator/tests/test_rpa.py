@@ -727,6 +727,10 @@ ENCENDER = [{"tipo": "encender", "estrategia": str(c)} for c in ENCENDIDO]
 
 def _cargadas(m: Mundo) -> None:
     m.activas = []
+    marcas = m.bajada.parent / "marcas"
+    marcas.mkdir(exist_ok=True)
+    for c in CARTERA:
+        (marcas / f"cargada-{c}").touch()
     m.filas = [Fila(c, True, False) for c in CARTERA]
 
 
@@ -830,6 +834,62 @@ def test_la_anterior_que_deja_de_escribir_frena(m: Mundo) -> None:
     assert m.clics[-1] == f"encender {RUPTURA}"
 
 
+def test_la_anterior_apagada_frena(m: Mundo) -> None:
+    demo = Demo(m)
+
+    def clic(texto: str) -> None:
+        demo.encendida(texto)
+        if texto == RUPTURA:
+            m.filas[0] = Fila(RUIDO, True, False)
+
+    m.al_clic = clic
+    with pytest.raises(Corte, match="RuidoDia_MNQ no figura activada"):
+        m.correr(*ENCENDER)
+    assert m.clics[-1] == f"encender {RUPTURA}"
+
+
+def test_relanzar_tras_un_fallo_no_enciende_la_siguiente(m: Mundo) -> None:
+    demo = Demo(m)
+    demo.cambios = {"cuenta": "4"}
+    with pytest.raises(Corte):
+        m.correr(*ENCENDER)
+    demo.cambios = {}
+    demo.minuto()
+    with pytest.raises(Corte, match="no completó sus 15 minutos"):
+        m.correr(*ENCENDER)
+    assert len(m.clics) == 1
+
+
+def test_si_se_enciende_otra_fila_corta_enseguida(m: Mundo) -> None:
+    demo = Demo(m)
+    inicio = m.reloj
+    m.al_clic = lambda _: demo.encendida(Estrategia.CAIDAS_MES)
+    with pytest.raises(Corte, match="activada"):
+        m.correr(*ENCENDER)
+    assert m.reloj - inicio < 10
+
+
+def test_lectura_pasajera_no_frena_el_control(m: Mundo) -> None:
+    demo = Demo(m)
+    minuto = m.dormidas
+    veces = itertools.count()
+
+    def dormida() -> None:
+        m.ilegible = bool(demo.m.clics) and next(veces) % 200 == 100
+        minuto()
+
+    m.dormidas = dormida
+    m.correr(*ENCENDER)
+    assert len(m.clics) == 3
+
+
+@pytest.mark.parametrize("cambio", [{"cuenta": ""}, {"escrito": "2027-01-03T23:59:00Z"}])
+def test_estado_dudoso_frena(m: Mundo, cambio: dict[str, str]) -> None:
+    Demo(m).cambios = cambio
+    with pytest.raises(Corte, match="no se entiende|futura"):
+        m.correr(*ENCENDER)
+
+
 def test_una_activa_que_no_encendio_el_rpa_frena(m: Mundo) -> None:
     Demo(m)
     m.filas[3] = Fila(Estrategia.CAIDAS_MES, True, True)
@@ -905,6 +965,12 @@ def test_plan_de_encendido_cerrado(tareas: list[dict[str, str]]) -> None:
         Plan.model_validate({"nombre": "t", "tareas": ENCENDER, "seguir": True})
 
 
+def test_el_plan_no_empieza_si_no_entra_antes_del_cierre() -> None:
+    tarde = datetime(2027, 1, 4, 20, 0, tzinfo=UTC)
+    assert por_que_no_ahora(tarde) is None
+    assert por_que_no_ahora(tarde, todo_el_plan=True) is not None
+
+
 CARGAR = {"tipo": "cargar_estrategia", "estrategia": str(RUIDO)}
 
 
@@ -920,6 +986,25 @@ def test_carga_una_vez(m: Mundo) -> None:
     m.correr(CARGAR)
     m.correr(CARGAR)
     assert m.clics == [f"cargar {RUIDO}"]
+    m.filas = []  # NinjaTrader perdió la fila al cerrarse
+    m.correr(CARGAR)
+    assert len(m.clics) == 2
+
+
+def test_fila_que_no_cargo_el_rpa_no_se_da_por_buena(m: Mundo) -> None:
+    _para_cargar(m)
+    m.filas = [Fila(RUIDO, True, False)]
+    with pytest.raises(Corte, match="no comprobó"):
+        m.correr(CARGAR)
+
+
+def test_carga_aceptada_y_no_vista_no_se_repite(m: Mundo) -> None:
+    _para_cargar(m)
+    m.al_clic = lambda _: None
+    for _ in range(2):
+        with pytest.raises(Corte):
+            m.correr(CARGAR)
+    assert len(m.clics) == 1
 
 
 @pytest.mark.parametrize(

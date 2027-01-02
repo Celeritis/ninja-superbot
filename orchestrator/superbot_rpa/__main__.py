@@ -49,7 +49,7 @@ def _revisar(gui: GuiEstrategias, ejecutor: Ejecutor, plan: Plan, anotar: Callab
         for fila in gui.filas_estrategias():
             cuenta = "correcta" if fila.cuenta_correcta else "distinta"
             anotar(f"  fila: {fila.cual or 'ajena'}, cuenta {cuenta}, activa={fila.activa}")
-    except SinLeer as e:
+    except (SinLeer, ErrorGui) as e:
         completa = False
         anotar(f"estrategias: sin comprobar, {e}")
     for tarea in plan.tareas:

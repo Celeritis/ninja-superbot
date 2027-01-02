@@ -84,14 +84,14 @@ CARTERA: Mapping[Estrategia, Carga] = {
 ENCENDIDO = (Estrategia.RUIDO_MNQ, Estrategia.RUPTURA_MNQ, Estrategia.CAIDAS_MNQ)
 
 
-def por_que_no_ahora(utc: datetime) -> str | None:
+def por_que_no_ahora(utc: datetime, todo_el_plan: bool = False) -> str | None:
     """Fuera de la ventana autorizada, con el mercado cerrado o por cerrar."""
     if not DESDE <= utc < HASTA:
         return (
             "fuera de la autorización: del domingo 03/01/2027 20:00 al viernes 08/01/2027 18:00 de Argentina"
         )
-    # CME cierra de 17 a 18 ET; encender las tres lleva hasta una hora.
-    if time(16, 0) <= utc.astimezone(_ET_ENERO).time() < time(18, 0):
+    # CME cierra de 17 a 18 ET. Las tres llevan cerca de una hora: el plan no empieza si no entra entero.
+    if time(14 if todo_el_plan else 16, 0) <= utc.astimezone(_ET_ENERO).time() < time(18, 0):
         return "el mercado está cerrado o por cerrar: se enciende desde las 20:00 de Argentina"
     return None
 
@@ -114,13 +114,14 @@ def reconocer(celdas: Mapping[str, str], activa: bool) -> Fila:
     ]
     if len(halladas) != 1:
         return Fila(None, False, activa)
-    return Fila(halladas[0], CARTERA[halladas[0]].cuenta in valores, activa)
+    cuentas = valores & {c.cuenta for c in CARTERA.values()}
+    return Fila(halladas[0], cuentas == {CARTERA[halladas[0]].cuenta}, activa)
 
 
-def leer_compartido(ruta: Path) -> str:
+def leer_compartido(ruta: Path) -> bytes:
     """Sin permiso de borrado compartido, NinjaTrader no puede reemplazar el archivo mientras se lee."""
     if sys.platform != "win32":
-        return ruta.read_text(encoding="utf-8-sig")
+        return ruta.read_bytes()
     import pywintypes
     import win32con
     import win32file
@@ -136,7 +137,7 @@ def leer_compartido(ruta: Path) -> str:
             h.Close()
     except pywintypes.error as e:
         raise OSError(f"no se pudo leer {ruta.name}: {e.strerror}") from e
-    return bytes(datos).decode("utf-8-sig")
+    return bytes(datos)
 
 
 class RegistroDemo:
@@ -150,7 +151,8 @@ class RegistroDemo:
         if not ruta.exists():
             return []
         # La última línea puede estar a medio escribir.
-        return leer_compartido(ruta).split("\n")[:-1]
+        completo, _, _ = leer_compartido(ruta).rpartition(b"\n")
+        return completo.decode("utf-8-sig").splitlines()
 
     def cantidad(self, cual: Estrategia) -> int:
         return len(self._eventos(cual))
@@ -163,7 +165,7 @@ class RegistroDemo:
         if not ruta.exists():
             return {}
         try:
-            texto = leer_compartido(ruta)
+            texto = leer_compartido(ruta).decode("utf-8-sig")
         except OSError:  # la estrategia lo reemplaza entero cada minuto
             return {}
         pares = (linea.partition("=") for linea in texto.splitlines())
@@ -173,4 +175,9 @@ class RegistroDemo:
 def escrito(estado: Mapping[str, str]) -> float:
     """Hora del último estado, en segundos; 0 si todavía no hay."""
     texto = estado.get("escrito")
-    return datetime.fromisoformat(texto).timestamp() if texto else 0.0
+    if not texto:
+        return 0.0
+    hora = datetime.fromisoformat(texto)
+    if hora.tzinfo is None:
+        raise ValueError(f"el estado no dice la zona horaria: {texto}")
+    return hora.timestamp()

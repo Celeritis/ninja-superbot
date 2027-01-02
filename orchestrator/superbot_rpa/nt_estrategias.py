@@ -53,12 +53,29 @@ class GuiEstrategias(GuiAltas):
         if fila.activa or not fila.cuenta_correcta:
             raise ErrorGui(f"{cual} ya está activada o en otra cuenta")
         casilla = self._casilla(celda)
+        # NinjaTrader puede reordenar la lista: se relee el renglón de esta misma casilla, justo antes.
+        if self._renglon(celda) != fila:
+            raise ErrorGui("la lista de estrategias cambió; no se enciende nada")
         if not casilla.is_enabled():
             raise ErrorGui(f"la casilla de {cual} está deshabilitada")
         try:
             casilla.iface_toggle.Toggle()
         except Exception as e:  # noqa: BLE001 - pudo encenderse igual
             raise CambioInesperado(f"no se sabe si se encendió {cual}: {type(e).__name__}") from e
+
+    def _renglon(self, celda: Any) -> Fila:
+        """Vuelve a leer la fila a la que pertenece ahora esa celda."""
+        hallada = _CELDA.match(celda.element_info.automation_id or "")
+        if hallada is None:
+            raise ErrorGui("la celda Activado ya no está en la lista")
+        grilla = self._uno(self._centro(), automation_id="grdStrategies")
+        prefijo = f"RecordRow{hallada[1]}_"
+        textos = {
+            d.element_info.automation_id.removeprefix(prefijo): self._valor(d)
+            for d in grilla.descendants()
+            if (d.element_info.automation_id or "").startswith(prefijo)
+        }
+        return reconocer(textos, self._prendida(celda))
 
     def cargar(self, cual: Estrategia, anotar: Callable[[str], None]) -> None:
         """Completa el alta, la relee entera y recién entonces acepta. No marca ninguna activación."""
@@ -67,10 +84,10 @@ class GuiEstrategias(GuiAltas):
         ventana = int(dialogo.handle)
         try:
             self._elegir_en_arbol(dialogo, carga.estrategia)
+            # La cuenta queda puesta antes del Enter del instrumento, y elegirlo puede cambiar otros campos.
+            self._ajustar(dialogo, carga)
             self._instrumento_alta(dialogo, carga, ventana)
-            for ajuste in carga.ajustes:
-                if self._leer(ajuste, dialogo) != ajuste.valor:
-                    self._poner(ajuste, dialogo)
+            self._ajustar(dialogo, carga)
             # El último campo escrito se guarda al perder el foco.
             aceptar = self._uno(dialogo, automation_id="btnOk", control_type="Button")
             aceptar.set_focus()
@@ -105,15 +122,23 @@ class GuiEstrategias(GuiAltas):
             raise CambioInesperado("la ventana de alta no se cerró al aceptar")
         time.sleep(1.0)
 
+    def _ajustar(self, dialogo: Any, carga: Carga) -> None:
+        for ajuste in carga.ajustes:
+            if self._leer(ajuste, dialogo) != ajuste.valor:
+                self._poner(ajuste, dialogo)
+
     def _instrumento_alta(self, dialogo: Any, carga: Carga, ventana: int) -> None:
         selector = self._uno(dialogo, automation_id="InstrumentSelector")
         caja = self._uno(selector, automation_id="textBox")
         caja.set_focus()
         caja.iface_value.SetValue(carga.instrumento)
+        ventanas = set(self.ventanas())
         if not caja.has_keyboard_focus():
             raise ErrorGui("el campo Instrumento no quedó activo; no se envía Enter")
         caja.type_keys("{ENTER}", set_foreground=False)
         time.sleep(1.5)
+        if set(self.ventanas()) - ventanas:
+            raise CambioInesperado("al elegir el instrumento se abrió otra ventana")
         if ventana not in self.ventanas():
             # Enter pudo aceptar el diálogo a medio completar. Quedaría apagada.
             raise CambioInesperado(
