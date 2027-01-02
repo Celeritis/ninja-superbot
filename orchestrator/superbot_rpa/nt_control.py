@@ -132,8 +132,10 @@ class GuiUia:
     def estrategias_activas(self) -> list[bool]:
         """Lee celda y casilla de cada fila. Nunca toca la casilla. Ante cualquier duda, error."""
         centro = self._centro()
-        if centro.is_minimized() and not self._solo_lectura:
-            centro.restore()
+        # Con la ventana baja, la lista no dibuja todas sus filas.
+        if not self._solo_lectura and not centro.is_maximized():
+            centro.maximize()
+            time.sleep(1.0)
         pestana = self._uno(centro, automation_id="StrategiesGridTabItem")
         if not pestana.is_selected():
             self._exigir_escritura("la pestaña Estrategias no está a la vista")
@@ -152,7 +154,7 @@ class GuiUia:
             raise ErrorGui(f"la lista de estrategias no cierra: {len(celdas)} y {len(casillas)}")
         filas = self._uno(grilla, name="Records", control_type="DataGrid").iface_grid.CurrentRowCount
         if filas != len(celdas):
-            raise ErrorGui(f"la lista de estrategias no está completa a la vista: {len(celdas)} de {filas}")
+            raise ErrorGui(f"se ven {len(celdas)} de {filas} estrategias: agrandá el Centro de control")
         valores = [str(c.iface_value.CurrentValue).strip().lower() for c in celdas]
         if any(v not in ("true", "false") for v in valores):
             raise ErrorGui("no se pudo leer si una estrategia está activada")
