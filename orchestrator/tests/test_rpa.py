@@ -3,6 +3,8 @@ import os
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -29,6 +31,7 @@ from superbot_rpa.corridas import (
 from superbot_rpa.ejecutor import Corte, Detenido, Ejecutor
 from superbot_rpa.nt_altas import ALTAS, CUENTAS_DEMO, entero, es_dolar
 from superbot_rpa.nt_control import PERMITIDAS, CambioInesperado, ErrorGui, Menu, Reaccion
+from superbot_rpa.nt_estrategias import GuiEstrategias
 from superbot_rpa.nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from superbot_rpa.tareas import Cuenta, Plan, leer_plan
 
@@ -1033,3 +1036,84 @@ def test_cartera_cumple_lo_pedido() -> None:
         ("MYM", 6, "SimCartera3", 420),
     ]
     assert all(str(k) == f"{c.estrategia}_{c.simbolo}" for k, c in CARTERA.items())
+
+
+def test_fila_aceptada_y_no_anotada_se_confirma(m: Mundo) -> None:
+    """01/01/2027: Ruptura se aceptó y la lectura de la lista falló después."""
+    _para_cargar(m)
+    clic = m.al_clic
+
+    def ilegible(texto: str) -> None:
+        clic(texto)
+        m.ilegible = True
+
+    m.al_clic = ilegible
+    with pytest.raises(Corte):
+        m.correr(CARGAR)
+    m.ilegible = False
+    m.correr(CARGAR)
+    assert len(m.clics) == 1
+    assert (m.bajada.parent / "marcas" / f"cargada-{RUIDO}").exists()
+
+
+class Nodo:
+    def __init__(self, auto_id: str, tipo: str, valor: str = "", *hijos: "Nodo") -> None:
+        self.element_info = SimpleNamespace(automation_id=auto_id, control_type=tipo)
+        self.valor, self.hijos = valor, hijos
+        self.padre: Nodo | None = None
+        for h in hijos:
+            h.padre = self
+
+    def parent(self) -> "Nodo | None":
+        return self.padre
+
+    def descendants(self) -> "list[Nodo]":
+        return [n for h in self.hijos for n in (h, *h.descendants())]
+
+
+class GuiFalsa(GuiEstrategias):
+    def __init__(self, grilla: Nodo) -> None:
+        self.grilla = grilla
+
+    def estrategias_activas(self) -> list[bool]:
+        ids = ((n, n.element_info.automation_id) for n in self.grilla.descendants())
+        return [n.valor == "True" for n, auto_id in ids if "Activado" in auto_id]
+
+    def _centro(self) -> Any:
+        return None
+
+    @staticmethod
+    def _uno(raiz: Any, *, control_type: str | None = None, **criterio: str) -> Any:
+        return GuiFalsa.raiz
+
+    @staticmethod
+    def _valor(d: Any) -> str:
+        return str(d.valor)
+
+    def _prendida(self, celda: Any) -> bool:
+        return bool(celda.valor == "True")
+
+    raiz: Any = None
+
+
+def _renglon(estrategia: str, instrumento: str, cuenta: str, activa: str) -> Nodo:
+    celdas = {"Estrategia": estrategia, "Instrumento": instrumento, "Cuenta": cuenta, "Activado": activa}
+    return Nodo("", "DataItem", "", *(Nodo(f"RecordRow0_{k}", "Custom", v) for k, v in celdas.items()))
+
+
+def test_dos_filas_con_el_mismo_numero_no_se_mezclan() -> None:
+    """NinjaTrader numera RecordRow0 a todas las filas."""
+    grilla = Nodo(
+        "grdStrategies",
+        "Custom",
+        "",
+        _renglon("CarteraRuidoDia", "MNQ MAR27", "SimCartera2", "False"),
+        _renglon("CarteraRuptura", "MNQ MAR27", "SimCartera1", "True"),
+        _renglon("CarteraCaidas", "MES MAR27", "SimCartera1", "False"),
+    )
+    GuiFalsa.raiz = grilla
+    assert GuiFalsa(grilla).filas_estrategias() == [
+        Fila(RUIDO, True, False),
+        Fila(RUPTURA, True, True),
+        Fila(Estrategia.CAIDAS_MES, False, False),
+    ]

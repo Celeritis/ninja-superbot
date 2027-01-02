@@ -249,6 +249,11 @@ class Ejecutor:
         cuenta = CARTERA[cual].cuenta
         intento, cargada = self._marca(f"cargar-{cual}"), self._marca(f"cargada-{cual}")
         if self._fila(cual):
+            if not cargada.exists() and intento.exists():
+                # El intento queda marcado si se comprobó todo y se aceptó (o con Ctrl+C): faltaba verla.
+                self.comprobar()
+                cargada.touch()
+                return f"ya estaba cargada en {cuenta}; quedó confirmada"
             if not cargada.exists():
                 raise Corte(f"{cual} ya está en la lista, pero el RPA no comprobó sus parámetros")
             return f"ya estaba cargada en {cuenta}"

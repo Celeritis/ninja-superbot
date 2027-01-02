@@ -9,7 +9,8 @@ from .cartera_demo import CARTERA, ENCENDIDO, Carga, Estrategia, Fila, reconocer
 from .nt_altas import GuiAltas
 from .nt_control import CambioInesperado, ErrorGui
 
-_CELDA = re.compile(r"^RecordRow(\d+)_(.*)$")
+_CELDA = re.compile(r"^RecordRow\d+_(.*)$")
+_ACTIVADO = re.compile(r"^RecordRow\d+_Activado$")
 
 
 class GuiEstrategias(GuiAltas):
@@ -21,17 +22,10 @@ class GuiEstrategias(GuiAltas):
         # Deja la pestaña a la vista y exige la lista completa.
         activas = self.estrategias_activas()
         grilla = self._uno(self._centro(), automation_id="grdStrategies")
-        textos: dict[str, dict[str, str]] = {}
-        celdas: dict[str, Any] = {}
-        for d in grilla.descendants():
-            if hallada := _CELDA.match(d.element_info.automation_id or ""):
-                numero, columna = hallada.groups()
-                textos.setdefault(numero, {})[columna] = self._valor(d)
-                if columna == "Activado":
-                    celdas[numero] = d
-        if len(celdas) != len(activas) or celdas.keys() != textos.keys():
-            raise ErrorGui(f"la lista de estrategias cambió al leerla: {len(textos)} filas")
-        filas = [(reconocer(textos[n], self._prendida(c)), c) for n, c in celdas.items()]
+        celdas = [d for d in grilla.descendants() if _ACTIVADO.match(d.element_info.automation_id or "")]
+        if len(celdas) != len(activas):
+            raise ErrorGui(f"la lista de estrategias cambió al leerla: {len(celdas)} filas")
+        filas = [(self._renglon(c), c) for c in celdas]
         if sum(f.activa for f, _ in filas) != sum(activas):
             raise ErrorGui("la lista de estrategias cambió al leerla")
         return filas
@@ -64,17 +58,25 @@ class GuiEstrategias(GuiAltas):
             raise CambioInesperado(f"no se sabe si se encendió {cual}: {type(e).__name__}") from e
 
     def _renglon(self, celda: Any) -> Fila:
-        """Vuelve a leer la fila a la que pertenece ahora esa celda."""
-        hallada = _CELDA.match(celda.element_info.automation_id or "")
-        if hallada is None:
+        """Lee la fila que contiene ahora esa celda.
+
+        Medido el 01/01/2027: NinjaTrader numera «RecordRow0» a todas las filas.
+        """
+        if not _ACTIVADO.match(celda.element_info.automation_id or ""):
             raise ErrorGui("la celda Activado ya no está en la lista")
-        grilla = self._uno(self._centro(), automation_id="grdStrategies")
-        prefijo = f"RecordRow{hallada[1]}_"
-        textos = {
-            d.element_info.automation_id.removeprefix(prefijo): self._valor(d)
-            for d in grilla.descendants()
-            if (d.element_info.automation_id or "").startswith(prefijo)
-        }
+        renglon = celda.parent()
+        for _ in range(6):
+            if renglon is None or renglon.element_info.control_type == "DataItem":
+                break
+            renglon = renglon.parent()
+        if renglon is None or renglon.element_info.control_type != "DataItem":
+            raise ErrorGui("no se reconoce la fila de una estrategia")
+        textos: dict[str, str] = {}
+        for d in renglon.descendants():
+            if hallada := _CELDA.match(d.element_info.automation_id or ""):
+                if hallada[1] in textos:
+                    raise ErrorGui(f"la fila tiene dos veces la columna {hallada[1]}")
+                textos[hallada[1]] = self._valor(d)
         return reconocer(textos, self._prendida(celda))
 
     def cargar(self, cual: Estrategia, anotar: Callable[[str], None]) -> None:
