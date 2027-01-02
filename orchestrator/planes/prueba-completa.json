@@ -1,0 +1,13 @@
+{
+  "nombre": "Prueba completa del RPA",
+  "seguir": true,
+  "tareas": [
+    { "tipo": "backtest", "corrida": "ejemplo" },
+    { "tipo": "historial", "pedido": "prueba" },
+    { "tipo": "compilar" },
+    { "tipo": "desconectar", "conexion": "Simulación" },
+    { "tipo": "conectar", "conexion": "Reproducción" },
+    { "tipo": "desconectar", "conexion": "Reproducción" },
+    { "tipo": "conectar", "conexion": "Simulación" }
+  ]
+}

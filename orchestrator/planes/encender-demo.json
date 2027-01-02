@@ -1,0 +1,8 @@
+{
+  "nombre": "Encender las 3 estrategias de MNQ en cuentas simuladas",
+  "tareas": [
+    { "tipo": "encender", "estrategia": "CarteraRuidoDia_MNQ" },
+    { "tipo": "encender", "estrategia": "CarteraRuptura_MNQ" },
+    { "tipo": "encender", "estrategia": "CarteraCaidas_MNQ" }
+  ]
+}

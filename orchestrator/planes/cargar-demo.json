@@ -1,0 +1,13 @@
+{
+  "nombre": "Cargar las 5 estrategias de la cartera demo, apagadas",
+  "tareas": [
+    { "tipo": "conectar", "conexion": "Simulación" },
+    { "tipo": "verificar_cuentas" },
+    { "tipo": "cargar_estrategia", "estrategia": "CarteraRuidoDia_MNQ" },
+    { "tipo": "cargar_estrategia", "estrategia": "CarteraRuptura_MNQ" },
+    { "tipo": "cargar_estrategia", "estrategia": "CarteraCaidas_MNQ" },
+    { "tipo": "cargar_estrategia", "estrategia": "CarteraCaidas_MES" },
+    { "tipo": "cargar_estrategia", "estrategia": "CarteraCaidas_MYM" },
+    { "tipo": "historial", "pedido": "m1" }
+  ]
+}

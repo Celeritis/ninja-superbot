@@ -1,0 +1,15 @@
+{
+  "nombre": "Crear las 3 cuentas demo, bajar velas y leer el alta de estrategias",
+  "seguir": true,
+  "tareas": [
+    { "tipo": "conectar", "conexion": "Simulación" },
+    { "tipo": "crear_cuenta", "cuenta": "SimCartera1" },
+    { "tipo": "crear_cuenta", "cuenta": "SimCartera2" },
+    { "tipo": "crear_cuenta", "cuenta": "SimCartera3" },
+    { "tipo": "desconectar", "conexion": "Simulación" },
+    { "tipo": "conectar", "conexion": "Simulación" },
+    { "tipo": "verificar_cuentas" },
+    { "tipo": "historial", "pedido": "m1" },
+    { "tipo": "medir", "pantalla": "estrategias" }
+  ]
+}

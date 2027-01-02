@@ -85,6 +85,14 @@ class RegistroNt:
     def ultimo_por_conexion(self) -> dict[str, EventoConexion]:
         return {e.conexion: e for e in self.eventos() if not e.fallo_acceso}
 
+    def fallo_sin_resolver(self, conexion: str) -> bool:
+        """El acceso falló y esa conexión no volvió a conectar en esta sesión de NinjaTrader."""
+        fallo = False
+        for e in self.eventos():
+            if e.conexion == conexion:
+                fallo = e.fallo_acceso or (fallo and not e.conectada)
+        return fallo
+
 
 _PROBLEMAS = ("FALLO", "VACIO", "SIN RESPUESTA", "NO EXISTE", "LINEA INVALIDA", "HISTORIA AGOTADA")
 

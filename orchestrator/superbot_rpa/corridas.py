@@ -1,11 +1,13 @@
 """Configuración fija de cada backtest. Fuente: guia-backtests.md y PLAN-FUTUROS.md (criterio sellado)."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 
 CARPETA_REGISTRO = r"C:\NiSuperbotRPA\work\cartera-nt8\registro"
+# Repeticiones, una por versión del código para demo: deben dar operaciones idénticas a CARPETA_REGISTRO.
+REPETICIONES = ("demo", "demo2")
 HORARIO = "CME US Index Futures ETH"
 COMISION = "NinjaTrader Brokerage Free"
 UNION = "UseGlobalSettings/MergeBackAdjusted"
@@ -29,6 +31,18 @@ class Corrida(StrEnum):
     C4 = "4"
     C5 = "5"
     C6 = "6"
+    D1 = "demo-1"
+    D2 = "demo-2"
+    D3 = "demo-3"
+    D4 = "demo-4"
+    D5 = "demo-5"
+    D6 = "demo-6"
+    E1 = "demo2-1"
+    E2 = "demo2-2"
+    E3 = "demo2-3"
+    E4 = "demo2-4"
+    E5 = "demo2-5"
+    E6 = "demo2-6"
 
 
 class Editor(StrEnum):
@@ -55,6 +69,7 @@ class Configuracion:
     limite_s: float
     contratos: int | None = None
     bolsa: str | None = None
+    carpeta: str = CARPETA_REGISTRO
 
     @property
     def instrumento(self) -> str:
@@ -73,7 +88,7 @@ class Configuracion:
         if self.contratos is not None:
             propios += [
                 Ajuste(f"CarteraBase{_P}Contratos", Editor.TEXTO, str(self.contratos)),
-                Ajuste(f"CarteraBase{_P}CarpetaRegistro", Editor.TEXTO, CARPETA_REGISTRO),
+                Ajuste(f"CarteraBase{_P}CarpetaRegistro", Editor.TEXTO, self.carpeta),
                 Ajuste(f"StrategyBase{_P}BarsRequiredToTrade", Editor.TEXTO, "0"),
                 Ajuste(f"StrategyBase{_P}EntriesPerDirection", Editor.TEXTO, "1"),
                 Ajuste(f"StrategyBase{_P}EntryHandling", Editor.LISTA, "AllEntries"),
@@ -106,7 +121,7 @@ def _cartera(nombre: str, simbolo: str, contratos: int, bolsa: str | None = None
     )
 
 
-CORRIDAS: Mapping[Corrida, Configuracion] = {
+_ORIGINALES: Mapping[Corrida, Configuracion] = {
     # Mismo tramo que las demás: uno corto puede terminar antes de que se lo vea arrancar.
     Corrida.EJEMPLO: Configuracion(
         "Muestra de Transición de MA", None, "MES", _DIC25, "05/05/2019", "28/11/2025", 3600.0
@@ -117,6 +132,15 @@ CORRIDAS: Mapping[Corrida, Configuracion] = {
     Corrida.C4: _cartera("CarteraCaidas", "MES", 4, "NewYork"),
     Corrida.C5: _cartera("CarteraCaidas", "MYM", 6, "NewYork"),
     Corrida.C6: _cartera("CarteraCaidas", "NKD", 1, "Tokyo"),
+}
+CORRIDAS: Mapping[Corrida, Configuracion] = {
+    **_ORIGINALES,
+    **{
+        Corrida(f"{version}-{c}"): replace(config, carpeta=f"{CARPETA_REGISTRO}-{version}")
+        for version in REPETICIONES
+        for c, config in _ORIGINALES.items()
+        if config.es_cartera
+    },
 }
 
 

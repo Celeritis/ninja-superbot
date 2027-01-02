@@ -1,0 +1,10 @@
+{
+  "nombre": "Ensayo: abrir y cancelar las 5 altas mientras alguien mueve el mouse",
+  "tareas": [
+    { "tipo": "ensayar_carga", "estrategia": "CarteraRuidoDia_MNQ" },
+    { "tipo": "ensayar_carga", "estrategia": "CarteraRuptura_MNQ" },
+    { "tipo": "ensayar_carga", "estrategia": "CarteraCaidas_MNQ" },
+    { "tipo": "ensayar_carga", "estrategia": "CarteraCaidas_MES" },
+    { "tipo": "ensayar_carga", "estrategia": "CarteraCaidas_MYM" }
+  ]
+}
