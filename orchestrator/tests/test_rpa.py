@@ -2,6 +2,7 @@ import itertools
 import os
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -28,7 +29,7 @@ from superbot_rpa.corridas import (
     Corrida,
     diferencias,
 )
-from superbot_rpa.ejecutor import Corte, Detenido, Ejecutor, renglones_malos
+from superbot_rpa.ejecutor import Corte, Detenido, Ejecutor
 from superbot_rpa.nt_altas import ALTAS, CUENTAS_DEMO, entero, es_dolar
 from superbot_rpa.nt_control import PERMITIDAS, CambioInesperado, ErrorGui, Menu, Reaccion
 from superbot_rpa.nt_estrategias import GuiEstrategias
@@ -75,7 +76,7 @@ class Mundo:
             carpeta_registro=raiz,
             marcas=raiz / "marcas",
             demo=raiz,
-            importar=(raiz / "MES 03-27.Last.txt", raiz / "velas", raiz),
+            importar=(raiz / "MES 03-27.Last.txt", raiz / "velas", raiz, sha256(b"velas").hexdigest()),
         )
         self.filas: list[Fila] = []
         self.usada: str | None = None
@@ -1154,14 +1155,9 @@ def test_dos_filas_con_el_mismo_numero_no_se_mezclan() -> None:
 IMPORTAR = {"tipo": "importar_rueda"}
 
 
-def _velas(dia: str = "20261218", cantidad: int = 400) -> str:
-    horas = (f"{dia} {n // 60:02}{n % 60:02}00" for n in range(cantidad))
-    return "".join(f"{h};6900.25;6901;6900;6900.5;1200\n" for h in horas)
-
-
 def _para_importar(m: Mundo) -> Path:
     raiz = m.bajada.parent
-    (raiz / "MES 03-27.Last.txt").write_text(_velas())
+    (raiz / "MES 03-27.Last.txt").write_text("velas")
     (raiz / "velas").mkdir()
     (raiz / "velas" / "20261216.Last.ncd").write_text("a")
     return raiz / "velas"
@@ -1207,18 +1203,12 @@ def test_importacion_que_toca_otra_rueda_avisa(m: Mundo) -> None:
     assert [c.read_text() for c in copias] == ["a"]
 
 
-@pytest.mark.parametrize(
-    ("texto", "sirve"),
-    [
-        (_velas(), True),
-        (_velas(cantidad=2), False),
-        (_velas("20261216"), False),
-        (_velas() * 2, False),
-        ("hola\n", False),
-    ],
-)
-def test_archivo_a_importar(texto: str, sirve: bool) -> None:
-    assert (renglones_malos(texto) is None) is sirve
+def test_no_importa_un_archivo_cambiado(m: Mundo) -> None:
+    _para_importar(m)
+    (m.bajada.parent / "MES 03-27.Last.txt").write_text("otras")
+    with pytest.raises(Detenido, match="no es el que se controló"):
+        m.correr(IMPORTAR)
+    assert m.clics == []
 
 
 @pytest.mark.parametrize(

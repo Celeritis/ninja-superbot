@@ -1,6 +1,6 @@
 """Ejecuta un plan. Comprueba la seguridad antes de cada clic y se detiene en el primer desvío."""
 
-import re
+import hashlib
 import shutil
 import time
 from collections.abc import Callable, Sequence
@@ -61,6 +61,8 @@ QUIETO_S = 15.0
 RUEDA = "20261218"
 DIAS = ("20261217", "20261218")
 IMPORTAR = Path(r"C:\NiSuperbotRPA\work\nt8-historial\importar\MES 03-27.Last.txt")
+# 2.520 velas, del 17 y el 18/12/2026 completos: NinjaTrader podría reemplazar el día entero.
+HUELLA = "0caa6158c621542fbcc842ab414f760eae504ea0909edf4d6be1f13ee6e8b185"
 VELAS_MES = Path.home() / "Documents" / "NinjaTrader 8" / "db" / "minute" / "MES 03-27"
 RESPALDOS = Path(r"C:\NiSuperbotRPA\work\respaldos")
 FALLO_ACCESO = "fallo de acceso: cerrá NinjaTrader, abrilo, iniciá sesión y volvé a lanzar el RPA"
@@ -68,21 +70,6 @@ _PEDIDOS = {
     Pedido.PRUEBA: ("SuperBot historial: 1 - prueba", "pedido_prueba.txt", 300.0),
     Pedido.M1: ("SuperBot historial: 2 - velas de 1 minuto", "pedido_m1.txt", 3600.0),
 }
-
-
-_VELA = re.compile(r"^(20261217|20261218) \d{6}(;\d+(\.\d+)?){4};\d+$")
-
-
-def renglones_malos(texto: str) -> str | None:
-    """Solo velas de un minuto de la rueda del 18/12/2026, que en UTC empieza el 17."""
-    renglones = texto.splitlines()
-    malos = sum(not _VELA.match(r) for r in renglones)
-    horas = [r.partition(";")[0] for r in renglones]
-    if horas != sorted(set(horas)):
-        return "hay horas repetidas o desordenadas"
-    if malos or not 300 <= len(renglones) <= 1440:
-        return f"{malos} renglones inesperados de {len(renglones)}"
-    return None
 
 
 def _iguales(estado: dict[str, str]) -> bool:
@@ -119,12 +106,12 @@ class Ejecutor:
         carpeta_registro: Path | None = None,
         marcas: Path = Path(r"C:\NiSuperbotRPA\work\rpa-nt8\marcas"),
         demo: Path = CARPETA_DEMO,
-        importar: tuple[Path, Path, Path] = (IMPORTAR, VELAS_MES, RESPALDOS),
+        importar: tuple[Path, Path, Path, str] = (IMPORTAR, VELAS_MES, RESPALDOS, HUELLA),
     ) -> None:
         # Solo un plan de encendido admite estrategias activas, y únicamente las que encendió el RPA.
         self.enciende = False
         self._demo = RegistroDemo(demo)
-        self._rueda, self._velas, self._respaldos = importar
+        self._rueda, self._velas, self._respaldos, self._huella = importar
         self._marcas = marcas
         self._carpeta = carpeta_registro
         self._gui = gui
@@ -328,8 +315,8 @@ class Ejecutor:
             raise Corte(
                 "la importación de MES ya se intentó y no se la vio terminar; no se repite sin revisarla"
             )
-        if malas := renglones_malos(self._rueda.read_text(encoding="ascii")):
-            raise Detenido(f"el archivo a importar no es el esperado: {malas}")
+        if hashlib.sha256(self._rueda.read_bytes()).hexdigest() != self._huella:
+            raise Detenido("el archivo a importar no es el que se controló")
         antes, ventanas = self._foto_velas(), self._gui.ventanas()
         copia = self._respaldos / f"velas_MES_{datetime.now():%Y%m%d_%H%M%S}_antes_importar"
         shutil.copytree(self._velas, copia)
