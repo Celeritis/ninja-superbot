@@ -28,10 +28,11 @@ from superbot_rpa.corridas import (
     Corrida,
     diferencias,
 )
-from superbot_rpa.ejecutor import Corte, Detenido, Ejecutor
+from superbot_rpa.ejecutor import Corte, Detenido, Ejecutor, renglones_malos
 from superbot_rpa.nt_altas import ALTAS, CUENTAS_DEMO, entero, es_dolar
 from superbot_rpa.nt_control import PERMITIDAS, CambioInesperado, ErrorGui, Menu, Reaccion
 from superbot_rpa.nt_estrategias import GuiEstrategias
+from superbot_rpa.nt_importar import _LISTAS, la_unica
 from superbot_rpa.nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from superbot_rpa.tareas import Cuenta, Plan, leer_plan
 
@@ -74,6 +75,7 @@ class Mundo:
             carpeta_registro=raiz,
             marcas=raiz / "marcas",
             demo=raiz,
+            importar=(raiz / "MES 03-27.Last.txt", raiz / "velas", raiz),
         )
         self.filas: list[Fila] = []
         self.usada: str | None = None
@@ -106,13 +108,20 @@ class Mundo:
     def cuenta_usada(self, nombre: str, efectivo: int, anotar: Callable[[str], None]) -> str | None:
         return self.usada
 
-    def cargar(
-        self, cual: Estrategia, anotar: Callable[[str], None], verificada: Callable[[], None]
-    ) -> None:
+    def cargar(self, cual: Estrategia, anotar: Callable[[str], None], verificada: Callable[[], None]) -> None:
         self.clics.append(f"cargar {cual}")
         if self.relee:
             verificada()
         self.al_clic(cual)
+
+    def importar(self, archivo: Path, anotar: Callable[[str], None], por_aceptar: Callable[[], None]) -> None:
+        self.clics.append(f"importar {archivo.name}")
+        if self.relee:
+            por_aceptar()
+        self.al_clic("importar")
+
+    def cerrar_historial(self) -> None:
+        self.clics.append("cerrar")
 
     def encender(self, cual: Estrategia) -> None:
         self.clics.append(f"encender {cual}")
@@ -593,6 +602,7 @@ def test_no_crea_la_misma_cuenta_dos_veces(m: Mundo) -> None:
 
 def test_cuenta_que_falla_antes_de_aceptar_se_puede_repetir(m: Mundo) -> None:
     m.conexion("Simulación", "Connected")
+
     def clic(_: str) -> None:
         raise ErrorGui("la moneda no es dólar")
 
@@ -606,6 +616,7 @@ def test_cuenta_que_falla_antes_de_aceptar_se_puede_repetir(m: Mundo) -> None:
 
 def test_cuenta_con_resultado_dudoso_corta_y_no_se_repite(m: Mundo) -> None:
     m.conexion("Simulación", "Connected")
+
     def clic(_: str) -> None:
         raise CambioInesperado("no se sabe si se creó")
 
@@ -1138,3 +1149,82 @@ def test_dos_filas_con_el_mismo_numero_no_se_mezclan() -> None:
         Fila(RUPTURA, True, True),
         Fila(Estrategia.CAIDAS_MES, False, False),
     ]
+
+
+IMPORTAR = {"tipo": "importar_rueda"}
+VELA = "20261218 143100;6900.25;6901;6900;6900.5;1200\n"
+
+
+def _para_importar(m: Mundo) -> Path:
+    raiz = m.bajada.parent
+    (raiz / "MES 03-27.Last.txt").write_text(VELA * 400)
+    (raiz / "velas").mkdir()
+    (raiz / "nt8_velas_x_antes_importar").mkdir()
+    return raiz / "velas"
+
+
+def test_importa_una_sola_vez(m: Mundo) -> None:
+    velas = _para_importar(m)
+
+    def clic(_: str) -> None:
+        (velas / "20261218.ncd").write_text("x")
+
+    m.al_clic = clic
+    m.correr(IMPORTAR)
+    m.correr(IMPORTAR)
+    assert m.clics == ["importar MES 03-27.Last.txt", "cerrar"]
+
+
+def test_importacion_sin_cambios_corta_y_no_se_repite(m: Mundo) -> None:
+    _para_importar(m)
+    with pytest.raises(Corte, match="ver cambiar"):
+        m.correr(IMPORTAR)
+    m.correr(IMPORTAR)
+    assert len(m.clics) == 1
+
+
+def test_importacion_exige_copia_previa(m: Mundo) -> None:
+    _para_importar(m)
+    (m.bajada.parent / "nt8_velas_x_antes_importar").rmdir()
+    with pytest.raises(Detenido, match="copia previa"):
+        m.correr(IMPORTAR)
+    assert m.clics == []
+
+
+@pytest.mark.parametrize(
+    ("texto", "sirve"),
+    [
+        (VELA * 400, True),
+        (VELA * 2, False),
+        (VELA.replace("1218", "1216") * 400, False),
+        ("hola\n" * 400, False),
+    ],
+)
+def test_archivo_a_importar(texto: str, sirve: bool) -> None:
+    assert (renglones_malos(texto) is None) is sirve
+
+
+@pytest.mark.parametrize(
+    ("lista", "opciones", "elegida"),
+    [
+        (
+            "FormatSelector",
+            [
+                "NinjaTrader (marca de tiempo inicio de barras)",
+                "NinjaTrader (fin de la barra de sellos de tiempo)",
+                "Tick Data, LLC",
+            ],
+            1,
+        ),
+        (
+            "TimeZoneSelector",
+            ["(UTC) Hora universal coordinada", "(UTC+00:00) Londres", "(UTC-03:00) Salta"],
+            0,
+        ),
+        ("DataTypeSelector", ["Ask", "Bid", "Last"], 2),
+    ],
+)
+def test_opciones_de_importar(lista: str, opciones: list[str], elegida: int) -> None:
+    assert la_unica(opciones, _LISTAS[lista]) == opciones[elegida]
+    with pytest.raises(ErrorGui):
+        la_unica(["otra"], _LISTAS[lista])

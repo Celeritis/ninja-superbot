@@ -9,6 +9,6 @@
     { "tipo": "cargar_estrategia", "estrategia": "CarteraCaidas_MES" },
     { "tipo": "cargar_estrategia", "estrategia": "CarteraCaidas_MYM" },
     { "tipo": "historial", "pedido": "m1" },
-    { "tipo": "medir", "pantalla": "importar" }
+    { "tipo": "importar_rueda" }
   ]
 }

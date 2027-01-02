@@ -1,5 +1,6 @@
 """Ejecuta un plan. Comprueba la seguridad antes de cada clic y se detiene en el primer desvío."""
 
+import re
 import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
@@ -29,6 +30,7 @@ from .tareas import (
     Desconectar,
     Encender,
     Historial,
+    ImportarRueda,
     Medir,
     Pedido,
     Plan,
@@ -53,11 +55,27 @@ CONTROL_FILAS_S = 60.0
 ESPERA_LECTURA_S = 60.0
 ESPERA_IGUAL_S = 180.0  # la cuenta puede tardar en alcanzar a la estrategia
 ESTADO_VIEJO_S = 300.0  # se escribe con cada vela de 1 minuto
+ESPERA_IMPORTAR_S = 120.0
+IMPORTAR = Path(r"C:\NiSuperbotRPA\work\nt8-historial\importar\MES 03-27.Last.txt")
+VELAS_MES = Path.home() / "Documents" / "NinjaTrader 8" / "db" / "minute" / "MES 03-27"
+RESPALDOS = Path(r"C:\NiSuperbotRPA\work\respaldos")
 FALLO_ACCESO = "fallo de acceso: cerrá NinjaTrader, abrilo, iniciá sesión y volvé a lanzar el RPA"
 _PEDIDOS = {
     Pedido.PRUEBA: ("SuperBot historial: 1 - prueba", "pedido_prueba.txt", 300.0),
     Pedido.M1: ("SuperBot historial: 2 - velas de 1 minuto", "pedido_m1.txt", 3600.0),
 }
+
+
+_VELA = re.compile(r"^(20261217|20261218) \d{6}(;\d+(\.\d+)?){4};\d+$")
+
+
+def renglones_malos(texto: str) -> str | None:
+    """Solo velas de un minuto de la rueda del 18/12/2026, que en UTC empieza el 17."""
+    renglones = texto.splitlines()
+    malos = sum(not _VELA.match(r) for r in renglones)
+    if malos or not 300 <= len(renglones) <= 1440:
+        return f"{malos} renglones inesperados de {len(renglones)}"
+    return None
 
 
 def _iguales(estado: dict[str, str]) -> bool:
@@ -94,10 +112,12 @@ class Ejecutor:
         carpeta_registro: Path | None = None,
         marcas: Path = Path(r"C:\NiSuperbotRPA\work\rpa-nt8\marcas"),
         demo: Path = CARPETA_DEMO,
+        importar: tuple[Path, Path, Path] = (IMPORTAR, VELAS_MES, RESPALDOS),
     ) -> None:
         # Solo un plan de encendido admite estrategias activas, y únicamente las que encendió el RPA.
         self.enciende = False
         self._demo = RegistroDemo(demo)
+        self._rueda, self._velas, self._respaldos = importar
         self._marcas = marcas
         self._carpeta = carpeta_registro
         self._gui = gui
@@ -199,6 +219,8 @@ class Ejecutor:
                 return self._cargar(tarea.estrategia)
             case Encender():
                 return self._encender(tarea.estrategia)
+            case ImportarRueda():
+                return self._importar()
             case Compilar():
                 return self._compilar()
             case Backtest():
@@ -284,6 +306,54 @@ class Ejecutor:
             raise Corte(f"{cual} se aceptó, pero no aparece en la lista como se esperaba")
         cargada.touch()
         return f"cargada en {cuenta}, apagada"
+
+    def _importar(self) -> str:
+        """Una rueda reconstruida de MES. El control de lo importado se hace aparte, por lectura."""
+        self.comprobar()
+        if self._abierta(Conexion.REPRODUCCION):
+            raise Detenido("Reproducción está abierta")
+        self._sin_descarga()
+        self._sin_backtest(LIMITE_BACKTEST_S)
+        marca = self._marca("importar-MES.intentada")
+        if marca.exists():
+            return "ya estaba importada o se intentó; no se repite"
+        if not any(self._respaldos.glob("nt8_velas_*_antes_importar")):
+            raise Detenido("falta la copia previa de las velas de MES")
+        if malas := renglones_malos(self._rueda.read_text(encoding="ascii")):
+            raise Detenido(f"el archivo a importar no es el esperado: {malas}")
+        antes, ventanas = self._foto_velas(), self._gui.ventanas()
+        self._marcas.mkdir(parents=True, exist_ok=True)
+        try:
+            self._gui.importar(self._rueda, self._sangria, lambda: marca.touch())
+        except CambioInesperado as e:
+            raise Corte(str(e)) from e
+        previo = antes
+
+        def quieto() -> bool:
+            nonlocal previo
+            actual = self._foto_velas()
+            listo = actual != antes and actual == previo
+            previo = actual
+            return listo
+
+        self._dormir(5.0)
+        try:
+            self._esperar(quieto, ESPERA_IMPORTAR_S, "ver cambiar las velas de MES")
+        except Detenido as e:
+            raise Corte(f"{e}; ventanas: {', '.join(self._gui.ventanas().values())}") from e
+        self._dormir(5.0)
+        if len(self._gui.ventanas()) <= len(ventanas) + 1:
+            self._gui.cerrar_historial()
+        self._sin_ventanas_nuevas(ventanas)
+        self.comprobar()
+        return "importada; falta controlarla por lectura"
+
+    def _foto_velas(self) -> dict[str, tuple[int, int]]:
+        return {
+            str(p.relative_to(self._velas)): (p.stat().st_mtime_ns, p.stat().st_size)
+            for p in self._velas.rglob("*")
+            if p.is_file()
+        }
 
     def _sin_ventanas_nuevas(self, antes: dict[int, str]) -> None:
         if nuevas := [v for h, v in self._gui.ventanas().items() if h not in antes]:

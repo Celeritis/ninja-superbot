@@ -4,6 +4,7 @@ import re
 import time
 from collections.abc import Callable
 from enum import StrEnum
+from pathlib import Path
 from typing import Any, Protocol
 
 from .cartera_demo import Estrategia, Fila
@@ -75,6 +76,12 @@ class Gui(Protocol):
     def crear_cuenta(self, nombre: str, efectivo: int, anotar: Callable[[str], None]) -> None: ...
 
     def cuenta_usada(self, nombre: str, efectivo: int, anotar: Callable[[str], None]) -> str | None: ...
+
+    def importar(
+        self, archivo: Path, anotar: Callable[[str], None], por_aceptar: Callable[[], None]
+    ) -> None: ...
+
+    def cerrar_historial(self) -> None: ...
 
     def filas_estrategias(self) -> list[Fila]: ...
 

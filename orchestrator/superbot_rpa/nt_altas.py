@@ -56,9 +56,6 @@ def es_dolar(moneda: str) -> bool:
 class GuiAltas(GuiUia):
     def medir(self, pantalla: str, anotar: Callable[[str], None]) -> None:
         """Abre el alta, anota sus controles y cancela. Cada línea se escribe al leerla."""
-        if pantalla == "importar":
-            self._medir_importar(anotar)
-            return
         grilla = self._grilla(pantalla)
         filas = self._filas(grilla)
         anotar(f"filas: {filas}")
@@ -73,37 +70,6 @@ class GuiAltas(GuiUia):
             ahora = self._filas(grilla)
             if ahora != filas:
                 raise CambioInesperado(f"la lista de {pantalla} pasó de {filas} a {ahora} filas")
-
-    def _medir_importar(self, anotar: Callable[[str], None]) -> None:
-        """Abre Historial de datos, anota y cierra. No pulsa ningún botón de adentro."""
-        antes = set(self.ventanas())
-        self.elegir(Menu.HERRAMIENTAS, "Historial de datos")
-        ventana = self._reintentar(lambda: self._nueva(antes), 20.0)
-        time.sleep(2.0)
-        try:
-            self._volcar(ventana, "historial", anotar, sin_cuentas=True)
-            solapas = [
-                d
-                for d in ventana.descendants(control_type="TabItem")
-                if (d.element_info.name or "").strip() == "Importar"
-            ]
-            if len(solapas) == 1:
-                solapas[0].iface_selection_item.Select()
-                time.sleep(1.0)
-                self._volcar(ventana, "importar", anotar, sin_cuentas=True)
-            for lista in ventana.descendants(control_type="ComboBox"):
-                if lista.rectangle().width() <= 0:
-                    continue
-                lista.expand()
-                try:
-                    time.sleep(0.5)
-                    opciones = [o.element_info.name for o in lista.descendants(control_type="ListItem")]
-                finally:
-                    lista.collapse()
-                anotar(f"lista {self._describir(lista)}: {opciones}")
-        finally:
-            self._uno(ventana, automation_id="NTWindowButtonClose", control_type="Button").invoke()
-            time.sleep(1.0)
 
     def cuentas_demo(self, anotar: Callable[[str], None]) -> set[str]:
         """Cuáles de las tres cuentas están en la lista."""

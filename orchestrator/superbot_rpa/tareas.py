@@ -42,7 +42,6 @@ class Historial(_Tarea):
 class Pantalla(StrEnum):
     CUENTAS = "cuentas"
     ESTRATEGIAS = "estrategias"
-    IMPORTAR = "importar"
 
 
 class Medir(_Tarea):
@@ -83,6 +82,12 @@ class Encender(_Tarea):
     estrategia: Estrategia
 
 
+class ImportarRueda(_Tarea):
+    """Importa la única rueda reconstruida de MES, pedida por René el 01/01/2027. Una sola vez."""
+
+    tipo: Literal["importar_rueda"]
+
+
 class Compilar(_Tarea):
     tipo: Literal["compilar"]
 
@@ -101,6 +106,7 @@ Tarea = Annotated[
     | VerificarCuentas
     | CargarEstrategia
     | Encender
+    | ImportarRueda
     | Compilar
     | Backtest,
     Field(discriminator="tipo"),

@@ -40,3 +40,4 @@ Cómo queda acotada en el código (`cartera_demo.py`, `nt_estrategias.py`):
 - Antes de cada una exige Simulación conectada, la fila en su cuenta, la cuenta como recién creada y las anteriores operando bien. Después espera 15 minutos seguidos con "inicio en vivo", `opera=si` y la cuenta igual a la estrategia. Ante un desvío no enciende las siguientes, no apaga nada y avisa.
 - Cada encendido deja una marca: no se repite. Lo arranca René, como todo lo demás.
 - El RPA no puede leer "Gestión" (pérdida de conexión) en el alta: vale el `Recalculate` que fija el código de la estrategia.
+- **Importar una rueda.** René pidió ese día cargar las velas que faltaban. La tarea `importar_rueda` importa un único archivo fijo de MES (18/12/2026), una sola vez, con copia previa, formato de fin de barra y zona UTC. Si una opción no aparece tal cual, cierra sin importar. El control de lo importado se hace aparte.

@@ -6,14 +6,14 @@ from collections.abc import Callable
 from typing import Any
 
 from .cartera_demo import CARTERA, ENCENDIDO, Carga, Estrategia, Fila, reconocer
-from .nt_altas import GuiAltas
 from .nt_control import CambioInesperado, ErrorGui
+from .nt_importar import GuiImportar
 
 _CELDA = re.compile(r"^RecordRow\d+_(.*)$")
 _ACTIVADO = re.compile(r"^RecordRow\d+_Activado$")
 
 
-class GuiEstrategias(GuiAltas):
+class GuiEstrategias(GuiImportar):
     def filas_estrategias(self) -> list[Fila]:
         return [fila for fila, _ in self._leer_filas()]
 
