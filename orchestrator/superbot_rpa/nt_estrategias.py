@@ -79,8 +79,8 @@ class GuiEstrategias(GuiAltas):
                 textos[hallada[1]] = self._valor(d)
         return reconocer(textos, self._prendida(celda))
 
-    def cargar(self, cual: Estrategia, anotar: Callable[[str], None]) -> None:
-        """Completa el alta, la relee entera y recién entonces acepta. No marca ninguna activación."""
+    def cargar(self, cual: Estrategia, anotar: Callable[[str], None], verificada: Callable[[], None]) -> None:
+        """Completa el alta, la relee entera, avisa con `verificada` y recién entonces acepta. Queda apagada."""
         carga = CARTERA[cual]
         dialogo = self._abrir_alta("estrategias", self._grilla("estrategias"), anotar)
         ventana = int(dialogo.handle)
@@ -113,6 +113,7 @@ class GuiEstrategias(GuiAltas):
                 self._cancelar(dialogo)
             raise
         try:
+            verificada()
             aceptar.invoke()
             fin = time.monotonic() + 15.0
             while ventana in self.ventanas() and time.monotonic() < fin:

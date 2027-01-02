@@ -77,6 +77,7 @@ class Mundo:
         )
         self.filas: list[Fila] = []
         self.usada: str | None = None
+        self.relee = True
         self.malos: list[str] = []
         self.arranca = self.termina = True
         self.abiertas = {1: "cc"}
@@ -105,8 +106,12 @@ class Mundo:
     def cuenta_usada(self, nombre: str, efectivo: int, anotar: Callable[[str], None]) -> str | None:
         return self.usada
 
-    def cargar(self, cual: Estrategia, anotar: Callable[[str], None]) -> None:
+    def cargar(
+        self, cual: Estrategia, anotar: Callable[[str], None], verificada: Callable[[], None]
+    ) -> None:
         self.clics.append(f"cargar {cual}")
+        if self.relee:
+            verificada()
         self.al_clic(cual)
 
     def encender(self, cual: Estrategia) -> None:
@@ -1054,6 +1059,22 @@ def test_fila_aceptada_y_no_anotada_se_confirma(m: Mundo) -> None:
     m.correr(CARGAR)
     assert len(m.clics) == 1
     assert (m.bajada.parent / "marcas" / f"cargada-{RUIDO}").exists()
+
+
+def test_alta_que_se_cerro_sin_releer_no_se_confirma(m: Mundo) -> None:
+    _para_cargar(m)
+    clic = m.al_clic
+
+    def se_cerro(texto: str) -> None:
+        clic(texto)
+        raise CambioInesperado("la ventana de alta se cerró antes de tiempo")
+
+    m.relee = False
+    m.al_clic = se_cerro
+    with pytest.raises(Corte):
+        m.correr(CARGAR)
+    with pytest.raises(Corte, match="no comprobó"):
+        m.correr(CARGAR)
 
 
 class Nodo:

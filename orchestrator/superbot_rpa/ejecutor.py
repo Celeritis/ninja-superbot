@@ -248,9 +248,11 @@ class Ejecutor:
             raise Detenido("Simulación no está conectada")
         cuenta = CARTERA[cual].cuenta
         intento, cargada = self._marca(f"cargar-{cual}"), self._marca(f"cargada-{cual}")
+        # Se escribe entre la relectura completa del alta y el OK.
+        aceptada = self._marca(f"aceptada-{cual}")
         if self._fila(cual):
-            if not cargada.exists() and intento.exists():
-                # El intento queda marcado si se comprobó todo y se aceptó (o con Ctrl+C): faltaba verla.
+            if not cargada.exists() and aceptada.exists():
+                # Sus parámetros se comprobaron; faltaba verla en la lista.
                 self.comprobar()
                 cargada.touch()
                 return f"ya estaba cargada en {cuenta}; quedó confirmada"
@@ -266,9 +268,10 @@ class Ejecutor:
         ventanas = self._gui.ventanas()
         self._marcas.mkdir(parents=True, exist_ok=True)
         cargada.unlink(missing_ok=True)
+        aceptada.unlink(missing_ok=True)
         intento.touch()
         try:
-            self._gui.cargar(cual, self._sangria)
+            self._gui.cargar(cual, self._sangria, lambda: aceptada.touch())
         except CambioInesperado as e:
             raise Corte(str(e)) from e
         except Exception:
