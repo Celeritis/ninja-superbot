@@ -92,7 +92,7 @@ def main() -> int:
             print("Este programa se arranca a mano, desde una ventana.")
             return 2
         if (
-            input("Podés mover el mouse, pero no abras ni cierres nada en NinjaTrader. Escribí SI: ")
+            input("Podés mover el mouse, pero no hagas clic ni escribas en NinjaTrader. Escribí SI: ")
             .strip()
             .upper()
             != "SI"

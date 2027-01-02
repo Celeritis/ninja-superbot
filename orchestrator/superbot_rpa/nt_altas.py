@@ -27,14 +27,18 @@ class Alta:
     pestana: str
     grilla: str
     entrada: re.Pattern[str]
+    propio: str  # control que solo tiene ese diálogo
 
 
 ALTAS = {
-    "cuentas": Alta("AccountsGridTabItem", "grdAccount", re.compile(r"^Añadir cuenta de simulación$")),
+    "cuentas": Alta(
+        "AccountsGridTabItem", "grdAccount", re.compile(r"^Añadir cuenta de simulación$"), f"{_CAMPO}Name"
+    ),
     "estrategias": Alta(
         "StrategiesGridTabItem",
         "grdStrategies",
         re.compile(r"^((Nueva|Agregar|Añadir|New) (estrategia|strategy)|Estrategia nueva)(\.\.\.|…)?$", re.I),
+        "treeAvailableItems",
     ),
 }
 
@@ -248,18 +252,42 @@ class GuiAltas(GuiUia):
             raise ErrorGui(f"no se reconoce la entrada de alta: {len(utiles)} candidatas")
         # Siempre Invoke: al lado hay entradas que borran cuentas y cierran posiciones.
         utiles[0].invoke()
-        dialogo = self._reintentar(lambda: self._nueva(antes), 15.0)
+        dialogo = self._reintentar(lambda: self._nueva(antes, ALTAS[pantalla].propio), 15.0)
         time.sleep(1.0)
         return dialogo
 
-    def _nueva(self, antes: set[int]) -> Any:
+    def _nueva(self, antes: set[int], propio: str | None = None) -> Any:
+        """El diálogo que abrió el RPA. Una persona pudo abrir otra ventana a la vez: esa no se toca."""
         from pywinauto.controls.uiawrapper import UIAWrapper
         from pywinauto.uia_element_info import UIAElementInfo
 
-        nuevas = [h for h in self.ventanas() if h not in antes]
-        if len(nuevas) != 1:
-            raise ErrorGui(f"se esperaba un diálogo nuevo y hay {len(nuevas)}")
-        return UIAWrapper(UIAElementInfo(nuevas[0]))
+        halladas = []
+        for h in self.ventanas():
+            if h not in antes:
+                try:
+                    ventana = UIAWrapper(UIAElementInfo(h))
+                    if propio is not None:
+                        self._uno(ventana, automation_id=propio)
+                except Exception:  # noqa: BLE001 - ajena, o se cerró mientras se la miraba
+                    continue
+                halladas.append(ventana)
+        if len(halladas) != 1:
+            raise ErrorGui(f"se esperaba un diálogo de alta y hay {len(halladas)}")
+        return halladas[0]
+
+    def avisos(self, antes: set[int]) -> list[str]:
+        """Texto de los avisos de NinjaTrader que no estaban antes."""
+        from pywinauto.controls.uiawrapper import UIAWrapper
+        from pywinauto.uia_element_info import UIAElementInfo
+
+        textos = []
+        for h in self.ventanas():
+            if h not in antes:
+                ventana = UIAWrapper(UIAElementInfo(h))
+                if ventana.element_info.automation_id == "NTMessageBox":
+                    texto = self._uno(ventana, automation_id="txtScrollBar").element_info.name
+                    textos.append((texto or "sin texto").strip())
+        return textos
 
     def _cancelar(self, dialogo: Any) -> None:
         """El diálogo de estrategias no le pone identificador al botón."""

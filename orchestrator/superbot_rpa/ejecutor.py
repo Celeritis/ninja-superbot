@@ -1,9 +1,10 @@
 """Ejecuta un plan. Comprueba la seguridad antes de cada clic y se detiene en el primer desvío."""
 
 import hashlib
+import re
 import shutil
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Container, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -141,6 +142,11 @@ class Ejecutor:
             # El domingo se puede lanzar antes: prepara todo y espera las 20:00 para encender.
             if not (prepara and 0 < self._falta_para_abrir() <= ESPERA_APERTURA_S):
                 raise Corte(motivo)
+        if prepara:
+            # Mejor saberlo antes de encender la primera.
+            for t in plan.tareas:
+                if isinstance(t, Encender):
+                    self._exigir_controlada(t.estrategia)
         self.comprobar()
         self._anotar("comprobación inicial correcta")
         compila = any(isinstance(t, Compilar) for t in plan.tareas)
@@ -183,7 +189,7 @@ class Ejecutor:
                 return self._una(tarea)
             except (Detenido, RegistroIlegible, CambioInesperado) as e:
                 # Lo demás no lo arregla repetir, o no se sabe qué quedó hecho.
-                if not isinstance(e, SinLeer) or intento >= INTENTOS_PASO:
+                if not isinstance(e, SinLeer) or isinstance(tarea, Conectar) or intento >= INTENTOS_PASO:
                     raise
                 motivo = str(e)
             except Exception as e:  # noqa: BLE001 - la pantalla también falla con errores COM
@@ -359,11 +365,13 @@ class Ejecutor:
         try:
             self._gui.cargar(cual, self._sangria, lambda: aceptada.touch())
         except CambioInesperado as e:
-            if not aceptada.exists():
+            if not aceptada.exists() or any(h not in ventanas for h in self._gui.ventanas()):
                 raise Corte(str(e)) from e
             # Se aceptó con todo comprobado: lo que pasó después lo dice la lista.
             self._anotar(f"  {e}; se mira la lista")
-        except Exception:
+        except Exception as e:
+            # Una persona pudo aceptar el alta a medio completar.
+            self._exigir_lista_igual(previas, e)
             intento.unlink()  # no se llegó a aceptar
             raise
         finally:
@@ -374,6 +382,21 @@ class Ejecutor:
         cargada.touch()
         return f"cargada en {cuenta}, apagada"
 
+    def _exigir_lista_igual(self, antes: Sequence[Fila], causa: Exception) -> None:
+        fin = self._ahora() + ESPERA_LECTURA_S
+        while True:
+            try:
+                igual = self._gui.filas_estrategias() == antes
+                break
+            except Exception as e:  # noqa: BLE001 - sin lectura no se sabe si quedó algo cargado
+                if self._ahora() >= fin:
+                    raise Corte(f"{causa}; y no se pudo leer si quedó algo cargado: {e}") from causa
+                self._dormir(5.0)
+        if not igual:
+            raise Corte(
+                f"la lista de estrategias cambió sin que el RPA aceptara; revisala: {causa}"
+            ) from causa
+
     def _ensayar_carga(self, cual: Estrategia) -> str:
         """Todo el alta menos el OK: la lista tiene que quedar igual."""
         self.comprobar()
@@ -382,6 +405,9 @@ class Ejecutor:
             self._gui.cargar(cual, self._sangria, None)
         except CambioInesperado as e:
             raise Corte(str(e)) from e
+        except Exception as e:
+            self._exigir_lista_igual(antes, e)
+            raise
         finally:
             self._sin_ventanas_nuevas(ventanas)
         self.comprobar()
@@ -460,17 +486,21 @@ class Ejecutor:
             if p.is_file()
         }
 
-    def _sin_ventanas_nuevas(self, antes: dict[int, str]) -> None:
-        fin = self._ahora() + ESPERA_VENTANA_S
+    def _sin_ventanas_nuevas(self, antes: Container[int], espera: bool = True) -> None:
+        """Una ventana ajena tiene tiempo para cerrarse; un aviso de NinjaTrader corta siempre."""
+        fin = self._ahora() + (ESPERA_VENTANA_S if espera else 0)
         avisado = False
-        while nuevas := [v for h, v in self._gui.ventanas().items() if h not in antes]:
-            if self._ahora() < fin:
-                if not avisado:
-                    avisado = True
-                    self._anotar(f"  apareció una ventana, espero que se cierre: {', '.join(nuevas)}")
-                self._dormir(2.0)
-                continue
-            raise Corte(f"quedó abierta una ventana; cerrala sin aceptar: {', '.join(nuevas)}")
+        while nuevas := {h: v for h, v in self._gui.ventanas().items() if h not in antes}:
+            # Un título podría traer un número de cuenta.
+            titulos = ", ".join(re.sub(r"\w*\d{4,}\w*", "…", v) for v in nuevas.values())
+            if avisos := self._gui.avisos(set(self._gui.ventanas()) - set(nuevas)):
+                raise Corte(f"NinjaTrader avisó: {'; '.join(avisos)}")
+            if self._ahora() >= fin:
+                raise Corte(f"quedó abierta una ventana; cerrala sin aceptar: {titulos}")
+            if not avisado:
+                avisado = True
+                self._anotar(f"  apareció una ventana, espero que se cierre: {titulos}")
+            self._dormir(2.0)
 
     def _marca(self, nombre: str) -> Path:
         return self._marcas / nombre
@@ -488,6 +518,11 @@ class Ejecutor:
             for f in prendidas
         )
 
+    def _exigir_controlada(self, cual: Estrategia) -> None:
+        """MES y MYM: la marca la pone el control por lectura de la rueda importada, no el RPA."""
+        if cual in RECONSTRUIDAS and not self._marca(f"controlada-{RECONSTRUIDAS[cual]}").exists():
+            raise Corte(f"los datos importados de {RECONSTRUIDAS[cual]} no pasaron todavía el control")
+
     def _encender(self, cual: Estrategia) -> str:
         carga = CARTERA[cual]
         if motivo := self._fuera_de_hora():
@@ -500,9 +535,7 @@ class Ejecutor:
         fila = self._fila(cual)
         if fila is None or not self._marca(f"cargada-{cual}").exists():
             raise Corte(f"{cual} no está cargada por el RPA")
-        # MES y MYM: la marca la pone el control por lectura de la rueda importada, no el RPA.
-        if cual in RECONSTRUIDAS and not self._marca(f"controlada-{RECONSTRUIDAS[cual]}").exists():
-            raise Corte(f"los datos importados de {RECONSTRUIDAS[cual]} no pasaron todavía el control")
+        self._exigir_controlada(cual)
         self._exigir_anteriores(cual)
         buena = self._marca(f"buena-{cual}")
         if fila.activa:
@@ -530,7 +563,16 @@ class Ejecutor:
         except Exception:
             marca.unlink()  # falló antes de tocar la casilla
             raise
+        try:
+            return self._vigilar(cual, desde, posicion, set(ventanas))
+        except Exception as e:  # noqa: BLE001 - ya se tocó la casilla: nada se repite
+            if isinstance(e, Detenido) and not isinstance(e, SinLeer):
+                raise
+            raise Corte(f"{cual} se encendió, pero no se pudo controlar: {e}") from e
 
+    def _vigilar(self, cual: Estrategia, desde: float, posicion: int, ventanas: set[int]) -> str:
+        """Con la casilla ya pulsada, un aviso o una ventana nueva corta en el acto."""
+        buena = self._marca(f"buena-{cual}")
         self._dormir(2.0)
         self._controlar(cual, activa=False)
         control = self._ahora()
@@ -540,7 +582,7 @@ class Ejecutor:
             eventos = self._demo.desde(cual, posicion)
             if malos := [e for e in eventos if e.startswith(("no opera", "deja de operar", "detenida"))]:
                 raise Corte(f"{cual}: {malos[0]}")
-            self._sin_ventanas_nuevas(ventanas)
+            self._sin_ventanas_nuevas(ventanas, espera=False)
             viva = any(e.startswith("inicio en vivo") for e in eventos)
             if self._ahora() - control >= CONTROL_FILAS_S:
                 self._controlar(cual, activa=viva)
@@ -579,7 +621,7 @@ class Ejecutor:
             return ahora - bueno >= MINUTOS_BUENOS_S
 
         self._esperar(estable, LIMITE_ESTABLE_S, f"ver estable a {cual}; no se encienden las demás")
-        self._sin_ventanas_nuevas(ventanas)
+        self._sin_ventanas_nuevas(ventanas, espera=False)
         self._controlar(cual, activa=True)
         self._exigir_anteriores(cual)
         buena.touch()
@@ -594,7 +636,7 @@ class Ejecutor:
                 fila = self._fila(cual)
                 break
             except Exception as e:  # noqa: BLE001 - cargando velas, la pantalla también falla con errores COM
-                if isinstance(e, Corte) and not isinstance(e, SinLeer):
+                if isinstance(e, Ocupada) or (isinstance(e, Corte) and not isinstance(e, SinLeer)):
                     raise
                 if self._ahora() >= fin:
                     raise Corte(f"no se puede leer la lista de estrategias: {e}") from e

@@ -44,5 +44,6 @@ Cómo queda acotada en el código (`cartera_demo.py`, `nt_estrategias.py`):
 - **Un solo arranque y presencia de una persona.** René lo pidió y aprobó el 01/01/2027 (23:23 ART). El plan `encender-todo.json` conecta, mira las cuentas, carga las filas que falten y recién entonces enciende. Se puede lanzar hasta dos horas antes: prepara todo y espera las 20:00. Si falta una fila y ya hay una estrategia encendida, se detiene sin cargar.
   - Antes de cada paso espera 5 s sin mouse ni teclado. Un paso que falla antes de aceptar se cancela y se repite entero, hasta tres veces, volviendo a leer la pantalla.
   - Lo que pudo quedar hecho no se repite: una carga aceptada se resuelve leyendo la lista, y la casilla de encendido se pulsa una sola vez por estrategia. Ante la duda, se detiene.
-  - Una ventana ajena tiene 3 minutos para cerrarse; el RPA no la cierra.
+  - Una ventana ajena tiene 3 minutos para cerrarse; el RPA no la cierra. Un aviso de NinjaTrader corta siempre, y desde que se pulsa una casilla también corta en el acto cualquier ventana o diálogo nuevo.
+  - La relectura previa al OK solo vale si nadie tocó mouse ni teclado mientras se hacía. Si la lista cambió sin que el RPA aceptara, se detiene.
   - `ensayar_carga` completa el alta, la relee y cancela: sirve para ensayar sin dejar nada.

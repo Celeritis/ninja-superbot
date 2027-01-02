@@ -101,8 +101,7 @@ class GuiEstrategias(GuiImportar):
             time.sleep(1.0)
             if not aceptar.is_enabled() or not aceptar.has_keyboard_focus():
                 raise ErrorGui("el botón OK no quedó activo; el último campo puede no haberse guardado")
-            if malos := self._diferencias_alta(dialogo, carga):
-                raise ErrorGui("la configuración en pantalla no coincide: " + "; ".join(malos))
+            self._releer_en_calma(dialogo, carga)
             leidos = [
                 f"{a.auto_id.rpartition('Editor')[2]}={a.valor}" for a in (*carga.ajustes, *carga.exigidos)
             ]
@@ -132,6 +131,18 @@ class GuiEstrategias(GuiImportar):
         if not cerrada:
             raise CambioInesperado("la ventana de alta no se cerró al aceptar")
         time.sleep(1.0)
+
+    def _releer_en_calma(self, dialogo: Any, carga: Carga) -> None:
+        """Vale una relectura entera durante la cual nadie tocó mouse ni teclado."""
+        fin = time.monotonic() + 60.0
+        while time.monotonic() < fin:
+            empezo = time.monotonic()
+            if malos := self._diferencias_alta(dialogo, carga):
+                raise ErrorGui("la configuración en pantalla no coincide: " + "; ".join(malos))
+            if self.quietud() > time.monotonic() - empezo:
+                return
+            time.sleep(1.0)
+        raise ErrorGui("alguien usó el mouse o el teclado durante toda la relectura")
 
     def _ajustar(self, dialogo: Any, carga: Carga) -> None:
         for ajuste in carga.ajustes:

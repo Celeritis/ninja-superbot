@@ -199,6 +199,9 @@ class Mundo:
     def quietud(self) -> float:
         return self.quieto.pop(0) if self.quieto else 60.0
 
+    def avisos(self, antes: set[int]) -> list[str]:
+        return [v for h, v in self.ventanas().items() if h not in antes and v.startswith("Aviso")]
+
     def ventanas(self) -> dict[int, str]:
         return self.abiertas
 
@@ -1441,3 +1444,72 @@ def test_la_preparacion_va_completa_o_no_va() -> None:
     for malo in (plan[1:], plan[:4] + plan[5:], [*ENCENDER, *plan[:5]], [*plan, CARGAR]):
         with pytest.raises(ValidationError):
             Plan.model_validate({"nombre": "t", "tareas": malo})
+
+
+def test_un_aviso_al_encender_corta_aunque_alguien_lo_cierre(m: Mundo) -> None:
+    demo = Demo(m)
+
+    def lo_cierran() -> None:
+        demo.minuto()
+        if m.reloj > DESDE.timestamp() + 75:
+            m.dialogos.clear()
+
+    def clic(texto: str) -> None:
+        demo.encendida(texto)
+        m.dialogos = ["cc"]
+        m.dormidas = lo_cierran
+
+    m.al_clic = clic
+    with pytest.raises(Corte, match="diálogo abierto"):
+        m.correr(*ENCENDER)
+    assert m.clics == [f"encender {RUIDO}"]
+
+
+def test_una_ventana_durante_el_control_corta_en_el_acto(m: Mundo) -> None:
+    demo = Demo(m)
+
+    def clic(texto: str) -> None:
+        demo.encendida(texto)
+        m.abiertas = {1: "cc", 2: "Cuenta 12345678"}
+
+    m.al_clic = clic
+    antes = m.reloj
+    with pytest.raises(Corte, match="quedó abierta una ventana.*Cuenta …"):
+        m.correr(*ENCENDER)
+    assert m.reloj - antes < 30
+
+
+@pytest.mark.parametrize("tarea", [CARGAR, ENSAYO])
+def test_alta_aceptada_por_una_persona_corta(m: Mundo, tarea: dict[str, str]) -> None:
+    _para_cargar(m)
+    m.relee = False
+
+    def acepto_otro(_: str) -> None:
+        m.filas.append(Fila(None, False, False))
+        raise ErrorGui("el diálogo ya no está")
+
+    m.al_clic = acepto_otro
+    with pytest.raises(Corte, match="cambió sin que"):
+        m.correr(tarea)
+    assert len(m.clics) == 1
+
+
+def test_un_aviso_de_ninjatrader_no_se_espera(m: Mundo) -> None:
+    _para_cargar(m)
+
+    def avisa(c: str) -> None:
+        m.filas.append(Fila(Estrategia(c), True, False))
+        m.abiertas = {1: "cc", 2: "Aviso: sin permiso"}
+
+    m.al_clic = avisa
+    with pytest.raises(Corte, match="NinjaTrader avisó"):
+        m.correr(CARGAR)
+
+
+def test_el_control_que_falta_se_sabe_antes_de_encender(m: Mundo) -> None:
+    Demo(m)
+    m.creadas = set(CUENTAS_DEMO)
+    cinco = [{"tipo": t, "estrategia": str(c)} for t in ("cargar_estrategia", "encender") for c in ENCENDIDO]
+    with pytest.raises(Corte, match="no pasaron todavía el control"):
+        m.correr(CONECTAR, {"tipo": "verificar_cuentas"}, *cinco)
+    assert m.clics == []
