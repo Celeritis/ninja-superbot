@@ -16,7 +16,7 @@ _CELDA = re.compile(r"^RecordRow(\d+)_")
 # CarteraRuidoDia da vuelta la posición con 8 contratos; SimCartera3 llega a 13.
 _MINIMO_TAMANO = 20
 # Único aviso que se acepta. Medido el 01/01/2027, sin tildes.
-_AVISO_RECONECTAR = "Desconexion y reconexion es necesario para que el cambio tome efecto."
+_AVISO_RECONECTAR = re.compile(r"^Desconexion y reconexion es necesario para que el cambio tome efecto\.$")
 _SIN_RIESGO = re.compile(r"^(|<?(Ning[uú]n[oa]?|None)>?)$", re.I)
 _DOLAR = re.compile(r"d[oó]lar|dollar|USD", re.I)
 _OTRO_DOLAR = re.compile(r"canad|austral|hong|singap|zeland|zealand|taiw|\b(AUD|CAD|NZD|HKD|SGD|TWD)\b", re.I)
@@ -177,7 +177,7 @@ class GuiAltas(GuiUia):
                 time.sleep(0.5)
             cerrada = ventana not in self.ventanas()
             if cerrada:
-                self._aceptar_aviso(antes)
+                self._aceptar_aviso(antes, _AVISO_RECONECTAR, anotar)
         except CambioInesperado:
             raise
         except Exception as e:  # noqa: BLE001 - pudo crearse igual: no se da por no hecha
@@ -185,8 +185,10 @@ class GuiAltas(GuiUia):
         if not cerrada:
             raise CambioInesperado("la ventana de la cuenta no se cerró al aceptar")
 
-    def _aceptar_aviso(self, antes: set[int]) -> None:
-        """Tras crear una cuenta, NinjaTrader avisa que hay que reconectar. Otro texto no se toca."""
+    def _aceptar_aviso(
+        self, antes: set[int], esperado: re.Pattern[str], anotar: Callable[[str], None]
+    ) -> None:
+        """Acepta el aviso de NinjaTrader solo si dice lo esperado. Otro texto se anota y no se toca."""
         from pywinauto.controls.uiawrapper import UIAWrapper
         from pywinauto.uia_element_info import UIAElementInfo
 
@@ -200,7 +202,8 @@ class GuiAltas(GuiUia):
             return
         time.sleep(0.5)
         texto = (self._uno(aviso, automation_id="txtScrollBar").element_info.name or "").strip()
-        if texto != _AVISO_RECONECTAR:
+        anotar(f"aviso de NinjaTrader: {texto}")
+        if not esperado.search(texto):
             raise CambioInesperado(f"NinjaTrader avisó: {texto}")
         self._uno(aviso, automation_id="NTMessageBoxOKButton", control_type="Button").invoke()
         time.sleep(1.0)

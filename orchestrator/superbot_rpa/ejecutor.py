@@ -350,6 +350,10 @@ class Ejecutor:
         cambiados = sorted(n for n in antes.keys() | previo.keys() if antes.get(n) != previo.get(n))
         if ajenos := [n for n in cambiados if not any(d in n for d in rueda.dias)]:
             raise Corte(f"también cambiaron otras ruedas: {', '.join(ajenos[:5])}")
+        try:
+            self._gui.aceptar_importado(set(ventanas), self._sangria)
+        except ErrorGui as e:
+            raise Corte(f"la importación de {contrato} cambió las velas, pero: {e}") from e
         if len(self._gui.ventanas()) <= len(ventanas) + 1:
             self._gui.cerrar_historial()
         self._sin_ventanas_nuevas(ventanas)

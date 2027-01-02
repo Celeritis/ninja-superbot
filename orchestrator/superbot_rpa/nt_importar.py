@@ -16,6 +16,8 @@ _TIPO = re.compile(r"^(Last|Último)$")
 # Medido el 01/01/2027. Nombre exacto: «UTC-11», «UTC-02» y «UTC+12» también están en la lista.
 _UTC = "UTC"
 _LISTAS = {"FormatSelector": _FORMATO, "DataTypeSelector": _TIPO}
+# Textos en español de NinjaTrader 8.1.9.3; falta ver si salen en una ventana.
+_IMPORTADO = re.compile(r"^\d[\d.,]* registros? de datos .*importad[oa]s? con éxito\.?$", re.I)
 _ZONA = "TimeZoneSelector"
 
 
@@ -87,6 +89,10 @@ class GuiImportar(GuiAltas):
 
     def _ventana_historial(self) -> Any:
         return self._ventana("HistoricalDataWindow")
+
+    def aceptar_importado(self, antes: set[int], anotar: Callable[[str], None]) -> None:
+        historial = int(self._ventana_historial().handle)
+        self._aceptar_aviso(antes | {historial}, _IMPORTADO, anotar)
 
     def cerrar_historial(self) -> None:
         boton = self._uno(self._ventana_historial(), automation_id="NTWindowButtonClose")

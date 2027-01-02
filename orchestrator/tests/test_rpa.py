@@ -33,7 +33,7 @@ from superbot_rpa.ejecutor import Corte, Detenido, Ejecutor
 from superbot_rpa.nt_altas import ALTAS, CUENTAS_DEMO, entero, es_dolar
 from superbot_rpa.nt_control import PERMITIDAS, CambioInesperado, ErrorGui, Menu, Reaccion
 from superbot_rpa.nt_estrategias import GuiEstrategias
-from superbot_rpa.nt_importar import _LISTAS, la_unica
+from superbot_rpa.nt_importar import _IMPORTADO, _LISTAS, la_unica
 from superbot_rpa.nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from superbot_rpa.ruedas import RUEDAS, Contrato, Rueda
 from superbot_rpa.tareas import Cuenta, Plan, leer_plan
@@ -82,6 +82,7 @@ class Mundo:
         self.filas: list[Fila] = []
         self.usada: str | None = None
         self.relee = True
+        self.aviso = ""
         self.malos: list[str] = []
         self.arranca = self.termina = True
         self.abiertas = {1: "cc"}
@@ -121,6 +122,10 @@ class Mundo:
         if self.relee:
             por_aceptar()
         self.al_clic("importar")
+
+    def aceptar_importado(self, antes: set[int], anotar: Callable[[str], None]) -> None:
+        if self.aviso:
+            raise CambioInesperado(self.aviso)
 
     def cerrar_historial(self) -> None:
         self.clics.append("cerrar")
@@ -1238,6 +1243,28 @@ def test_importacion_que_toca_otra_rueda_avisa(m: Mundo, borra: bool) -> None:
         m.correr(IMPORTAR)
     copias = list(m.bajada.parent.glob("velas_MES 03-27_*/20261216.Last.ncd"))
     assert [c.read_text() for c in copias] == ["a"]
+
+
+@pytest.mark.parametrize(
+    ("texto", "sirve"),
+    [
+        ("2520 registros de datos MES 03-27 importado con éxito", True),
+        ("2.520 registros de datos 2.520 importado con éxito.", True),
+        ("Importación de datos históricos. Por favor, compruebe el registro de errores adicionales", False),
+    ],
+)
+def test_aviso_de_importacion(texto: str, sirve: bool) -> None:
+    assert bool(_IMPORTADO.search(texto)) is sirve
+
+
+def test_importacion_con_otro_aviso_corta(m: Mundo) -> None:
+    velas = _para_importar(m)
+    m.al_clic = lambda _: _escribir(velas / "20261218.Last.ncd")
+    m.aviso = "compruebe el registro"
+    for _ in range(2):
+        with pytest.raises(Corte):
+            m.correr(IMPORTAR)
+    assert len(m.clics) == 1
 
 
 def test_no_importa_un_archivo_cambiado(m: Mundo) -> None:
