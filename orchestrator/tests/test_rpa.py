@@ -348,7 +348,7 @@ def test_medir_que_cambia_algo_corta(m: Mundo) -> None:
 
 def test_medir_con_ventana_abierta_corta(m: Mundo) -> None:
     abiertas = iter([{1: "cc"}, {1: "cc", 2: "Nueva estrategia"}])
-    m.ventanas = lambda: next(abiertas)  # type: ignore[method-assign,assignment]
+    m.ventanas = lambda: next(abiertas)  # type: ignore[method-assign]
     with pytest.raises(Corte, match="Nueva estrategia"):
         _seguir(m, {"tipo": "medir", "pantalla": "estrategias"}, CONECTAR)
     assert m.clics == ["medir estrategias"]

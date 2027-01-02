@@ -13,8 +13,10 @@ _P = "HistoricalDataWindowImport"
 # La lista expone el nombre interno. Este es el de fin de barra; el de inicio correría las velas un minuto.
 _FORMATO = re.compile(r"^NinjaTrader\.NinjaScript\.ImportTypes\.TextImportType$")
 _TIPO = re.compile(r"^(Last|Último)$")
-_UTC = re.compile(r"^\(UTC\) .*universal|^UTC$", re.I)
-_LISTAS = {"FormatSelector": _FORMATO, "DataTypeSelector": _TIPO, "TimeZoneSelector": _UTC}
+# Nombre en esta VM. La lista de zonas es larga y solo dibuja una parte: se busca por este texto exacto.
+_UTC = "(UTC) Hora universal coordinada"
+_LISTAS = {"FormatSelector": _FORMATO, "DataTypeSelector": _TIPO}
+_ZONA = "TimeZoneSelector"
 
 
 def la_unica(opciones: list[str], buscada: re.Pattern[str]) -> str:
@@ -44,9 +46,10 @@ class GuiImportar(GuiAltas):
                 panel.expand()
                 time.sleep(1.0)
             # Todas antes de elegir: si una no coincide, la bitácora ya dice qué ofrecen las demás.
-            opciones = {lista: self._opciones(ventana, lista) for lista in _LISTAS}
+            opciones = {lista: self._opciones(ventana, lista) for lista in (*_LISTAS, _ZONA)}
             anotar(f"opciones: {opciones}")
             elegidas = {lista: la_unica(opciones[lista], patron) for lista, patron in _LISTAS.items()}
+            elegidas[_ZONA] = _UTC
             for lista, valor in elegidas.items():
                 combo = self._uno(ventana, automation_id=f"{_P}{lista}")
                 if self._elegido(combo) != valor:
