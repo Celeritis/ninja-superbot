@@ -23,6 +23,7 @@ PERMITIDAS = frozenset(
         (Menu.CONEXIONES, "Reproducción"),
         (Menu.HERRAMIENTAS, "SuperBot historial: 1 - prueba"),
         (Menu.HERRAMIENTAS, "SuperBot historial: 2 - velas de 1 minuto"),
+        (Menu.HERRAMIENTAS, "Historial de datos"),
         (Menu.NUEVA, "Analizador de Estrategia"),
         (Menu.NUEVA, "Editor de NinjaScript"),
     }

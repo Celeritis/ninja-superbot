@@ -42,6 +42,7 @@ class Historial(_Tarea):
 class Pantalla(StrEnum):
     CUENTAS = "cuentas"
     ESTRATEGIAS = "estrategias"
+    IMPORTAR = "importar"
 
 
 class Medir(_Tarea):
