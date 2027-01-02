@@ -4,6 +4,7 @@ import hashlib
 import re
 import shutil
 import time
+from collections import Counter
 from collections.abc import Callable, Container, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -68,7 +69,7 @@ INTENTOS_PASO = 3
 ESPERA_VENTANA_S = 180.0  # para que una persona cierre lo que abrió
 ESPERA_APERTURA_S = 7200.0
 # Se pueden repetir: miran antes si ya están hechos, y una marca impide hacerlos dos veces.
-REPETIBLES = (Conectar, VerificarCuentas, CargarEstrategia, EnsayarCarga, Encender, Medir)
+REPETIBLES = (VerificarCuentas, CargarEstrategia, EnsayarCarga, Encender, Medir)
 FALLO_ACCESO = "fallo de acceso: cerrá NinjaTrader, abrilo, iniciá sesión y volvé a lanzar el RPA"
 _PEDIDOS = {
     Pedido.PRUEBA: ("SuperBot historial: 1 - prueba", "pedido_prueba.txt", 300.0),
@@ -142,7 +143,7 @@ class Ejecutor:
             # El domingo se puede lanzar antes: prepara todo y espera las 20:00 para encender.
             if not (prepara and 0 < self._falta_para_abrir() <= ESPERA_APERTURA_S):
                 raise Corte(motivo)
-        if prepara:
+        if self.enciende:
             # Mejor saberlo antes de encender la primera.
             for t in plan.tareas:
                 if isinstance(t, Encender):
@@ -179,6 +180,8 @@ class Ejecutor:
     def _insistir(self, tarea: Tarea) -> str:
         """Si alguien estorbó, espera la calma y repite el paso entero, mirando de nuevo la pantalla."""
         if not isinstance(tarea, REPETIBLES):
+            if isinstance(tarea, Conectar):
+                self._esperar_calma()  # un segundo clic podría desconectar: no se repite
             return self._una(tarea)
         if isinstance(tarea, Encender):
             self._esperar_apertura()
@@ -189,7 +192,7 @@ class Ejecutor:
                 return self._una(tarea)
             except (Detenido, RegistroIlegible, CambioInesperado) as e:
                 # Lo demás no lo arregla repetir, o no se sabe qué quedó hecho.
-                if not isinstance(e, SinLeer) or isinstance(tarea, Conectar) or intento >= INTENTOS_PASO:
+                if not isinstance(e, SinLeer) or intento >= INTENTOS_PASO:
                     raise
                 motivo = str(e)
             except Exception as e:  # noqa: BLE001 - la pantalla también falla con errores COM
@@ -237,11 +240,14 @@ class Ejecutor:
         """Ninguna estrategia activa y ninguna conexión fuera de Simulación y Reproducción."""
         self.comprobar_conexiones()
         try:
+            avisos = self._gui.avisos(set())
             bloqueadas = self._gui.bloqueadas()
             activas = self._gui.estrategias_activas()
             filas = self._gui.filas_estrategias() if self.enciende and any(activas) else []
         except Exception as e:  # noqa: BLE001 - sin lectura no hay seguridad, sea cual sea el error
             raise SinLeer(f"no se pudo comprobar la pantalla: {type(e).__name__}: {e}") from e
+        if avisos:
+            raise Corte(f"NinjaTrader tiene un aviso abierto: {'; '.join(avisos)}")
         if bloqueadas:
             raise Ocupada(f"hay un diálogo abierto en NinjaTrader sobre: {', '.join(bloqueadas)}")
         if any(activas) and not (self.enciende and self._son_las_encendidas(filas, sum(activas))):
@@ -371,6 +377,7 @@ class Ejecutor:
             self._anotar(f"  {e}; se mira la lista")
         except Exception as e:
             # Una persona pudo aceptar el alta a medio completar.
+            self._sin_ventanas_nuevas(ventanas)
             self._exigir_lista_igual(previas, e)
             intento.unlink()  # no se llegó a aceptar
             raise
@@ -386,7 +393,7 @@ class Ejecutor:
         fin = self._ahora() + ESPERA_LECTURA_S
         while True:
             try:
-                igual = self._gui.filas_estrategias() == antes
+                igual = Counter(self._gui.filas_estrategias()) == Counter(antes)
                 break
             except Exception as e:  # noqa: BLE001 - sin lectura no se sabe si quedó algo cargado
                 if self._ahora() >= fin:
@@ -406,12 +413,13 @@ class Ejecutor:
         except CambioInesperado as e:
             raise Corte(str(e)) from e
         except Exception as e:
+            self._sin_ventanas_nuevas(ventanas)
             self._exigir_lista_igual(antes, e)
             raise
         finally:
             self._sin_ventanas_nuevas(ventanas)
         self.comprobar()
-        if self._gui.filas_estrategias() != antes:
+        if Counter(self._gui.filas_estrategias()) != Counter(antes):
             raise Corte("la lista de estrategias cambió durante el ensayo; revisala")
         return f"alta de {cual} completada, releída y cancelada"
 
@@ -493,7 +501,11 @@ class Ejecutor:
         while nuevas := {h: v for h, v in self._gui.ventanas().items() if h not in antes}:
             # Un título podría traer un número de cuenta.
             titulos = ", ".join(re.sub(r"\w*\d{4,}\w*", "…", v) for v in nuevas.values())
-            if avisos := self._gui.avisos(set(self._gui.ventanas()) - set(nuevas)):
+            try:
+                avisos = self._gui.avisos(set(self._gui.ventanas()) - set(nuevas))
+            except Exception as e:  # noqa: BLE001 - pudo ser un aviso que alguien cerró
+                raise Corte(f"apareció una ventana y no se pudo leer: {titulos}") from e
+            if avisos:
                 raise Corte(f"NinjaTrader avisó: {'; '.join(avisos)}")
             if self._ahora() >= fin:
                 raise Corte(f"quedó abierta una ventana; cerrala sin aceptar: {titulos}")

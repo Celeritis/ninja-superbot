@@ -361,8 +361,7 @@ def test_medir_que_cambia_algo_corta(m: Mundo) -> None:
 
 
 def test_medir_con_ventana_abierta_corta(m: Mundo) -> None:
-    abiertas = itertools.chain([{1: "cc"}], itertools.repeat({1: "cc", 2: "Nueva estrategia"}))
-    m.ventanas = lambda: next(abiertas)  # type: ignore[method-assign]
+    m.ventanas = lambda: {1: "cc", 2: "Nueva estrategia"} if m.clics else {1: "cc"}  # type: ignore[method-assign]
     with pytest.raises(Corte, match="Nueva estrategia"):
         _seguir(m, {"tipo": "medir", "pantalla": "estrategias"}, CONECTAR)
     assert m.clics == ["medir estrategias"]
@@ -1512,4 +1511,49 @@ def test_el_control_que_falta_se_sabe_antes_de_encender(m: Mundo) -> None:
     cinco = [{"tipo": t, "estrategia": str(c)} for t in ("cargar_estrategia", "encender") for c in ENCENDIDO]
     with pytest.raises(Corte, match="no pasaron todavía el control"):
         m.correr(CONECTAR, {"tipo": "verificar_cuentas"}, *cinco)
+    assert m.clics == []
+
+
+@pytest.mark.parametrize("tarea", [CARGAR, ENSAYO])
+def test_alta_abierta_que_una_persona_acepta_despues(m: Mundo, tarea: dict[str, str]) -> None:
+    _para_cargar(m)
+    m.relee = False
+
+    def queda_abierta(_: str) -> None:
+        m.abiertas = {1: "cc", 2: "Estrategias"}
+        raise ErrorGui("no se pudo cancelar")
+
+    def la_aceptan() -> None:
+        if 2 in m.abiertas:
+            m.abiertas = {1: "cc"}
+            m.filas.append(Fila(RUIDO, True, False))
+
+    m.al_clic, m.dormidas = queda_abierta, la_aceptan
+    with pytest.raises(Corte, match="cambió sin que"):
+        m.correr(tarea)
+    assert len(m.clics) == 1
+
+
+def test_ventana_que_no_se_puede_leer_corta(m: Mundo) -> None:
+    _para_cargar(m)
+
+    def avisos(antes: set[int]) -> list[str]:
+        if antes:
+            raise ErrorGui("se cerró")
+        return []
+
+    def clic(c: str) -> None:
+        m.filas.append(Fila(Estrategia(c), True, False))
+        m.abiertas = {1: "cc", 2: "Error"}
+
+    m.avisos, m.al_clic = avisos, clic  # type: ignore[method-assign]
+    with pytest.raises(Corte, match="no se pudo leer: Error"):
+        m.correr(CARGAR)
+
+
+def test_un_aviso_ya_abierto_impide_empezar(m: Mundo) -> None:
+    Demo(m)
+    m.abiertas = {1: "cc", 2: "Aviso: conexión perdida"}
+    with pytest.raises(Corte, match="conexión perdida"):
+        m.correr(*ENCENDER)
     assert m.clics == []
