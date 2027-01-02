@@ -74,6 +74,9 @@ def _iguales(estado: dict[str, str]) -> bool:
         raise Corte(f"no se entiende la posición del estado: {e}") from e
 
 
+RECONSTRUIDAS = {Estrategia.CAIDAS_MES: Contrato.MES, Estrategia.CAIDAS_MYM: Contrato.MYM}
+
+
 class Detenido(Exception):
     """El RPA no puede seguir sin riesgo. El mensaje es para René."""
 
@@ -344,9 +347,8 @@ class Ejecutor:
             self._esperar(quieto, ESPERA_IMPORTAR_S, f"ver cambiar las velas de {contrato}")
         except Detenido as e:
             raise Corte(f"{e}; ventanas: {', '.join(self._gui.ventanas().values())}") from e
-        if ajenos := [
-            n for n, f in previo.items() if antes.get(n) != f and not any(d in n for d in rueda.dias)
-        ]:
+        cambiados = sorted(n for n in antes.keys() | previo.keys() if antes.get(n) != previo.get(n))
+        if ajenos := [n for n in cambiados if not any(d in n for d in rueda.dias)]:
             raise Corte(f"también cambiaron otras ruedas: {', '.join(ajenos[:5])}")
         if len(self._gui.ventanas()) <= len(ventanas) + 1:
             self._gui.cerrar_historial()
@@ -395,6 +397,9 @@ class Ejecutor:
         fila = self._fila(cual)
         if fila is None or not self._marca(f"cargada-{cual}").exists():
             raise Corte(f"{cual} no está cargada por el RPA")
+        # MES y MYM: la marca la pone el control por lectura de la rueda importada, no el RPA.
+        if cual in RECONSTRUIDAS and not self._marca(f"controlada-{RECONSTRUIDAS[cual]}").exists():
+            raise Corte(f"los datos importados de {RECONSTRUIDAS[cual]} no pasaron todavía el control")
         self._exigir_anteriores(cual)
         buena = self._marca(f"buena-{cual}")
         if fila.activa:

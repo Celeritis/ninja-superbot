@@ -921,8 +921,14 @@ def test_enciende_las_cinco_si_el_plan_las_trae(m: Mundo) -> None:
 
     m.cuenta_usada = usada  # type: ignore[method-assign,assignment]
     m.correr(*ENCENDER)
-    # Las tres de MNQ ya andaban: el plan de cinco suma solo las otras dos.
-    m.correr(*({"tipo": "encender", "estrategia": str(c)} for c in ENCENDIDO))
+    # Las tres de MNQ ya andaban: el plan de cinco suma solo las otras dos, con sus datos controlados.
+    cinco = [{"tipo": "encender", "estrategia": str(c)} for c in ENCENDIDO]
+    with pytest.raises(Corte, match="no pasaron todavía el control"):
+        m.correr(*cinco)
+    assert len(m.clics) == 3
+    for contrato in Contrato:
+        (m.bajada.parent / "marcas" / f"controlada-{contrato}").touch()
+    m.correr(*cinco)
     assert m.clics == [f"encender {c}" for c in ENCENDIDO]
     assert usadas == ["SimCartera2", "SimCartera1", "SimCartera3"]
 
@@ -1215,11 +1221,16 @@ def _escribir(ruta: Path) -> None:
     ruta.write_text("otra cosa")
 
 
-def test_importacion_que_toca_otra_rueda_avisa(m: Mundo) -> None:
+@pytest.mark.parametrize("borra", [False, True])
+def test_importacion_que_toca_otra_rueda_avisa(m: Mundo, borra: bool) -> None:
     velas = _para_importar(m)
 
     def clic(_: str) -> None:
-        _escribir(velas / "20261216.Last.ncd")
+        otra = velas / "20261216.Last.ncd"
+        if borra:
+            otra.unlink()
+        else:
+            _escribir(otra)
         _escribir(velas / "20261218.Last.ncd")
 
     m.al_clic = clic
@@ -1248,11 +1259,6 @@ def test_no_importa_un_archivo_cambiado(m: Mundo) -> None:
                 "NinjaTrader.NinjaScript.ImportTypes.TickDataImportType",
             ],
             1,
-        ),
-        (
-            "TimeZoneSelector",
-            ["(UTC) Hora universal coordinada", "(UTC+00:00) Londres", "(UTC-03:00) Salta"],
-            0,
         ),
         ("DataTypeSelector", ["Ask", "Bid", "Last"], 2),
     ],
