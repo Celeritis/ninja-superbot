@@ -80,7 +80,7 @@ class GuiEstrategias(GuiAltas):
         return reconocer(textos, self._prendida(celda))
 
     def cargar(self, cual: Estrategia, anotar: Callable[[str], None], verificada: Callable[[], None]) -> None:
-        """Completa el alta, la relee entera, avisa con `verificada` y recién entonces acepta. Queda apagada."""
+        """Completa el alta, la relee, avisa con `verificada` y recién ahí acepta. Queda apagada."""
         carga = CARTERA[cual]
         dialogo = self._abrir_alta("estrategias", self._grilla("estrategias"), anotar)
         ventana = int(dialogo.handle)
