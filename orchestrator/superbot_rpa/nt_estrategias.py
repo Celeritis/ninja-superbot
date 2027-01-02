@@ -52,10 +52,10 @@ class GuiEstrategias(GuiAltas):
         fila, celda = propias[0]
         if fila.activa or not fila.cuenta_correcta:
             raise ErrorGui(f"{cual} ya está activada o en otra cuenta")
-        casilla = self._casilla(celda)
         # NinjaTrader puede reordenar la lista: se relee el renglón de esta misma casilla, justo antes.
         if self._renglon(celda) != fila:
             raise ErrorGui("la lista de estrategias cambió; no se enciende nada")
+        casilla = self._casilla(celda)
         if not casilla.is_enabled():
             raise ErrorGui(f"la casilla de {cual} está deshabilitada")
         try:

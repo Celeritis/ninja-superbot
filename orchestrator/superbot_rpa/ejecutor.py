@@ -50,7 +50,7 @@ ESPERA_EN_VIVO_S = 600.0
 MINUTOS_BUENOS_S = 900.0
 LIMITE_ESTABLE_S = 2400.0
 CONTROL_FILAS_S = 60.0
-LECTURAS = 3
+ESPERA_LECTURA_S = 60.0
 ESPERA_IGUAL_S = 180.0  # la cuenta puede tardar en alcanzar a la estrategia
 ESTADO_VIEJO_S = 300.0  # se escribe con cada vela de 1 minuto
 FALLO_ACCESO = "fallo de acceso: cerrá NinjaTrader, abrilo, iniciá sesión y volvé a lanzar el RPA"
@@ -254,7 +254,7 @@ class Ejecutor:
             return f"ya estaba cargada en {cuenta}"
         # NinjaTrader pierde las filas al cerrarse: una que se vio cargada se puede cargar de nuevo.
         if intento.exists() and not cargada.exists():
-            raise Corte(f"{cual} ya se aceptó una vez y no se la vio en la lista; revisala antes de repetir")
+            raise Corte(f"{cual} ya se intentó cargar y no se la vio en la lista; revisala antes de repetir")
         if cuenta not in self._gui.cuentas_demo(lambda _: None):
             raise Detenido(f"no aparece la cuenta {cuenta}")
         filas = len(self._gui.filas_estrategias())
@@ -384,7 +384,6 @@ class Ejecutor:
 
         self._esperar(estable, LIMITE_ESTABLE_S, f"ver estable a {cual}; no se encienden las demás")
         self._sin_ventanas_nuevas(ventanas)
-        self.comprobar()
         self._controlar(cual, activa=True)
         self._exigir_anteriores(cual)
         buena.touch()
@@ -392,15 +391,18 @@ class Ejecutor:
 
     def _controlar(self, cual: Estrategia, activa: bool) -> None:
         """Nada ajeno encendido y, si corresponde, la propia activada. Tolera una lectura fallida."""
-        for intento in range(1, LECTURAS + 1):
+        fin = self._ahora() + ESPERA_LECTURA_S
+        while True:
             try:
                 self.comprobar()
                 fila = self._fila(cual)
                 break
-            except (SinLeer, ErrorGui) as e:
-                if intento == LECTURAS:
+            except Exception as e:  # noqa: BLE001 - cargando velas, la pantalla también falla con errores COM
+                if isinstance(e, Corte) and not isinstance(e, SinLeer):
+                    raise
+                if self._ahora() >= fin:
                     raise Corte(f"no se puede leer la lista de estrategias: {e}") from e
-                self._dormir(2.0)
+                self._dormir(5.0)
         if activa and (fila is None or not fila.activa):
             raise Corte(f"{cual} no figura activada")
 
