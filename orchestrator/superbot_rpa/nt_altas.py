@@ -268,7 +268,7 @@ class GuiAltas(GuiUia):
                     ventana = UIAWrapper(UIAElementInfo(h))
                     if propio is not None:
                         self._uno(ventana, automation_id=propio)
-                except Exception:  # noqa: BLE001 - ajena, o se cerró mientras se la miraba
+                except Exception:  # noqa: BLE001, S112 - ajena, o se cerró mientras se la miraba
                     continue
                 halladas.append(ventana)
         if len(halladas) != 1:
