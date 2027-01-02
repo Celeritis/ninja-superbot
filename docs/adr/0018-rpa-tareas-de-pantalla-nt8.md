@@ -33,3 +33,10 @@ Conectar fuentes de precios, lanzar descargas de historial, compilar y correr ba
 
 ## Excepción del 01/01/2027: cartera demo
 René aprobó ese día, **por esta única vez**, que el RPA cree tres cuentas simuladas, cargue las cinco estrategias de la cartera demo y las active. Fuera de ese caso sigue vigente la decisión 2. Primero se miden los diálogos con la tarea `medir`, que los abre, anota sus controles y los cierra sin aceptar.
+
+Cómo queda acotada en el código (`cartera_demo.py`, `nt_estrategias.py`):
+- **Carga.** Lista cerrada de cinco estrategias con su cuenta, contratos, días y carpeta. El RPA completa el alta, la relee entera y recién entonces acepta. Quedan apagadas. Una que ya está en la lista no se agrega otra vez.
+- **Encendido.** Solo las tres de MNQ: a MES y MYM les falta un día de velas. El plan es cerrado, en orden y sin seguir tras un fallo. Solo corre entre el domingo 03/01/2027 a las 20:00 y el viernes 08/01/2027 a las 18:00 de Argentina, y no cerca del cierre diario.
+- Antes de cada una exige Simulación conectada, la fila en su cuenta, la cuenta como recién creada y las anteriores operando bien. Después espera 15 minutos seguidos con "inicio en vivo", `opera=si` y la cuenta igual a la estrategia. Ante un desvío no enciende las siguientes, no apaga nada y avisa.
+- Cada encendido deja una marca: no se repite. Lo arranca René, como todo lo demás.
+- El RPA no puede leer "Gestión" (pérdida de conexión) en el alta: vale el `Recalculate` que fija el código de la estrategia.

@@ -63,7 +63,8 @@ class GuiAltas(GuiUia):
         try:
             self._volcar(dialogo, "diálogo", anotar)
             if pantalla == "estrategias":
-                self._medir_estrategia(dialogo, anotar)
+                self._elegir_en_arbol(dialogo, "CarteraCaidas")
+                self._volcar(dialogo, "diálogo con CarteraCaidas", anotar)
         finally:
             self._cancelar(dialogo)
             ahora = self._filas(grilla)
@@ -71,7 +72,27 @@ class GuiAltas(GuiUia):
                 raise CambioInesperado(f"la lista de {pantalla} pasó de {filas} a {ahora} filas")
 
     def cuentas_demo(self, anotar: Callable[[str], None]) -> set[str]:
-        """Cuáles de las tres cuentas están en la lista. No anota ni devuelve ninguna otra."""
+        """Cuáles de las tres cuentas están en la lista."""
+        return set(self._celdas_cuentas(anotar))
+
+    def cuenta_usada(self, nombre: str, efectivo: int, anotar: Callable[[str], None]) -> str | None:
+        """Qué muestra que la cuenta ya operó o tiene una posición, o None."""
+        celdas = self._celdas_cuentas(anotar).get(nombre)
+        if celdas is None:
+            return "no está en la lista"
+        for columna, valor in {
+            "Valor en efectivo": efectivo,
+            "Liquidación neto": efectivo,
+            "Margen intradía": 0,
+            "PnL realizado": 0,
+            "PnL no realizadas": 0,
+        }.items():
+            if columna not in celdas or entero(celdas[columna]) != valor:
+                return f"{columna}: {celdas.get(columna, 'no está a la vista')}"
+        return None
+
+    def _celdas_cuentas(self, anotar: Callable[[str], None]) -> dict[str, dict[str, str]]:
+        """No anota ni devuelve ninguna cuenta que no sea de la cartera."""
         grilla = self._grilla("cuentas")
         filas: dict[str, dict[str, str]] = {}
         for d in grilla.descendants():
@@ -80,14 +101,15 @@ class GuiAltas(GuiUia):
                 filas.setdefault(hallada[1], {})[auto_id[hallada.end() :]] = self._valor(d)
         if len(filas) != self._filas(grilla):
             raise ErrorGui("la lista de cuentas no está completa a la vista")
-        propias: set[str] = set()
+        propias: dict[str, dict[str, str]] = {}
         for celdas in filas.values():
             nombres = {v for v in celdas.values() if v in CUENTAS_DEMO}
             if len(nombres) == 1:
-                if nombres <= propias:
-                    raise ErrorGui(f"hay dos cuentas {nombres}")
-                propias |= nombres
-                anotar(f"{nombres}: {celdas}")
+                nombre = nombres.pop()
+                if nombre in propias:
+                    raise ErrorGui(f"hay dos cuentas {nombre}")
+                propias[nombre] = celdas
+                anotar(f"{nombre}: {celdas}")
         return propias
 
     def crear_cuenta(self, nombre: str, efectivo: int, anotar: Callable[[str], None]) -> None:
@@ -237,7 +259,12 @@ class GuiAltas(GuiUia):
         return UIAWrapper(UIAElementInfo(nuevas[0]))
 
     def _cancelar(self, dialogo: Any) -> None:
-        self._uno(dialogo, automation_id="btnCancel", control_type="Button").invoke()
+        """El diálogo de estrategias no le pone identificador al botón."""
+        try:
+            boton = self._uno(dialogo, automation_id="btnCancel", control_type="Button")
+        except ErrorGui:
+            boton = self._uno(dialogo, name="Cancelar", control_type="Button")
+        boton.invoke()
         time.sleep(1.0)
 
     def _entradas_visibles(self) -> dict[tuple[int, ...], Any]:
@@ -264,48 +291,32 @@ class GuiAltas(GuiUia):
         campo.iface_value.SetValue(texto)
         time.sleep(0.3)
 
-    def _medir_estrategia(self, dialogo: Any, anotar: Callable[[str], None]) -> None:
-        """Elige CarteraCaidas para que aparezcan sus parámetros. No acepta."""
-        previas = set(self._entradas_visibles())
-        menus = [d for d in dialogo.descendants() if d.element_info.automation_id == "NinjaScriptSelector"]
-        if len(menus) == 1:
-            # Mismo selector que el Analizador: un menú con carpetas.
-            raiz = self._uno(menus[0], automation_id="mainMenu").children(control_type="MenuItem")[0]
-            raiz.expand()
-            try:
-                self._reintentar(lambda: self._opcion(previas, "SuperBot")).expand()
-                self._reintentar(lambda: self._opcion(previas, "CarteraCaidas")).invoke()
-            finally:
-                self._cerrar(raiz)
-        else:
-            if len(carpeta := self._en_lista(dialogo, "SuperBot")) == 1:
-                carpeta[0].expand()
-                time.sleep(1.5)
-                self._volcar(dialogo, "diálogo con la carpeta abierta", anotar)
-            if len(hallados := self._en_lista(dialogo, "CarteraCaidas")) != 1:
-                raise ErrorGui(f"no se reconoce CarteraCaidas en el diálogo: {len(hallados)} candidatos")
-            hallados[0].select()
-        time.sleep(1.5)
-        self._volcar(dialogo, "diálogo con CarteraCaidas", anotar)
+    def _elegir_en_arbol(self, dialogo: Any, estrategia: str) -> None:
+        """Los elementos del árbol no exponen su nombre: está en un texto hijo."""
+        arbol = self._uno(dialogo, automation_id="treeAvailableItems", control_type="Tree")
+        carpeta = self._rama(arbol, "SuperBot")
+        if not carpeta.is_expanded():
+            carpeta.expand()
+        self._reintentar(lambda: self._rama(carpeta, estrategia)).iface_selection_item.Select()
 
-    def _opcion(self, previas: set[tuple[int, ...]], nombre: str) -> Any:
-        halladas = [
-            e
-            for clave, e in self._entradas_visibles().items()
-            if clave not in previas and (e.element_info.name or "").strip() == nombre
-        ]
-        if len(halladas) != 1:
-            raise ErrorGui(f"se esperaba una opción «{nombre}» y hay {len(halladas)}")
-        return halladas[0]
+        def elegida() -> None:
+            nombre = self._valor(self._uno(dialogo, automation_id="NinjaScriptBasePropertyGridEditorName"))
+            if nombre != estrategia:
+                raise ErrorGui(f"no quedó elegida {estrategia}, sino «{nombre}»")
+
+        self._reintentar(elegida)
+        time.sleep(1.0)
 
     @staticmethod
-    def _en_lista(dialogo: Any, nombre: str) -> list[Any]:
-        tipos = ("TreeItem", "ListItem", "DataItem")
-        return [
+    def _rama(raiz: Any, nombre: str) -> Any:
+        halladas = [
             d
-            for d in dialogo.descendants()
-            if (d.element_info.name or "").strip() == nombre and d.element_info.control_type in tipos
+            for d in raiz.descendants(control_type="TreeItem")
+            if any((t.element_info.name or "").strip() == nombre for t in d.children(control_type="Text"))
         ]
+        if len(halladas) != 1:
+            raise ErrorGui(f"se esperaba «{nombre}» en el árbol y hay {len(halladas)}")
+        return halladas[0]
 
     @classmethod
     def _volcar(cls, raiz: Any, titulo: str, anotar: Callable[[str], None]) -> None:

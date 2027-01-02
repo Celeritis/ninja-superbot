@@ -6,6 +6,7 @@ from collections.abc import Callable
 from enum import StrEnum
 from typing import Any, Protocol
 
+from .cartera_demo import Estrategia, Fila
 from .corridas import Ajuste, Configuracion, Editor
 
 
@@ -71,6 +72,14 @@ class Gui(Protocol):
     def cuentas_demo(self, anotar: Callable[[str], None]) -> set[str]: ...
 
     def crear_cuenta(self, nombre: str, efectivo: int, anotar: Callable[[str], None]) -> None: ...
+
+    def cuenta_usada(self, nombre: str, efectivo: int, anotar: Callable[[str], None]) -> str | None: ...
+
+    def filas_estrategias(self) -> list[Fila]: ...
+
+    def cargar(self, cual: Estrategia, anotar: Callable[[str], None]) -> None: ...
+
+    def encender(self, cual: Estrategia) -> None: ...
 
 
 class GuiUia:

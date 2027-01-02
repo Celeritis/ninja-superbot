@@ -11,8 +11,8 @@ import psutil
 
 from .corridas import CORRIDAS
 from .ejecutor import Detenido, Ejecutor, SinLeer
-from .nt_altas import GuiAltas
-from .nt_control import ErrorGui, GuiUia
+from .nt_control import ErrorGui
+from .nt_estrategias import GuiEstrategias
 from .nt_log import RegistroAnalizador, RegistroDescarga, RegistroIlegible, RegistroNt
 from .tareas import Backtest, Plan, leer_plan
 
@@ -37,14 +37,18 @@ def _tomar_cerrojo(ruta: Path) -> None:
         raise Detenido(f"ya hay otro RPA corriendo (si no es así, borrá {ruta})") from None
 
 
-def _revisar(gui: GuiUia, ejecutor: Ejecutor, plan: Plan, anotar: Callable[[str], None]) -> int:
+def _revisar(gui: GuiEstrategias, ejecutor: Ejecutor, plan: Plan, anotar: Callable[[str], None]) -> int:
     """Lee y compara sin tocar la pantalla. 0 = todo leído; 3 = algo no se pudo leer."""
     ejecutor.comprobar_conexiones()
     anotar("conexiones: correctas")
     completa = True
+    ejecutor.enciende = plan.enciende
     try:
         ejecutor.comprobar()
-        anotar("estrategias: ninguna activada")
+        anotar("estrategias: correctas")
+        for fila in gui.filas_estrategias():
+            cuenta = "correcta" if fila.cuenta_correcta else "distinta"
+            anotar(f"  fila: {fila.cual or 'ajena'}, cuenta {cuenta}, activa={fila.activa}")
     except SinLeer as e:
         completa = False
         anotar(f"estrategias: sin comprobar, {e}")
@@ -97,7 +101,7 @@ def main() -> int:
         _tomar_cerrojo(cerrojo)
         tomado = True
         proceso = _ninjatrader()
-        gui = GuiAltas(proceso.pid, solo_lectura=revisar)
+        gui = GuiEstrategias(proceso.pid, solo_lectura=revisar)
         ejecutor = Ejecutor(
             gui,
             RegistroNt(DOCUMENTOS / "log", datetime.fromtimestamp(proceso.create_time())),
@@ -108,8 +112,6 @@ def main() -> int:
         )
         if revisar:
             return _revisar(gui, ejecutor, plan, anotar)
-        ejecutor.comprobar()
-        anotar("comprobación inicial correcta: ninguna estrategia activada")
         fallos = ejecutor.correr(plan)
         anotar(f"TERMINADO: {len(plan.tareas) - fallos} de {len(plan.tareas)} tareas sin fallos")
         return 1 if fallos else 0

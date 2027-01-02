@@ -1,12 +1,21 @@
 import itertools
 import os
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
+from superbot_rpa.cartera_demo import (
+    CARTERA,
+    DESDE,
+    ENCENDIDO,
+    Estrategia,
+    Fila,
+    por_que_no_ahora,
+    reconocer,
+)
 from superbot_rpa.corridas import (
     COMISION,
     CORRIDAS,
@@ -61,7 +70,10 @@ class Mundo:
             dormir=self._dormir,
             carpeta_registro=raiz,
             marcas=raiz / "marcas",
+            demo=raiz,
         )
+        self.filas: list[Fila] = []
+        self.usada: str | None = None
         self.malos: list[str] = []
         self.arranca = self.termina = True
         self.abiertas = {1: "cc"}
@@ -82,7 +94,21 @@ class Mundo:
     def estrategias_activas(self) -> list[bool]:
         if self.ilegible:
             raise ErrorGui("la lista no cierra")
-        return self.activas
+        return self.activas + [f.activa for f in self.filas]
+
+    def filas_estrategias(self) -> list[Fila]:
+        return list(self.filas)
+
+    def cuenta_usada(self, nombre: str, efectivo: int, anotar: Callable[[str], None]) -> str | None:
+        return self.usada
+
+    def cargar(self, cual: Estrategia, anotar: Callable[[str], None]) -> None:
+        self.clics.append(f"cargar {cual}")
+        self.al_clic(cual)
+
+    def encender(self, cual: Estrategia) -> None:
+        self.clics.append(f"encender {cual}")
+        self.al_clic(cual)
 
     def bloqueadas(self) -> list[str]:
         return self.dialogos
@@ -693,3 +719,232 @@ def test_la_marca_original_no_bloquea_la_repeticion(m: Mundo) -> None:
         with pytest.raises(Detenido, match="ver arrancar"):
             m.correr({"tipo": "backtest", "corrida": corrida})
     assert m.clics.count("Ejecute") == 2
+
+
+RUIDO, RUPTURA, CAIDAS = ENCENDIDO
+ENCENDER = [{"tipo": "encender", "estrategia": str(c)} for c in ENCENDIDO]
+
+
+def _cargadas(m: Mundo) -> None:
+    m.activas = []
+    m.filas = [Fila(c, True, False) for c in CARTERA]
+
+
+class Demo:
+    """Lo que escriben las estrategias encendidas, una vez por minuto."""
+
+    def __init__(self, m: Mundo) -> None:
+        self.m = m
+        self.evento = "inicio en vivo; estrategia 0; cuenta 0"
+        self.cambios: dict[str, str] = {}
+        self.mudas: set[str] = set()
+        _cargadas(m)
+        m.conexion("Simulación", "Connected")
+        m.reloj = (DESDE + timedelta(minutes=1)).timestamp()
+        m.al_clic = self.encendida
+        m.dormidas = self.minuto
+
+    def encendida(self, texto: str) -> None:
+        cual = Estrategia(texto)
+        self.m.filas = [Fila(f.cual, True, f.activa or f.cual is cual) for f in self.m.filas]
+        with (self.m.bajada.parent / f"eventos_{cual}.csv").open("a") as f:
+            f.write(f"2027-01-03T23:02:00Z,{self.evento}\n")
+
+    def minuto(self) -> None:
+        for f in self.m.filas:
+            if f.cual and f.activa and f.cual not in self.mudas:
+                carga = CARTERA[f.cual]
+                estado = {
+                    "contrato": f"{carga.simbolo} MAR27",
+                    "escrito": datetime.fromtimestamp(self.m.reloj, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "opera": "si",
+                    "motivo": "",
+                    "estrategia": "0",
+                    "cuenta": "0",
+                    "contratos": str(carga.contratos),
+                } | self.cambios
+                ruta = self.m.bajada.parent / f"estado_{f.cual}.txt"
+                ruta.write_text("".join(f"{k}={v}\n" for k, v in estado.items()))
+
+
+def test_enciende_las_tres_de_a_una_con_quince_minutos(m: Mundo) -> None:
+    Demo(m)
+    inicio = m.reloj
+    m.correr(*ENCENDER)
+    assert m.clics == [f"encender {c}" for c in ENCENDIDO]
+    assert m.reloj - inicio >= 3 * 900
+    # Repetir el arranque no vuelve a tocar nada.
+    m.correr(*ENCENDER)
+    assert len(m.clics) == 3
+
+
+@pytest.mark.parametrize(
+    "cambio",
+    [
+        {"opera": "no", "motivo": "falta historia"},
+        {"cuenta": "4"},
+        {"contratos": "1"},
+        {"contrato": "MNQ DEC26"},
+    ],
+)
+def test_si_una_no_queda_bien_no_sigue(m: Mundo, cambio: dict[str, str]) -> None:
+    Demo(m).cambios = cambio
+    with pytest.raises(Corte):
+        m.correr(*ENCENDER)
+    assert m.clics == [f"encender {RUIDO}"]
+
+
+@pytest.mark.parametrize("evento", ["no opera: falta historia", "otra cosa"])
+def test_sin_inicio_en_vivo_no_sigue(m: Mundo, evento: str) -> None:
+    Demo(m).evento = evento
+    with pytest.raises(Detenido, match="no opera: falta|600 s"):
+        m.correr(*ENCENDER)
+    assert len(m.clics) == 1
+
+
+def test_diferencia_pasajera_reinicia_los_quince_minutos(m: Mundo) -> None:
+    demo = Demo(m)
+    inicio = m.reloj
+    minuto = m.dormidas
+
+    def dormida() -> None:
+        demo.cambios = {"cuenta": "4"} if 600 < m.reloj - inicio < 700 else {}
+        minuto()
+
+    m.dormidas = dormida
+    m.correr(*ENCENDER)
+    assert m.reloj - inicio >= 700 + 3 * 900
+
+
+def test_la_anterior_que_deja_de_escribir_frena(m: Mundo) -> None:
+    demo = Demo(m)
+
+    def clic(texto: str) -> None:
+        demo.encendida(texto)
+        if texto == RUPTURA:
+            demo.mudas.add(RUIDO)
+
+    m.al_clic = clic
+    with pytest.raises(Corte, match="RuidoDia_MNQ no actualiza"):
+        m.correr(*ENCENDER)
+    assert m.clics[-1] == f"encender {RUPTURA}"
+
+
+def test_una_activa_que_no_encendio_el_rpa_frena(m: Mundo) -> None:
+    Demo(m)
+    m.filas[3] = Fila(Estrategia.CAIDAS_MES, True, True)
+    with pytest.raises(Corte, match="activada"):
+        m.correr(*ENCENDER)
+    assert m.clics == []
+
+
+def test_encendida_y_apagada_despues_no_se_repite(m: Mundo) -> None:
+    Demo(m)
+    m.correr(*ENCENDER)
+    _cargadas(m)
+    with pytest.raises(Corte, match="ya se encendió"):
+        m.correr(*ENCENDER)
+    assert len(m.clics) == 3
+
+
+def test_cuenta_usada_impide_encender(m: Mundo) -> None:
+    Demo(m)
+    m.usada = "PnL realizado: 35"
+    with pytest.raises(Corte, match="recién creada"):
+        m.correr(*ENCENDER)
+    assert m.clics == []
+
+
+def test_fallo_antes_de_la_casilla_se_puede_repetir(m: Mundo) -> None:
+    demo = Demo(m)
+
+    def falla(_: str) -> None:
+        raise ErrorGui("deshabilitada")
+
+    m.al_clic = falla
+    with pytest.raises(ErrorGui):
+        m.correr(*ENCENDER)
+    m.al_clic = demo.encendida
+    m.correr(*ENCENDER)
+    assert len(m.clics) == 4
+
+
+@pytest.mark.parametrize("filas", [[], [Fila(RUIDO, False, False)], [Fila(RUIDO, True, False)] * 2])
+def test_fila_ausente_ajena_o_repetida_no_se_enciende(m: Mundo, filas: list[Fila]) -> None:
+    Demo(m)
+    m.filas = filas
+    with pytest.raises(Corte):
+        m.correr(*ENCENDER)
+    assert m.clics == []
+
+
+@pytest.mark.parametrize(
+    ("utc", "sirve"),
+    [
+        ("2027-01-02T23:30:00+00:00", False),
+        ("2027-01-03T22:59:00+00:00", False),
+        ("2027-01-03T23:00:00+00:00", True),
+        ("2027-01-04T20:59:00+00:00", True),
+        ("2027-01-04T21:30:00+00:00", False),
+        ("2027-01-04T23:10:00+00:00", True),
+        ("2027-01-08T21:00:00+00:00", False),
+        ("2027-01-10T23:30:00+00:00", False),
+    ],
+)
+def test_ventana_de_encendido(utc: str, sirve: bool) -> None:
+    assert (por_que_no_ahora(datetime.fromisoformat(utc)) is None) is sirve
+
+
+@pytest.mark.parametrize(
+    "tareas", [ENCENDER[:1], ENCENDER[::-1], [CONECTAR, *ENCENDER], [*ENCENDER[:2], ENCENDER[1]]]
+)
+def test_plan_de_encendido_cerrado(tareas: list[dict[str, str]]) -> None:
+    with pytest.raises(ValidationError):
+        Plan.model_validate({"nombre": "t", "tareas": tareas})
+    with pytest.raises(ValidationError):
+        Plan.model_validate({"nombre": "t", "tareas": ENCENDER, "seguir": True})
+
+
+CARGAR = {"tipo": "cargar_estrategia", "estrategia": str(RUIDO)}
+
+
+def _para_cargar(m: Mundo) -> None:
+    m.activas = []
+    m.conexion("Simulación", "Connected")
+    m.creadas = set(CUENTAS_DEMO)
+    m.al_clic = lambda c: m.filas.append(Fila(Estrategia(c), True, False))
+
+
+def test_carga_una_vez(m: Mundo) -> None:
+    _para_cargar(m)
+    m.correr(CARGAR)
+    m.correr(CARGAR)
+    assert m.clics == [f"cargar {RUIDO}"]
+
+
+@pytest.mark.parametrize(
+    "fila", [None, Fila(None, False, False), Fila(RUIDO, False, False), Fila(RUIDO, True, True)]
+)
+def test_carga_que_no_queda_como_se_esperaba_corta(m: Mundo, fila: Fila | None) -> None:
+    _para_cargar(m)
+    m.al_clic = lambda _: m.filas.extend([fila] if fila else [])
+    with pytest.raises(Corte):
+        m.correr(CARGAR)
+
+
+def test_reconoce_filas() -> None:
+    celdas = {"Estrategia": "CarteraCaidas", "Instrumento": "MES MAR27", "Cuenta": "SimCartera3"}
+    assert reconocer(celdas, False) == Fila(Estrategia.CAIDAS_MES, True, False)
+    assert reconocer(celdas | {"Cuenta": "Otra"}, False) == Fila(Estrategia.CAIDAS_MES, False, False)
+    assert reconocer(celdas | {"Instrumento": "MES DEC26"}, False).cual is None
+
+
+def test_cartera_cumple_lo_pedido() -> None:
+    assert [(c.simbolo, c.contratos, c.cuenta, c.dias) for c in CARTERA.values()] == [
+        ("MNQ", 4, "SimCartera2", 80),
+        ("MNQ", 7, "SimCartera1", 200),
+        ("MNQ", 3, "SimCartera3", 420),
+        ("MES", 4, "SimCartera3", 420),
+        ("MYM", 6, "SimCartera3", 420),
+    ]
+    assert all(str(k) == f"{c.estrategia}_{c.simbolo}" for k, c in CARTERA.items())

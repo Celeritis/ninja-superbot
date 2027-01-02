@@ -30,7 +30,7 @@ python_version = "3.12"
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["pywinauto.*", "win32api", "win32con", "win32gui", "win32process"]
+module = ["pywinauto.*", "pywintypes", "win32api", "win32con", "win32file", "win32gui", "win32process"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

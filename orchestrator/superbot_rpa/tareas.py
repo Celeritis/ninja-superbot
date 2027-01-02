@@ -2,10 +2,11 @@
 
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .cartera_demo import ENCENDIDO, Estrategia
 from .corridas import Corrida
 
 
@@ -67,6 +68,20 @@ class VerificarCuentas(_Tarea):
     tipo: Literal["verificar_cuentas"]
 
 
+class CargarEstrategia(_Tarea):
+    """Agrega una estrategia de la cartera demo, apagada, en su cuenta simulada."""
+
+    tipo: Literal["cargar_estrategia"]
+    estrategia: Estrategia
+
+
+class Encender(_Tarea):
+    """Activa una estrategia ya cargada. Única vez: ver la excepción del ADR 0018."""
+
+    tipo: Literal["encender"]
+    estrategia: Estrategia
+
+
 class Compilar(_Tarea):
     tipo: Literal["compilar"]
 
@@ -77,7 +92,16 @@ class Backtest(_Tarea):
 
 
 Tarea = Annotated[
-    Conectar | Desconectar | Historial | Medir | CrearCuenta | VerificarCuentas | Compilar | Backtest,
+    Conectar
+    | Desconectar
+    | Historial
+    | Medir
+    | CrearCuenta
+    | VerificarCuentas
+    | CargarEstrategia
+    | Encender
+    | Compilar
+    | Backtest,
     Field(discriminator="tipo"),
 ]
 
@@ -87,6 +111,21 @@ class Plan(_Tarea):
     tareas: tuple[Tarea, ...] = Field(min_length=1, max_length=20)
     # Una tarea fallida se anota y se sigue, salvo las corridas de la cartera, que se omiten.
     seguir: bool = False
+
+    @property
+    def enciende(self) -> bool:
+        return any(isinstance(t, Encender) for t in self.tareas)
+
+    @model_validator(mode="after")
+    def _encendido_cerrado(self) -> Self:
+        """Encender va solo, en orden, completo y cortando en el primer fallo."""
+        if self.enciende:
+            orden = tuple(t.estrategia if isinstance(t, Encender) else None for t in self.tareas)
+            if orden != ENCENDIDO or self.seguir:
+                raise ValueError(
+                    "un plan de encendido lleva solo las tres estrategias, en orden y sin seguir"
+                )
+        return self
 
 
 def leer_plan(ruta: Path) -> Plan:
